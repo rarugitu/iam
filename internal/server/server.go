@@ -71,7 +71,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	ui := api.New(cfg.Store, cfg.Audit, ceremonies, cfg.Logger, time.Now)
+	ui := api.New(cfg.Issuer, cfg.Store, cfg.Audit, ceremonies, cfg.Logger, time.Now)
 	dist, err := fs.Sub(web.Dist, "dist")
 	if err != nil {
 		return fmt.Errorf("server: %w", err)
@@ -139,6 +139,20 @@ func routes(s *store.Store, logger *slog.Logger, ui *api.API, dist fs.FS) http.H
 	// Usernameless passkey login (PRD §5.2, §5.3).
 	apiMux.HandleFunc("POST /api/login/begin", ui.LoginBegin)
 	apiMux.HandleFunc("POST /api/login/finish", ui.LoginFinish)
+	// Admin API (PRD §5.6, §5.7): every handler is an api.AdminHandler, so
+	// it can only be registered through ui.Admin, which checks admin on
+	// iam on every request.
+	admin := func(pattern string, h api.AdminHandler) { apiMux.HandleFunc(pattern, ui.Admin(h)) }
+	admin("GET /api/admin/users", ui.ListUsers)
+	admin("POST /api/admin/users", ui.CreateUser)
+	admin("GET /api/admin/users/{sub}", ui.GetUser)
+	admin("DELETE /api/admin/users/{sub}", ui.DeleteUser)
+	admin("PUT /api/admin/users/{sub}/description", ui.SetDescription)
+	admin("POST /api/admin/users/{sub}/disable", ui.DisableUser)
+	admin("POST /api/admin/users/{sub}/enable", ui.EnableUser)
+	admin("POST /api/admin/users/{sub}/link", ui.IssueLink)
+	admin("DELETE /api/admin/users/{sub}/passkeys/{id}", ui.RemovePasskey)
+	admin("DELETE /api/admin/users/{sub}/sessions", ui.EndSessions)
 	mux.Handle("/api/", apiMiddleware(apiMux))
 
 	// Everything else is the embedded React SPA (PRD §7). The pattern has

@@ -459,6 +459,20 @@ func TestLastAdmin(t *testing.T) {
 		}
 	}
 
+	// An active admin without a passkey (an admin removed it) can't sign
+	// in, so doesn't count as another admin.
+	for opName, op := range ops {
+		t.Run("other admin has no passkey/"+opName, func(t *testing.T) {
+			e := newEnv(t)
+			sub := e.seedUser("root", StatusActive, 1, 0, false, AdminRole)
+			e.seedUser("bare", StatusActive, 0, 0, false, AdminRole)
+			err := e.write(func(ctx context.Context, tx *audit.Tx) error { return op(ctx, tx, sub) })
+			if !errors.Is(err, ErrLastAdmin) {
+				t.Fatalf("err = %v, want ErrLastAdmin", err)
+			}
+		})
+	}
+
 	// The rule is about admin on iam only: the last admin can lose a
 	// same-named role on another client.
 	t.Run("other client's admin role", func(t *testing.T) {
@@ -570,5 +584,64 @@ func TestUserByUsername(t *testing.T) {
 				t.Errorf("UserByUsername(%q) = %+v, %v; want %+v, %v", tt.username, got, err, tt.want, tt.err)
 			}
 		})
+	}
+}
+
+// IsAdmin is the per-request admin check (PRD §5.6): only an active user
+// holding admin on iam passes; admin on another client doesn't count.
+func TestIsAdmin(t *testing.T) {
+	e := newEnv(t)
+	e.exec(`INSERT INTO clients (client_id) VALUES ('app')`)
+	e.exec(`INSERT INTO roles (client_id, name) VALUES ('app', 'admin')`)
+	appAdmin := e.seedUser("appadmin", StatusActive, 1, 0, false)
+	e.exec(`INSERT INTO user_roles (user_sub, role_id) SELECT ?, id FROM roles WHERE client_id = 'app'`, appAdmin)
+	for _, tc := range []struct {
+		name string
+		sub  string
+		want bool
+	}{
+		{"active admin", e.seedUser("root", StatusActive, 1, 0, false, AdminRole), true},
+		{"disabled admin", e.seedUser("gone", StatusDisabled, 1, 0, false, AdminRole), false},
+		{"invited admin", e.seedUser("new", StatusInvited, 0, 0, true, AdminRole), false},
+		{"active non-admin", e.seedUser("user", StatusActive, 1, 0, false), false},
+		{"admin on another client", appAdmin, false},
+		{"unknown sub", uuid.NewV7().String(), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got bool
+			err := e.store.Read(t.Context(), func(tx *sql.Tx) error {
+				var err error
+				got, err = IsAdmin(t.Context(), tx, tc.sub)
+				return err
+			})
+			if err != nil || got != tc.want {
+				t.Errorf("IsAdmin = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestListAndGetUser(t *testing.T) {
+	e := newEnv(t)
+	b := e.seedUser("bob", StatusInvited, 0, 0, false)
+	e.seedUser("alice", StatusActive, 1, 0, false)
+	err := e.store.Read(t.Context(), func(tx *sql.Tx) error {
+		users, err := ListUsers(t.Context(), tx)
+		if err != nil {
+			return err
+		}
+		if len(users) != 2 || users[0].Username != "alice" || users[1].Username != "bob" {
+			t.Errorf("ListUsers = %+v", users)
+		}
+		if u, err := GetUser(t.Context(), tx, b); err != nil || u.Username != "bob" || u.Status != StatusInvited {
+			t.Errorf("GetUser = %+v, %v", u, err)
+		}
+		if _, err := GetUser(t.Context(), tx, "nope"); !errors.Is(err, ErrNotFound) {
+			t.Errorf("GetUser(unknown) = %v, want ErrNotFound", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

@@ -54,7 +54,7 @@ func testRoutes(t *testing.T, s *store.Store) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return routes(s, logger, api.New(s, log, c, logger, time.Now), testDist)
+	return routes(s, logger, api.New("https://iam.example.com", s, log, c, logger, time.Now), testDist)
 }
 
 func testHandler(t *testing.T) http.Handler {
@@ -174,6 +174,40 @@ func TestPasskeyRoutes(t *testing.T) {
 			}
 			if w := do(h, "GET", path, nil); w.Code != http.StatusMethodNotAllowed {
 				t.Errorf("GET: %d, want 405", w.Code)
+			}
+		})
+	}
+}
+
+// Every admin route (PRD §5.6, §5.7) is registered, guarded (401 without a
+// session, the guard's JSON error rather than a mux 404/405), no-store,
+// and refuses cross-site requests.
+func TestAdminRoutes(t *testing.T) {
+	h := testHandler(t)
+	const sub = "/api/admin/users/0193a1b2-0000-7000-8000-000000000001"
+	for _, route := range []string{
+		"GET /api/admin/users",
+		"POST /api/admin/users",
+		"GET " + sub,
+		"DELETE " + sub,
+		"PUT " + sub + "/description",
+		"POST " + sub + "/disable",
+		"POST " + sub + "/enable",
+		"POST " + sub + "/link",
+		"DELETE " + sub + "/passkeys/1",
+		"DELETE " + sub + "/sessions",
+	} {
+		t.Run(route, func(t *testing.T) {
+			method, path, _ := strings.Cut(route, " ")
+			w := do(h, method, "https://example.com"+path, map[string]string{"Sec-Fetch-Site": "same-origin"})
+			if w.Code != http.StatusUnauthorized || w.Header().Get("Cache-Control") != "no-store" ||
+				!strings.Contains(w.Body.String(), `"error"`) {
+				t.Errorf("without a session: %d %q, Cache-Control %q", w.Code, w.Body, w.Header().Get("Cache-Control"))
+			}
+			if method != "GET" {
+				if w := do(h, method, "https://example.com"+path, map[string]string{"Sec-Fetch-Site": "cross-site"}); w.Code != http.StatusForbidden {
+					t.Errorf("cross-site: %d, want 403", w.Code)
+				}
 			}
 		})
 	}

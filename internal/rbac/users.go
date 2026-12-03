@@ -229,6 +229,12 @@ func roleDetails(clientID, role string) string {
 }
 
 func getUser(ctx context.Context, tx *audit.Tx, sub string) (User, error) {
+	return GetUser(ctx, tx.Tx, sub)
+}
+
+// GetUser returns the user with that sub, or ErrNotFound. It only reads,
+// so a read transaction is fine.
+func GetUser(ctx context.Context, tx *sql.Tx, sub string) (User, error) {
 	var u User
 	err := tx.QueryRowContext(ctx,
 		`SELECT sub, username, status, description FROM users WHERE sub = ?`, sub).
@@ -258,7 +264,16 @@ func roleID(ctx context.Context, tx *audit.Tx, clientID, role string) (int64, er
 // checkNotLastAdmin returns ErrLastAdmin if sub is an active holder of
 // admin on iam and no other active user holds it (PRD §5.1). Invited and
 // disabled holders don't count: they can't sign in to administer iam.
+// Neither does an active holder without a passkey (an admin removed it,
+// see authn.RemovePasskey): they can't sign in either.
 func checkNotLastAdmin(ctx context.Context, tx *audit.Tx, sub string) error {
+	return CheckNotLastAdmin(ctx, tx, sub)
+}
+
+// CheckNotLastAdmin is checkNotLastAdmin for other packages: authn refuses
+// to remove the last passkey of the last admin, which would lock iam's
+// administration out just like disabling them.
+func CheckNotLastAdmin(ctx context.Context, tx *audit.Tx, sub string) error {
 	var isActiveAdmin bool
 	var others int
 	err := tx.QueryRowContext(ctx, `
@@ -267,6 +282,7 @@ func checkNotLastAdmin(ctx context.Context, tx *audit.Tx, sub string) error {
 			JOIN user_roles ur ON ur.user_sub = u.sub
 			JOIN roles r ON r.id = ur.role_id
 			WHERE u.status = 'active' AND r.client_id = ? AND r.name = ?
+			  AND EXISTS (SELECT 1 FROM passkeys p WHERE p.user_sub = u.sub)
 		)
 		SELECT EXISTS (SELECT 1 FROM active_admins WHERE sub = ?),
 		       (SELECT count(*) FROM active_admins WHERE sub <> ?)`,
@@ -307,4 +323,46 @@ func UserByUsername(ctx context.Context, tx *audit.Tx, username string) (User, e
 		return User{}, fmt.Errorf("rbac: read user: %w", err)
 	}
 	return u, nil
+}
+
+// ListUsers returns every user, ordered by username, for the admin UI (PRD
+// §5.7). There is no paging: the user pool is small (PRD §9 sizes it at
+// 3,000).
+func ListUsers(ctx context.Context, tx *sql.Tx) ([]User, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT sub, username, status, description FROM users ORDER BY username`)
+	if err != nil {
+		return nil, fmt.Errorf("rbac: list users: %w", err)
+	}
+	defer rows.Close()
+	users := []User{}
+	for rows.Next() {
+		var u User
+		if err := rows.Scan(&u.Sub, &u.Username, &u.Status, &u.Description); err != nil {
+			return nil, fmt.Errorf("rbac: list users: %w", err)
+		}
+		users = append(users, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("rbac: list users: %w", err)
+	}
+	return users, nil
+}
+
+// IsAdmin reports whether sub is an active user holding admin on iam, the
+// check every admin request makes (PRD §5.6), so a revoked role or a
+// disabled user loses access on the next request.
+func IsAdmin(ctx context.Context, tx *sql.Tx, sub string) (bool, error) {
+	var ok bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM users u
+			JOIN user_roles ur ON ur.user_sub = u.sub
+			JOIN roles r ON r.id = ur.role_id
+			WHERE u.sub = ? AND u.status = 'active' AND r.client_id = ? AND r.name = ?)`,
+		sub, IAMClient, AdminRole).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("rbac: check admin: %w", err)
+	}
+	return ok, nil
 }

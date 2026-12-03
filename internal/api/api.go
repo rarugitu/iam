@@ -13,6 +13,7 @@ import (
 // API holds what the /api handlers share. internal/server registers its
 // handler methods; the API itself registers nothing.
 type API struct {
+	issuer     string // https://<host>, for the links shown to admins
 	store      *store.Store
 	log        *audit.Log
 	ceremonies *authn.Ceremonies
@@ -20,11 +21,12 @@ type API struct {
 	now        func() time.Time
 }
 
-// New returns the UI's JSON API over s. log records audit entries,
-// ceremonies runs the WebAuthn ceremonies, logger receives what isn't
-// audited (rejected passkeys, internal errors).
-func New(s *store.Store, log *audit.Log, ceremonies *authn.Ceremonies, logger *slog.Logger, now func() time.Time) *API {
-	return &API{store: s, log: log, ceremonies: ceremonies, logger: logger, now: now}
+// New returns the UI's JSON API over s. issuer is the validated
+// https://<host> that enrollment links start with, log records audit
+// entries, ceremonies runs the WebAuthn ceremonies, logger receives what
+// isn't audited (rejected passkeys, internal errors).
+func New(issuer string, s *store.Store, log *audit.Log, ceremonies *authn.Ceremonies, logger *slog.Logger, now func() time.Time) *API {
+	return &API{issuer: issuer, store: s, log: log, ceremonies: ceremonies, logger: logger, now: now}
 }
 
 // internalError logs err and answers 500 without details (the HTTP layer

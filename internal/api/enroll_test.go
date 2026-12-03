@@ -60,7 +60,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.api = New(s, e.log, c, logger, now)
+	e.api = New(testIssuer, s, e.log, c, logger, now)
 	t.Cleanup(func() {
 		// PRD §6: logs never contain link tokens or session IDs.
 		for _, tok := range e.tokens {
@@ -127,12 +127,28 @@ func (e *testEnv) browser() *browser { return &browser{e: e, cookies: map[string
 
 func (b *browser) post(h http.HandlerFunc, path string, body any) *httptest.ResponseRecorder {
 	b.e.t.Helper()
-	raw, err := json.Marshal(body)
-	if err != nil {
-		b.e.t.Fatal(err)
+	return b.send(h, http.MethodPost, path, body)
+}
+
+// send calls h with a request from this browser. A nil body sends none;
+// pathValues are name, value pairs for r.PathValue (the mux sets them in
+// production).
+func (b *browser) send(h http.HandlerFunc, method, path string, body any, pathValues ...string) *httptest.ResponseRecorder {
+	b.e.t.Helper()
+	var r *http.Request
+	if body == nil {
+		r = httptest.NewRequest(method, testIssuer+path, nil)
+	} else {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			b.e.t.Fatal(err)
+		}
+		r = httptest.NewRequest(method, testIssuer+path, bytes.NewReader(raw))
+		r.Header.Set("Content-Type", "application/json")
 	}
-	r := httptest.NewRequest(http.MethodPost, testIssuer+path, bytes.NewReader(raw))
-	r.Header.Set("Content-Type", "application/json")
+	for i := 0; i+1 < len(pathValues); i += 2 {
+		r.SetPathValue(pathValues[i], pathValues[i+1])
+	}
 	for _, c := range b.cookies {
 		r.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
 	}
