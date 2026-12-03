@@ -5,7 +5,7 @@ description: Write, run and debug Playwright end-to-end tests for iam's passkey 
 
 # Passkey E2E tests (Playwright)
 
-PRD §9 requires Playwright E2E tests with a virtual authenticator. Go table tests cover protocol rules and anything time-based (expiry, the 5-minute freshness rule). E2E covers what only a browser shows: ceremonies, cookies, redirects, CSP, CSRF and the UI.
+PRD §9 requires Playwright E2E tests with a virtual authenticator. Go table tests cover protocol rules and anything time-based (expiry, timeouts). E2E covers what only a browser shows: ceremonies, cookies, redirects, CSP, CSRF and the UI.
 
 ## Layout
 
@@ -69,7 +69,7 @@ No test-only endpoints, flags or env vars in the binary (§9). Bootstrap only th
 | Re-enrollment §5.2 | re-enroll link works; afterwards the old credential no longer logs in and the user's other sessions are gone |
 | Login §5.2 | usernameless login with a seeded credential; no credential → accessible error, no session; disabled user can't log in |
 | Session §5.3 | session cookie is `__Host-`, `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`; a new ID after each login |
-| Code flow §5.4/§5.5 | redirect carries `code`, `state` and `iss`; `/token` with the PKCE verifier; ID token has `auth_time`; access token header `typ: at+jwt`; `roles` holds this client's roles only; `client_id=iam` → error page |
+| Code flow §5.4/§5.5 | redirect carries `code`, `state` and `iss`; `/token` with the PKCE verifier; ID token has `auth_time` and `preferred_username` (even without `profile`); access token header `typ: at+jwt`; `roles` holds this client's roles only; `client_id=iam` → error page |
 | Re-authentication §5.4 | `prompt=login` and `max_age=0` run the passkey ceremony again despite a session, and `auth_time` increases |
 | Silent renewal §5.4/§8 | `prompt=none` with a session → bare redirect with a code; without a session → `error=login_required`; works in a hidden iframe (same-site project below) |
 | Redirect safety §5.4 | unregistered or near-miss `redirect_uri` → error page, **no** redirect |
@@ -79,7 +79,7 @@ No test-only endpoints, flags or env vars in the binary (§9). Bootstrap only th
 | CSRF §6 | a `fetch` POST to `/api/*` from the fake RP origin is rejected |
 | CSP §6 | no `securitypolicyviolation` or CSP console error in any flow (including the QR page) |
 
-Time-based rules (link expiry, the 5-minute freshness for passkey changes, idle and absolute timeouts) belong in Go tests with an injected clock, not E2E.
+Time-based rules (link expiry, idle and absolute timeouts) belong in Go tests with an injected clock, not E2E.
 
 Patterns:
 - **Fake relying party:** `context.route('https://rp.test/**', r => r.fulfill({ body: 'ok' }))`. Register `https://rp.test/cb` for the client, then read `code`, `state` and `iss` from `page.url()`. Exchange the code with `request.post('/token', { form })`.

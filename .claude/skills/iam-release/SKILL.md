@@ -78,20 +78,20 @@ The `Dockerfile` is multi-stage: node (web build) → Go (static binary) → `gc
   - Env is exactly the §8 set. `IAM_MASTER_KEY_FILE` points at the master-key Secret, mounted as a file.
   - Shutdown: `terminationGracePeriodSeconds` covers the in-flight drain on SIGTERM.
 - **cert-manager `Certificate`** for the issuer host. Its Secret is mounted read-only, and iam reloads it by **polling** the files, since Kubernetes swaps a `..data` symlink.
-- **Service** `type: LoadBalancer`, `externalTrafficPolicy: Local`, port 443 → 8443. **No Ingress**: iam terminates TLS and sees real client IPs for rate limiting.
+- **Service** `type: ClusterIP` on 8443, plus a Traefik **`IngressRouteTCP`** (`HostSNI(<issuer host>)`, `tls.passthrough: true`) on Traefik's `websecure` entrypoint. iam terminates TLS itself. There is no Ingress resource and no PROXY protocol, so iam sees Traefik's address (no rate limiting, §6). The chart needs Traefik's CRDs (`traefik.io/v1alpha1`).
 - **Probes:** `scheme: HTTPS`, liveness `/healthz`, readiness `/readyz` (DB writable, active key loaded).
 - **securityContext:** `runAsNonRoot`, `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, drop `ALL`, `seccompProfile: RuntimeDefault`.
 - **Backup CronJob**, daily:
   - Runs `/iam backup <file>` (`VACUUM INTO`) with pod affinity to iam's node, because the RWO volume attaches to one node.
   - Writes to a separate backup PVC on encrypted storage and keeps 14 copies.
   - **Open item:** the distroless image has no shell, so `iam backup <file>` alone can't date-stamp files or prune to 14. Decide at M4: either `iam backup` takes a directory and keeps 14 (PRD change), or the CronJob adds a minimal shell container just for naming and pruning.
-- Values stay minimal: image digest, issuer host, master-key Secret name, storage class and size (DB and backup), cert-manager `issuerRef`, backup schedule.
+- Values stay minimal: image digest, issuer host, Traefik entrypoint name, master-key Secret name, storage class and size (DB and backup), cert-manager `issuerRef`, backup schedule.
 - Install notes must state that root of trust is `pods/exec` in the namespace plus PVC and Secret access, and that namespace RBAC restricts both (§5.2).
 
 Check:
 ```bash
 helm lint deploy/helm/iam
-helm template iam deploy/helm/iam | kubeconform -strict -summary -ignore-missing-schemas   # if kubeconform is installed
+helm template iam deploy/helm/iam | kubeconform -strict -summary -ignore-missing-schemas   # if installed; skips cert-manager/Traefik CRDs
 helm template iam deploy/helm/iam | grep -q '^  replicas: 1$'
 ```
 

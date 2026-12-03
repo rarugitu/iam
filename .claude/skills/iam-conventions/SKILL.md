@@ -19,7 +19,7 @@ internal/keys/       RSA-2048 RS256 keys: next/active/retired, rotation, AES-256
 internal/rbac/       clients, redirect URIs, roles, assignments, last-admin rule
 internal/audit/      HMAC-chained audit_log, slog witness, pruning, verification
 internal/api/        /api/* JSON handlers for the UI (no OpenAPI document, PRD §5.7)
-internal/server/     mux, middleware (headers, CrossOriginProtection, CORS, rate limit), TLS reload, SPA, graceful shutdown
+internal/server/     mux, middleware (headers, CrossOriginProtection, CORS), TLS reload, SPA, graceful shutdown
 web/                 React app; web/embed.go holds //go:embed all:dist
 deploy/helm/iam/     Helm chart (M4)
 test/conformance/    conformance suite config, patch, expected results (see oidc-conformance)
@@ -48,7 +48,7 @@ Nothing else is allowed. In particular there is no UI kit, no CSS framework, no 
 - Wrap errors with `%w`. The HTTP layer maps errors and never leaks internals. OAuth errors follow RFC 6749 §5.2 and §4.1.2.1, except that an invalid `client_id` or `redirect_uri` shows an error page and never redirects.
 - No interfaces with a single implementation. `store` is a concrete type (PRD §3), and tests use real SQLite.
 - Inject `now func() time.Time` wherever expiry matters.
-- **No in-memory copies of database state.** CLI commands write to the live DB while the server runs (§7). The only in-memory state is pending authorization requests (10 min), WebAuthn challenges (5 min) and rate-limit buckets.
+- **No in-memory copies of database state.** CLI commands write to the live DB while the server runs (§7). The only in-memory state is pending authorization requests (10 min) and WebAuthn challenges (5 min). Both maps are **capped**, evicting the oldest entries first, because there is no rate limiting (§6).
 - Env vars are exactly `IAM_ISSUER`, `IAM_DB`, `IAM_LISTEN`, `IAM_MASTER_KEY_FILE`, `IAM_TLS_CERT` and `IAM_TLS_KEY`. At startup, check that the issuer is `https://<host>` with no path. There are no runtime settings.
 
 ### Constants, not settings (PRD §5, §8)
@@ -59,7 +59,6 @@ Nothing else is allowed. In particular there is no UI kit, no CSS framework, no 
 | Session idle / absolute | 8 h / 7 d |
 | Enrollment link / re-enroll link | 24 h / 1 h |
 | WebAuthn challenge / pending authorize request | 5 min / 10 min |
-| Passkey add/remove needs a login within | 5 min |
 | Passkeys per user | max 10 |
 | Key rotation / publish before and after signing | 90 d / ≥ 24 h |
 | JWKS `Cache-Control` | 1 h |
@@ -80,7 +79,7 @@ Nothing else is allowed. In particular there is no UI kit, no CSS framework, no 
   - Challenges are single-use, last 5 min, and are bound to the browser by a short-lived `__Host-` cookie.
 - CSRF: wrap `/api/*` in `http.CrossOriginProtection`. No CSRF tokens. OIDC endpoints are not wrapped, and `/logout` relies on its confirmation step.
 - CORS: `Access-Control-Allow-Origin: *`, without credentials, **only** on discovery, `/jwks.json`, `/token` and `/userinfo`.
-- Rate limits key on the IP from `r.RemoteAddr`. Never trust `X-Forwarded-For`.
+- No rate limiting (§6). Behind Traefik TLS passthrough, `r.RemoteAddr` is Traefik's address: record it in audit entries as-is, and never derive client IPs from headers.
 - Admin access requires role `admin` on client `iam`, checked on every request. The last active admin can't be disabled, deleted or lose the role.
 - Never log tokens, codes, session IDs, link tokens or the master key.
 - Set `Cache-Control: no-store` on `/token`, `/userinfo` and `/api/*`. Limit request bodies with `http.MaxBytesReader`; decode JSON with `DisallowUnknownFields`.
@@ -108,7 +107,7 @@ Nothing else is allowed. In particular there is no UI kit, no CSS framework, no 
 - Every MUST-style rule gets a negative test. Examples:
   - `plain` or missing PKCE; expired or reused code; near-miss redirect URI; `client_id=iam`.
   - An ID token presented to `/userinfo` (`typ` must be `at+jwt`); wrong `aud`.
-  - Removing the last passkey; an 11th passkey; adding or removing a passkey with a login older than 5 min.
+  - Removing the last passkey; an 11th passkey; a flood of ceremony starts stays within the in-memory caps.
   - Disabled user; removing the last admin; cross-origin `/api` POST; idle and absolute expiry.
   - Decreasing counter (logged, not blocked); `prompt=login` and `max_age` forcing a ceremony; `id_token_hint` naming another user.
 - `go vet ./...` and `go test ./...` must pass. Add `go test -race ./...` in CI; the release build is `CGO_ENABLED=0`.
@@ -129,5 +128,5 @@ Nothing else is allowed. In particular there is no UI kit, no CSS framework, no 
 1. Which PRD section requires this? If none, remove it.
 2. New dependency, env var, setting, endpoint, table, column, claim or scope? Each needs a citation.
 3. Interface, plugin point or generic layer with fewer than two implementations? Remove it.
-4. Does it prepare for a non-goal? Examples: refresh tokens, revocation, federation, tenants, Postgres, consent, client secrets, step-up beyond `prompt=login`/`max_age`, bulk import, localization, a metrics endpoint, OpenAPI. Remove it.
+4. Does it prepare for a non-goal? Examples: rate limiting, refresh tokens, revocation, federation, tenants, Postgres, consent, client secrets, step-up beyond `prompt=login`/`max_age`, bulk import, localization, a metrics endpoint, OpenAPI. Remove it.
 5. Could a setting be a constant, or code be deleted rather than configured? Do that.
