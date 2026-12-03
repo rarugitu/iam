@@ -8,6 +8,13 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M1.17 Playwright E2E (5c5bd32)
+- Done: `web/playwright.config.ts` (projects setup/chromium/firefox/webkit), `web/e2e/{iam,fixtures,auth.setup,teardown}.ts`, `enroll.spec.ts`, `login.spec.ts`. @playwright/test 1.65.2 = browser revs already in `~/.cache/ms-playwright` (chromium-1255, firefox-1572, webkit-2388). 31 tests green on all three in ~6 s; 91/91 with `--repeat-each=3`. CI runs them after the static build.
+- Run: `npm --prefix web run build && CGO_ENABLED=0 go build -o bin/iam ./cmd/iam && cd web && npx playwright test`. Fixed port 8443 (one run at a time). Server log: `web/playwright/iam.log` (gitignored); the temp dir with cert/master key/DB is deleted by the global teardown. Helpers: `cli`, `createUser`, `reenroll` (iam.ts), `admin` fixture (seeds the slot's passkey, writes signCount back), `freshContext(browser)`, `session(context)`, `uniqueName`.
+- e2e/*.ts is NOT type-checked (`tsc -b` covers src only; type-checking it would need `@types/node`, not allowlisted). Playwright transpiles it, so a type error only shows at run time.
+- Fixed in the UI: pasting a new link into the tab holding an old one is a hash-only navigation; Enroll now reloads on `hashchange`. Skill `passkey-e2e` corrected: parallelIndex, not workerIndex. Not covered yet (needs M2): "other sessions gone after re-enroll" and "disabled user can't log in" (no endpoint shows a session, no admin API): add them in M2.09/M3.06.
+- Next: M1.18 Footprint gates (skill `iam-release`). Login bundle 84 KB gz.
+
 ### 2026-12-03 M1.16 SPA serving (d935d64)
 - Done: `internal/server/spa.go` on mux `/` (not `GET /`: ServeMux panics on that next to `/api/`, so spa returns 405 `Allow: GET, HEAD` itself). `/assets/*` → file with `public, max-age=31536000, immutable`, else 404 (never HTML). Any other non-dotfile dist file, else `index.html`, both `no-cache`. No dist index (binary built without UI) → 404. `routes(s, logger, ui, dist fs.FS)`; `Run` passes `fs.Sub(web.Dist, "dist")`; tests use `testDist` (fstest.MapFS) in `spa_test.go`, and `TestEmbeddedDist` checks the real build (skips if unbuilt).
 - M2 must keep `serverPaths`/`serverPrefixes` in spa.go in step with new OIDC routes: they make e.g. `GET /token` a 404 instead of index.html. If M2.08 adds SPA pages for logout confirmation / signed-out, give them paths other than exactly `/logout` (e.g. `/logout/confirm`, `/signed-out`): `/logout` itself is reserved as an exact path, not a prefix.
