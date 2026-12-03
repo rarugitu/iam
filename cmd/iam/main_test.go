@@ -1,0 +1,57 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+)
+
+func TestRun(t *testing.T) {
+	tests := []struct {
+		name   string
+		args   []string
+		code   int
+		stderr string
+	}{
+		{"no command", nil, exitUsage, "missing command"},
+		{"unknown command", []string{"frobnicate"}, exitUsage, "unknown command"},
+		{"serve extra arg", []string{"serve", "x"}, exitUsage, "serve takes no arguments"},
+		{"admin no subcommand", []string{"admin"}, exitUsage, "admin create|reenroll"},
+		{"admin unknown subcommand", []string{"admin", "delete", "bob"}, exitUsage, "admin create|reenroll"},
+		{"admin create no username", []string{"admin", "create"}, exitUsage, "admin create|reenroll"},
+		{"admin create extra arg", []string{"admin", "create", "bob", "x"}, exitUsage, "admin create|reenroll"},
+		{"backup no file", []string{"backup"}, exitUsage, "backup <file>"},
+		{"keys no subcommand", []string{"keys"}, exitUsage, "keys rotate"},
+		{"keys rotate bad flag", []string{"keys", "rotate", "--force"}, exitUsage, "keys rotate"},
+		{"serve", []string{"serve"}, exitError, "iam serve: not implemented"},
+		{"admin create", []string{"admin", "create", "bob"}, exitError, "iam admin create: not implemented"},
+		{"admin reenroll", []string{"admin", "reenroll", "bob"}, exitError, "iam admin reenroll: not implemented"},
+		{"backup", []string{"backup", "/tmp/x.db"}, exitError, "iam backup: not implemented"},
+		{"keys rotate", []string{"keys", "rotate"}, exitError, "iam keys rotate: not implemented"},
+		{"keys rotate emergency", []string{"keys", "rotate", "--emergency"}, exitError, "iam keys rotate: not implemented"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := run(context.Background(), tt.args, &stdout, &stderr)
+			if code != tt.code {
+				t.Errorf("exit code = %d, want %d", code, tt.code)
+			}
+			if !strings.Contains(stderr.String(), tt.stderr) {
+				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.stderr)
+			}
+		})
+	}
+}
+
+func TestParseEmergency(t *testing.T) {
+	cmd, err := parse([]string{"keys", "rotate", "--emergency"})
+	if err != nil || !cmd.emergency {
+		t.Fatalf("parse = %+v, %v; want emergency", cmd, err)
+	}
+	cmd, err = parse([]string{"keys", "rotate"})
+	if err != nil || cmd.emergency {
+		t.Fatalf("parse = %+v, %v; want no emergency", cmd, err)
+	}
+}
