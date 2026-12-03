@@ -8,6 +8,13 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M1.05 Schema for M1 (f2abe7b)
+- Done: `internal/store/migrations/0001_m1_schema.sql` (STRICT tables): `users(sub TEXT pk len 36, username UNIQUE + CHECK, status, description '')`, `passkeys(id INTEGER pk, credential_id BLOB UNIQUE, user_sub, public_key, sign_count 0..2^32-1, backup_eligible 0/1, name, created_at)`, `invites(user_sub pk, token_hash UNIQUE 32 B, kind 'enroll'|'reenroll', expires_at)`, `sessions(id_hash pk 32 B, user_sub, auth_time, last_active, created_at)`, `clients(client_id pk)`, `roles(id pk, client_id, name, UNIQUE(client_id,name))`, `user_roles(user_sub, role_id) pk both`, `audit_log(seq pk, time, actor, action, target, client_ip, details, prev_hash 32 B, hash 32 B)`. Seeds `iam` + `admin`.
+- invites has one row per user (pk `user_sub`): M1.08 issues with `INSERT … ON CONFLICT(user_sub) DO UPDATE` (or delete + insert) and consumes with `DELETE … WHERE token_hash = ? RETURNING`. audit_log text columns are NOT NULL ('' when not applicable) so M1.06's hashed encoding has one form; `seq` is assigned explicitly by M1.06 (no AUTOINCREMENT).
+- `backup_eligible` is stored because go-webauthn v0.18.2 refuses a login whose BE flag differs from the credential record; set `Credential.Flags.BackupEligible` from it in M1.14. No transports/AAGUID/attestation columns (not needed by any PRD rule).
+- Guarding `iam`/`admin` from delete/rename and the last-admin rule are left to code (M1.07, M2.01), no triggers. Deleting a client cascades to its roles and assignments.
+- Next: M1.06 Audit write path. Test helpers in `internal/store/schema_test.go` (`seedUser`, `exec`, `count`) are package-internal.
+
 ### 2026-12-03 M1.04 Store and migrations (d6b1bee)
 - Done: `internal/store`: `Open(ctx, path)` (pragmas + `_txlock=immediate` in the DSN, `SetMaxOpenConns(1)`, migrations in one write tx, refuses a DB whose `user_version` is newer than the binary), `Close`, `Write(ctx, func(*sql.Tx) error)`. No read helper or `DB()` accessor yet: add store methods as tasks need them. Tests use `open(ctx, path, fstest.MapFS)` for synthetic migrations.
 - modernc.org/sqlite v1.64.0 (first §7 module in go.mod) supports `_txlock=immediate`; read-only `BeginTx` stays `BEGIN`. Recorded in the iam-conventions skill. Removing the option makes the two-store tests fail at once with SQLITE_BUSY, so they really test it.
