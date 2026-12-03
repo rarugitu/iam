@@ -1,0 +1,360 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"io/fs"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+)
+
+func mapFS(files map[string]string) fstest.MapFS {
+	m := fstest.MapFS{}
+	for name, body := range files {
+		m[name] = &fstest.MapFile{Data: []byte(body)}
+	}
+	return m
+}
+
+var twoMigrations = map[string]string{
+	"0001_parent.sql": "CREATE TABLE parent (id INTEGER PRIMARY KEY);",
+	"0002_child.sql": `CREATE TABLE child (
+		id INTEGER PRIMARY KEY,
+		parent_id INTEGER NOT NULL REFERENCES parent(id) ON DELETE CASCADE
+	);
+	CREATE TABLE counter (n INTEGER NOT NULL);
+	INSERT INTO counter (n) VALUES (0);`,
+}
+
+func openTest(t *testing.T, path string, files map[string]string) *Store {
+	t.Helper()
+	s, err := open(t.Context(), path, mapFS(files))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func userVersion(t *testing.T, s *Store) int {
+	t.Helper()
+	var v int
+	if err := s.db.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestOpenEmbedded(t *testing.T) {
+	s, err := Open(t.Context(), filepath.Join(t.TempDir(), "iam.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
+	sub, err := fs.Sub(embedded, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms, err := loadMigrations(sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := userVersion(t, s); got != len(ms) {
+		t.Errorf("user_version = %d, want %d", got, len(ms))
+	}
+}
+
+func TestPragmas(t *testing.T) {
+	s := openTest(t, filepath.Join(t.TempDir(), "iam.db"), twoMigrations)
+	tests := []struct {
+		pragma string
+		want   string
+	}{
+		{"foreign_keys", "1"},
+		{"journal_mode", "wal"},
+		{"busy_timeout", "5000"},
+		{"temp_store", "2"}, // MEMORY
+	}
+	for _, tc := range tests {
+		t.Run(tc.pragma, func(t *testing.T) {
+			var got string
+			if err := s.db.QueryRowContext(t.Context(), "PRAGMA "+tc.pragma).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("PRAGMA %s = %q, want %q", tc.pragma, got, tc.want)
+			}
+		})
+	}
+	if n := s.db.Stats().MaxOpenConnections; n != 1 {
+		t.Errorf("MaxOpenConnections = %d, want 1", n)
+	}
+}
+
+func TestForeignKeysEnforced(t *testing.T) {
+	s := openTest(t, filepath.Join(t.TempDir(), "iam.db"), twoMigrations)
+	ctx := t.Context()
+
+	err := s.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "INSERT INTO child (id, parent_id) VALUES (1, 42)")
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
+		t.Fatalf("insert with missing parent: err = %v, want FOREIGN KEY constraint failure", err)
+	}
+
+	// ON DELETE CASCADE only works with foreign_keys on.
+	err = s.Write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO parent (id) VALUES (1)"); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO child (id, parent_id) VALUES (1, 1)"); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "DELETE FROM parent WHERE id = 1")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM child").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("children after parent delete = %d, want 0 (cascade)", n)
+	}
+}
+
+func TestMigrations(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "iam.db")
+	ctx := t.Context()
+
+	s := openTest(t, path, map[string]string{"0001_parent.sql": twoMigrations["0001_parent.sql"]})
+	if got := userVersion(t, s); got != 1 {
+		t.Fatalf("user_version after first open = %d, want 1", got)
+	}
+	if err := s.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "INSERT INTO parent (id) VALUES (7)")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	// Advancing applies only the new migration: re-running 0001 would fail
+	// on CREATE TABLE parent.
+	s = openTest(t, path, twoMigrations)
+	if got := userVersion(t, s); got != 2 {
+		t.Fatalf("user_version after second open = %d, want 2", got)
+	}
+	s.Close()
+
+	// Re-running with nothing new is a no-op and keeps the data.
+	s = openTest(t, path, twoMigrations)
+	if got := userVersion(t, s); got != 2 {
+		t.Errorf("user_version after third open = %d, want 2", got)
+	}
+	var id int
+	if err := s.db.QueryRowContext(ctx, "SELECT id FROM parent").Scan(&id); err != nil || id != 7 {
+		t.Errorf("parent row = %d, %v; want 7", id, err)
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx, "SELECT n FROM counter").Scan(&n); err != nil || n != 0 {
+		t.Errorf("counter = %d, %v; want one row with 0", n, err)
+	}
+}
+
+func TestMigrationFailureRollsBack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "iam.db")
+	_, err := open(t.Context(), path, mapFS(map[string]string{
+		"0001_parent.sql": twoMigrations["0001_parent.sql"],
+		"0002_broken.sql": "CREATE TABLE ok (id INTEGER); THIS IS NOT SQL;",
+	}))
+	if err == nil {
+		t.Fatal("open with a broken migration succeeded")
+	}
+
+	s := openTest(t, path, nil)
+	if got := userVersion(t, s); got != 0 {
+		t.Errorf("user_version after failed migration = %d, want 0", got)
+	}
+	var n int
+	if err := s.db.QueryRowContext(t.Context(),
+		"SELECT count(*) FROM sqlite_schema WHERE name IN ('parent', 'ok')").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("%d tables left behind by a failed migration run, want 0", n)
+	}
+}
+
+func TestNewerDatabaseRefused(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "iam.db")
+	s := openTest(t, path, twoMigrations)
+	s.Close()
+
+	_, err := open(t.Context(), path, mapFS(map[string]string{"0001_parent.sql": twoMigrations["0001_parent.sql"]}))
+	if err == nil || !strings.Contains(err.Error(), "newer than this binary") {
+		t.Fatalf("open with older binary: err = %v, want refusal", err)
+	}
+}
+
+func TestBadMigrationNames(t *testing.T) {
+	tests := []struct {
+		name  string
+		files map[string]string
+	}{
+		{"no padding", map[string]string{"1_parent.sql": ""}},
+		{"not sql", map[string]string{"0001_parent.txt": ""}},
+		{"uppercase", map[string]string{"0001_Parent.sql": ""}},
+		{"starts at 2", map[string]string{"0002_parent.sql": ""}},
+		{"gap", map[string]string{"0001_a.sql": "", "0003_c.sql": ""}},
+		{"duplicate version", map[string]string{"0001_a.sql": "", "0001_b.sql": ""}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := loadMigrations(mapFS(tc.files)); err == nil {
+				t.Error("loadMigrations succeeded, want error")
+			}
+		})
+	}
+
+	ms, err := loadMigrations(mapFS(map[string]string{".gitkeep": "", "0001_a.sql": "x"}))
+	if err != nil || len(ms) != 1 {
+		t.Errorf("dot-file not skipped: %v, %d migrations", err, len(ms))
+	}
+}
+
+func TestOpenBadPath(t *testing.T) {
+	for _, p := range []string{"", filepath.Join(t.TempDir(), "iam.db?mode=ro")} {
+		if _, err := open(t.Context(), p, mapFS(nil)); err == nil {
+			t.Errorf("open(%q) succeeded, want error", p)
+		}
+	}
+}
+
+func TestWriteRollsBackOnError(t *testing.T) {
+	s := openTest(t, filepath.Join(t.TempDir(), "iam.db"), twoMigrations)
+	ctx := t.Context()
+	boom := errors.New("boom")
+	err := s.Write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO parent (id) VALUES (1)"); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("Write err = %v, want %v", err, boom)
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM parent").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("rows after rolled-back write = %d, want 0", n)
+	}
+}
+
+// A second process's write (the CLI while the server runs, PRD §7) waits
+// for the first to commit instead of failing with SQLITE_BUSY.
+func TestSecondConnectionWriteWaits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "iam.db")
+	server := openTest(t, path, twoMigrations)
+	cli := openTest(t, path, twoMigrations)
+	ctx := t.Context()
+
+	holding := make(chan struct{})
+	release := make(chan struct{})
+	serverDone := make(chan error, 1)
+	go func() {
+		serverDone <- server.Write(ctx, func(tx *sql.Tx) error {
+			if _, err := tx.ExecContext(ctx, "UPDATE counter SET n = n + 1"); err != nil {
+				return err
+			}
+			close(holding)
+			<-release
+			return nil
+		})
+	}()
+	<-holding
+
+	cliDone := make(chan error, 1)
+	go func() {
+		cliDone <- cli.Write(ctx, func(tx *sql.Tx) error {
+			var n int
+			if err := tx.QueryRowContext(ctx, "SELECT n FROM counter").Scan(&n); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, "UPDATE counter SET n = ?", n+10)
+			return err
+		})
+	}()
+
+	select {
+	case err := <-cliDone:
+		t.Fatalf("second write finished while the first held the lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	if err := <-serverDone; err != nil {
+		t.Fatalf("first write: %v", err)
+	}
+	if err := <-cliDone; err != nil {
+		t.Fatalf("second write failed instead of waiting: %v", err)
+	}
+
+	var n int
+	if err := server.db.QueryRowContext(ctx, "SELECT n FROM counter").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 11 {
+		t.Errorf("counter = %d, want 11 (second write must see the first)", n)
+	}
+}
+
+// Read-modify-write from two processes never loses an update or errors:
+// the property the audit chain relies on (PRD §5.8). With deferred
+// transactions the reader's lock upgrade fails with SQLITE_BUSY.
+func TestConcurrentReadModifyWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "iam.db")
+	stores := []*Store{openTest(t, path, twoMigrations), openTest(t, path, twoMigrations)}
+	ctx := context.Background()
+	const perStore = 50
+
+	var wg sync.WaitGroup
+	errs := make(chan error, len(stores)*perStore)
+	for _, s := range stores {
+		wg.Go(func() {
+			for range perStore {
+				errs <- s.Write(ctx, func(tx *sql.Tx) error {
+					var n int
+					if err := tx.QueryRowContext(ctx, "SELECT n FROM counter").Scan(&n); err != nil {
+						return err
+					}
+					_, err := tx.ExecContext(ctx, "UPDATE counter SET n = ?", n+1)
+					return err
+				})
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent write: %v", err)
+		}
+	}
+	var n int
+	if err := stores[0].db.QueryRowContext(ctx, "SELECT n FROM counter").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != len(stores)*perStore {
+		t.Errorf("counter = %d, want %d", n, len(stores)*perStore)
+	}
+}
