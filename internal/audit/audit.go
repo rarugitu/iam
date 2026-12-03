@@ -55,6 +55,13 @@ type Event struct {
 	Details  string
 }
 
+// Actor is who makes a change and from where. Packages that change state
+// take one and record it with Tx.Record.
+type Actor struct {
+	ID       string // a user's sub, ActorCLI or ActorSystem
+	ClientIP string // r.RemoteAddr as-is; "" for the CLI and the system
+}
+
 // Entry is one stored audit_log row.
 type Entry struct {
 	Seq      int64
@@ -158,6 +165,14 @@ func (tx *Tx) Append(ctx context.Context, ev Event) (Entry, error) {
 	}
 	tx.entries = append(tx.entries, e)
 	return e, nil
+}
+
+// Record appends an entry for an action by `by`.
+func (tx *Tx) Record(ctx context.Context, by Actor, action, target, details string) error {
+	_, err := tx.Append(ctx, Event{
+		Actor: by.ID, Action: action, Target: target, ClientIP: by.ClientIP, Details: details,
+	})
+	return err
 }
 
 func checkEvent(ev Event) error {
