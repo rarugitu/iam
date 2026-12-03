@@ -243,29 +243,102 @@ func TestLoginInactiveUser(t *testing.T) {
 	}
 }
 
-// A registered passkey whose assertion fails verification is refused and
-// audited with actor system (PRD §5.8).
-func TestLoginRejectedPasskey(t *testing.T) {
-	cases := map[string]func(t *testing.T, k *authntest.SoftKey){
-		"no user verification": func(_ *testing.T, k *authntest.SoftKey) { k.Flags = authntest.FlagUP },
-		"wrong origin":         func(_ *testing.T, k *authntest.SoftKey) { k.Origin = "https://evil.example.com" },
-		"wrong rp id":          func(_ *testing.T, k *authntest.SoftKey) { k.RPID = "evil.example.com" },
-		"cross-origin iframe": func(_ *testing.T, k *authntest.SoftKey) {
-			k.CrossOrigin, k.TopOrigin = true, "https://evil.example.com"
-		},
-		"create instead of get": func(_ *testing.T, k *authntest.SoftKey) { k.Typ = "webauthn.create" },
-		"backup eligibility changed": func(_ *testing.T, k *authntest.SoftKey) {
-			k.Flags |= authntest.FlagBE
-		},
-		"wrong private key": func(t *testing.T, k *authntest.SoftKey) {
+// An assertion that names a registered passkey and its owner's user handle
+// but does not verify is refused and goes to slog only, with the claimed
+// sub: go-webauthn looks the owner up before it checks anything, and the
+// credential ID and sub are not secrets, so an unauthenticated request
+// must not add an audit entry (PRD §5.8, §6).
+func TestLoginUnverifiedPasskey(t *testing.T) {
+	cases := map[string]func(t *testing.T, e *testEnv, sub string, k *authntest.SoftKey, b *browser) []byte{
+		"wrong private key": func(t *testing.T, _ *testEnv, _ string, k *authntest.SoftKey, b *browser) []byte {
 			k.Priv = authntest.New(t, nil).Priv
+			return k.Get(t, b.loginBegin(), testIssuer)
+		},
+		"wrong private key, disabled user": func(t *testing.T, e *testEnv, sub string, k *authntest.SoftKey, b *browser) []byte {
+			e.write(func(ctx context.Context, tx *audit.Tx) error { return rbac.DisableUser(ctx, tx, cli, sub) })
+			k.Priv = authntest.New(t, nil).Priv
+			return k.Get(t, b.loginBegin(), testIssuer)
+		},
+		"wrong private key, backup eligibility changed": func(t *testing.T, _ *testEnv, _ string, k *authntest.SoftKey, b *browser) []byte {
+			k.Priv = authntest.New(t, nil).Priv
+			k.Flags |= authntest.FlagBE
+			return k.Get(t, b.loginBegin(), testIssuer)
+		},
+		"signature cut short": func(t *testing.T, _ *testEnv, _ string, k *authntest.SoftKey, b *browser) []byte {
+			var cred map[string]any
+			if err := json.Unmarshal(k.Get(t, b.loginBegin(), testIssuer), &cred); err != nil {
+				t.Fatal(err)
+			}
+			resp := cred["response"].(map[string]any)
+			resp["signature"] = resp["signature"].(string)[:20]
+			out, _ := json.Marshal(cred)
+			return out
+		},
+		"replayed assertion": func(t *testing.T, _ *testEnv, _ string, k *authntest.SoftKey, b *browser) []byte {
+			// A genuine signature over an earlier ceremony's challenge.
+			old := k.Get(t, b.loginBegin(), testIssuer)
+			b.loginBegin()
+			return old
+		},
+		"no user verification": func(t *testing.T, _ *testEnv, _ string, k *authntest.SoftKey, b *browser) []byte {
+			k.Flags = authntest.FlagUP
+			return k.Get(t, b.loginBegin(), testIssuer)
+		},
+		"wrong origin": func(t *testing.T, _ *testEnv, _ string, k *authntest.SoftKey, b *browser) []byte {
+			k.Origin = "https://evil.example.com"
+			return k.Get(t, b.loginBegin(), testIssuer)
+		},
+		"wrong rp id": func(t *testing.T, _ *testEnv, _ string, k *authntest.SoftKey, b *browser) []byte {
+			k.RPID = "evil.example.com"
+			return k.Get(t, b.loginBegin(), testIssuer)
+		},
+		"cross-origin iframe": func(t *testing.T, _ *testEnv, _ string, k *authntest.SoftKey, b *browser) []byte {
+			k.CrossOrigin, k.TopOrigin = true, "https://evil.example.com"
+			return k.Get(t, b.loginBegin(), testIssuer)
+		},
+		"create instead of get": func(t *testing.T, _ *testEnv, _ string, k *authntest.SoftKey, b *browser) []byte {
+			k.Typ = "webauthn.create"
+			return k.Get(t, b.loginBegin(), testIssuer)
 		},
 	}
-	for name, spoil := range cases {
+	for name, forge := range cases {
 		t.Run(name, func(t *testing.T) {
 			e := newTestEnv(t)
 			alice, k, _ := e.enrolled("alice")
-			spoil(t, k)
+			b := e.browser()
+			forged := forge(t, e, alice, k, b)
+			entries := e.count(`SELECT count(*) FROM audit_log`)
+			e.logs.Reset()
+			w := b.loginFinish(forged)
+			if w.Code != http.StatusBadRequest || errorMessage(t, w) != msgLoginRejected {
+				t.Errorf("login: %d %s", w.Code, w.Body)
+			}
+			if _, ok := b.cookies[session.CookieName]; ok {
+				t.Error("session cookie set")
+			}
+			if n := e.count(`SELECT count(*) FROM audit_log`); n != entries {
+				t.Errorf("unverified assertion added %d audit entries", n-entries)
+			}
+			if !strings.Contains(e.logs.String(), `"claimed_user":"`+alice+`"`) {
+				t.Errorf("claimed sub not logged: %s", e.logs)
+			}
+		})
+	}
+}
+
+// An assertion that verified against the registered passkey but that
+// go-webauthn refuses afterwards is audited as login.failed with the user
+// as actor (PRD §5.8: failures with a registered passkey are audited).
+func TestLoginRefusedPasskey(t *testing.T) {
+	cases := map[string]byte{
+		"backup eligibility changed":       authntest.FlagBE,
+		"backup state without eligibility": authntest.FlagBS,
+	}
+	for name, flag := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newTestEnv(t)
+			alice, k, _ := e.enrolled("alice")
+			k.Flags |= flag
 			b := e.browser()
 			w := b.login(k)
 			if w.Code != http.StatusBadRequest || errorMessage(t, w) != msgLoginRejected {
@@ -274,8 +347,9 @@ func TestLoginRejectedPasskey(t *testing.T) {
 			if _, ok := b.cookies[session.CookieName]; ok {
 				t.Error("session cookie set")
 			}
-			if n := e.audited(audit.ActorSystem, "login.failed", alice, "reason=rejected"); n != 1 {
-				t.Error("rejected passkey not audited as login.failed by system")
+			details := "reason=refused passkey=" + itoa(e.passkeyID(k.ID))
+			if n := e.audited(alice, "login.failed", alice, details); n != 1 {
+				t.Errorf("refusal not audited as %s by the user", details)
 			}
 			if n := e.count(`SELECT count(*) FROM audit_log WHERE action = 'login.succeeded'`); n != 0 {
 				t.Error("login.succeeded audited")

@@ -11,9 +11,9 @@ import (
 )
 
 // Passkey is what the UI shows of a stored passkey. It names the passkey by
-// its row ID, never by its credential ID: the credential ID must stay
-// private, because with it and the user's sub anyone can make iam audit a
-// failed login (see LoginRejected).
+// its row ID, never by its credential ID: the UI has no use for it, and
+// credential IDs are best kept private (go-webauthn looks a passkey's
+// owner up by credential ID before it checks the signature).
 type Passkey struct {
 	ID        int64
 	Name      string

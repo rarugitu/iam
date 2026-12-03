@@ -52,11 +52,14 @@ func (a *API) LoginBegin(w http.ResponseWriter, r *http.Request) {
 // Answers 204 with the session cookie.
 //
 // Failures: 400 when the ceremony is missing or expired (msgStartAgain) or
-// the passkey is unknown or fails verification (msgLoginRejected), 403 when
-// the passkey verified but its user is disabled or invited. Unknown
-// passkeys go to slog only; failures with a registered passkey and
-// inactive users are audited as login.failed (PRD §5.8). A decreasing
-// non-zero sign counter is logged, not blocked.
+// the passkey is unknown, fails verification or is refused
+// (msgLoginRejected), 403 when the passkey verified but its user is
+// disabled or invited. Only failures where the assertion verified against
+// the registered passkey (inactive user, ErrPasskeyRefused) are audited as
+// login.failed; every other failure goes to slog only, with the sub the
+// request claimed, because unauthenticated requests can't add audit
+// entries (PRD §5.8, §6). A decreasing non-zero sign counter is logged,
+// not blocked.
 func (a *API) LoginFinish(w http.ResponseWriter, r *http.Request) {
 	var req loginFinishRequest
 	if !decodeJSON(w, r, &req) {
@@ -64,8 +67,10 @@ func (a *API) LoginFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var owner *authn.User // set once the lookup finds a registered passkey
+	var credID []byte     // the credential ID the lookup was asked for
 	var lookupErr error
 	lookup := func(id, userHandle []byte) (webauthn.User, error) {
+		credID = id
 		lookupErr = a.store.Read(ctx, func(tx *sql.Tx) error {
 			var err error
 			owner, err = authn.PasskeyOwner(ctx, tx, id, userHandle)
@@ -85,16 +90,23 @@ func (a *API) LoginFinish(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msgStartAgain)
 		return
 	case errors.Is(err, authn.ErrCeremonyFailed) && owner == nil:
-		// Unknown passkey (or a response too broken to name one): slog
-		// only, so unauthenticated requests can't add audit entries.
+		// Unknown passkey (or a response too broken to name one).
 		a.logger.Info("login with unknown passkey rejected", "client_ip", r.RemoteAddr, "err", err)
 		writeError(w, http.StatusBadRequest, msgLoginRejected)
 		return
 	case errors.Is(err, authn.ErrCeremonyFailed):
-		a.logger.Info("login passkey rejected", "user", owner.Sub, "err", err)
-		if err := a.log.Write(ctx, a.store, func(tx *audit.Tx) error {
-			return authn.LoginRejected(ctx, tx, r.RemoteAddr, owner.Sub)
-		}); err != nil {
+		// A registered credential ID and its owner's user handle, but
+		// nothing verified: anyone who knows both can send this.
+		a.logger.Info("login with registered passkey rejected", "client_ip", r.RemoteAddr,
+			"claimed_user", owner.Sub, "err", err)
+		writeError(w, http.StatusBadRequest, msgLoginRejected)
+		return
+	case errors.Is(err, authn.ErrPasskeyRefused):
+		a.logger.Info("verified passkey refused", "user", owner.Sub, "err", err)
+		err := a.log.Write(ctx, a.store, func(tx *audit.Tx) error {
+			return authn.LoginRefused(ctx, tx, r.RemoteAddr, owner.Sub, credID)
+		})
+		if err != nil && !errors.Is(err, authn.ErrUnknownPasskey) {
 			a.internalError(w, r, err)
 			return
 		}

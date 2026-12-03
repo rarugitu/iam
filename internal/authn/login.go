@@ -109,11 +109,25 @@ func Login(ctx context.Context, tx *audit.Tx, clientIP string, sub string, cred 
 	return tx.Record(ctx, by, "login.succeeded", sub, fmt.Sprintf("passkey=%d", passkey))
 }
 
-// LoginRejected audits a login whose passkey is registered to sub but whose
-// assertion failed verification (PRD §5.8: failures with a registered
-// passkey are audited). The actor is system, not sub: nothing proved the
-// request came from sub.
-func LoginRejected(ctx context.Context, tx *audit.Tx, clientIP string, sub string) error {
-	by := audit.Actor{ID: audit.ActorSystem, ClientIP: clientIP}
-	return tx.Record(ctx, by, "login.failed", sub, "reason=rejected")
+// LoginRefused audits a login whose assertion verified against sub's
+// passkey cred but that go-webauthn refused afterwards (ErrPasskeyRefused,
+// e.g. the backup eligibility flag changed): PRD §5.8 audits failures with
+// a registered passkey. The signature proved the request came from sub's
+// passkey, so sub is the actor. Assertions that did not verify are never
+// audited (PRD §5.8: unauthenticated requests can't add audit entries).
+//
+// Errors: ErrUnknownPasskey (removed since the ceremony started; nothing is
+// audited).
+func LoginRefused(ctx context.Context, tx *audit.Tx, clientIP string, sub string, credID []byte) error {
+	var passkey int64
+	err := tx.QueryRowContext(ctx, `SELECT id FROM passkeys WHERE credential_id = ? AND user_sub = ?`,
+		credID, sub).Scan(&passkey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrUnknownPasskey
+	}
+	if err != nil {
+		return fmt.Errorf("authn: login refused: %w", err)
+	}
+	by := audit.Actor{ID: sub, ClientIP: clientIP}
+	return tx.Record(ctx, by, "login.failed", sub, fmt.Sprintf("reason=refused passkey=%d", passkey))
 }

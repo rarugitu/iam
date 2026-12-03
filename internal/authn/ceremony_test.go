@@ -467,10 +467,15 @@ func TestCeremonyVerification(t *testing.T) {
 			} else {
 				tc.mutate(&k)
 			}
+			// BS without BE is checked after the signature verified.
+			want := ErrCeremonyFailed
+			if tc.name == "backup state without eligibility" {
+				want = ErrPasskeyRefused
+			}
 			b := newBrowser()
 			opts := b.beginLogin(t, c)
-			if _, _, err := b.finishLogin(c, u, k.Get(t, opts, testIssuer)); !errors.Is(err, ErrCeremonyFailed) {
-				t.Errorf("err = %v, want ErrCeremonyFailed", err)
+			if _, _, err := b.finishLogin(c, u, k.Get(t, opts, testIssuer)); !errors.Is(err, want) {
+				t.Errorf("err = %v, want %v", err, want)
 			}
 		})
 	}
@@ -523,6 +528,77 @@ func TestCeremonyVerification(t *testing.T) {
 		opts := b.beginLogin(t, c)
 		if _, _, err := b.finishLogin(c, u, k.Get(t, opts, testIssuer)); !errors.Is(err, ErrCeremonyFailed) {
 			t.Errorf("err = %v, want ErrCeremonyFailed", err)
+		}
+	})
+}
+
+// Only an assertion that verified against the stored passkey for this
+// ceremony is ErrPasskeyRefused (which callers may audit, PRD §5.8);
+// everything else is ErrCeremonyFailed with no user, even when the lookup
+// found the passkey's owner.
+func TestCeremonyPasskeyRefused(t *testing.T) {
+	c, _ := newCeremonies(t)
+	u := newTestUser()
+	good := register(t, c, u)
+
+	t.Run("verified, backup eligibility changed", func(t *testing.T) {
+		k := *good
+		k.Flags |= authntest.FlagBE
+		b := newBrowser()
+		user, cred, err := b.finishLogin(c, u, k.Get(t, b.beginLogin(t, c), testIssuer))
+		if !errors.Is(err, ErrPasskeyRefused) || errors.Is(err, ErrCeremonyFailed) {
+			t.Errorf("err = %v, want ErrPasskeyRefused only", err)
+		}
+		if user != webauthn.User(u) || cred != nil {
+			t.Errorf("got user %v, cred %v; want the owner and no credential", user, cred)
+		}
+	})
+	for name, forge := range map[string]func(t *testing.T, k *authntest.SoftKey, b *browser) []byte{
+		"wrong key, backup eligibility changed": func(t *testing.T, k *authntest.SoftKey, b *browser) []byte {
+			k.Priv = authntest.New(t, nil).Priv
+			k.Flags |= authntest.FlagBE
+			return k.Get(t, b.beginLogin(t, c), testIssuer)
+		},
+		"earlier challenge, backup eligibility changed": func(t *testing.T, k *authntest.SoftKey, b *browser) []byte {
+			k.Flags |= authntest.FlagBE
+			old := k.Get(t, b.beginLogin(t, c), testIssuer)
+			b.beginLogin(t, c)
+			return old
+		},
+		"no user verification, backup eligibility changed": func(t *testing.T, k *authntest.SoftKey, b *browser) []byte {
+			k.Flags = authntest.FlagUP | authntest.FlagBE
+			return k.Get(t, b.beginLogin(t, c), testIssuer)
+		},
+		"wrong origin, backup eligibility changed": func(t *testing.T, k *authntest.SoftKey, b *browser) []byte {
+			k.Origin = "https://evil.example.com"
+			k.Flags |= authntest.FlagBE
+			return k.Get(t, b.beginLogin(t, c), testIssuer)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := *good
+			b := newBrowser()
+			user, _, err := b.finishLogin(c, u, forge(t, &k, b))
+			if !errors.Is(err, ErrCeremonyFailed) || errors.Is(err, ErrPasskeyRefused) {
+				t.Errorf("err = %v, want ErrCeremonyFailed only", err)
+			}
+			if user != nil {
+				t.Errorf("unverified assertion returned user %v", user)
+			}
+		})
+	}
+	t.Run("verified, user handle of another user", func(t *testing.T) {
+		// The lookup returns u for any handle; the signature verifies, but
+		// the handle doesn't name u.
+		k := *good
+		k.UserHandle = []byte("0192f0c4-7a8e-7d6b-9c3e-000000000000")
+		k.Flags |= authntest.FlagBE
+		b := newBrowser()
+		opts := b.beginLogin(t, c)
+		anyone := func(rawID, _ []byte) (webauthn.User, error) { return u, nil }
+		user, _, err := c.FinishLogin(httptest.NewRecorder(), b.request(), k.Get(t, opts, testIssuer), anyone)
+		if !errors.Is(err, ErrCeremonyFailed) || user != nil {
+			t.Errorf("err = %v, user %v; want ErrCeremonyFailed and no user", err, user)
 		}
 	})
 }

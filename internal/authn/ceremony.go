@@ -1,6 +1,7 @@
 package authn
 
 import (
+	"bytes"
 	"container/list"
 	"crypto/rand"
 	"crypto/sha256"
@@ -46,6 +47,13 @@ var (
 	// response (bad signature, wrong origin or RP ID, no user verification,
 	// unknown credential, ...).
 	ErrCeremonyFailed = errors.New("authn: the passkey response was rejected")
+	// ErrPasskeyRefused: the login assertion proved possession of a
+	// registered passkey for this ceremony (user handle, challenge, origin,
+	// RP ID, user presence and verification, and the signature over them
+	// all verified against the stored public key), but go-webauthn refused
+	// it afterwards, e.g. because the backup eligibility flag changed.
+	// Unlike ErrCeremonyFailed, such a failure may be audited (PRD §5.8).
+	ErrPasskeyRefused = errors.New("authn: the passkey verified but was refused")
 )
 
 type ceremonyKind int
@@ -173,9 +181,14 @@ func (c *Ceremonies) BeginLogin(w http.ResponseWriter, r *http.Request) (*protoc
 // and the credential with its updated sign counter and flags. A non-zero
 // counter below the stored one sets Authenticator.CloneWarning and still
 // succeeds: the caller logs it (PRD §5.2: logged, not blocked). A counter
-// of 0 never warns. The ceremony is used up whatever
-// the outcome, and the cookie is cleared. Errors: ErrNoCeremony,
-// ErrCeremonyFailed.
+// of 0 never warns. The ceremony is used up whatever the outcome, and the
+// cookie is cleared.
+//
+// Errors: ErrNoCeremony; ErrCeremonyFailed when nothing proved the request
+// came from the passkey's owner (go-webauthn looks the user up before it
+// checks the challenge and signature, so a found user proves nothing);
+// ErrPasskeyRefused, returned with the user, when the assertion verified
+// but was refused afterwards.
 func (c *Ceremonies) FinishLogin(w http.ResponseWriter, r *http.Request, response []byte, lookup webauthn.DiscoverableUserHandler) (webauthn.User, *webauthn.Credential, error) {
 	session, err := c.take(w, r, kindLogin)
 	if err != nil {
@@ -185,8 +198,18 @@ func (c *Ceremonies) FinishLogin(w http.ResponseWriter, r *http.Request, respons
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrCeremonyFailed, err)
 	}
-	user, cred, err := c.wa.ValidatePasskeyLogin(lookup, session, parsed)
+	var found webauthn.User
+	user, cred, err := c.wa.ValidatePasskeyLogin(func(rawID, userHandle []byte) (webauthn.User, error) {
+		u, err := lookup(rawID, userHandle)
+		if err == nil {
+			found = u
+		}
+		return u, err
+	}, session, parsed)
 	if err != nil {
+		if found != nil && c.verified(found, session, parsed) {
+			return found, nil, fmt.Errorf("%w: %w", ErrPasskeyRefused, err)
+		}
 		return nil, nil, fmt.Errorf("%w: %w", ErrCeremonyFailed, err)
 	}
 	// A counter of 0 is ignored (PRD §5.2: synced passkeys don't count).
@@ -196,6 +219,36 @@ func (c *Ceremonies) FinishLogin(w http.ResponseWriter, r *http.Request, respons
 		cred.Authenticator.CloneWarning = false
 	}
 	return user, cred, nil
+}
+
+// verified reports whether the assertion p, which go-webauthn refused,
+// still proves possession of one of user's passkeys for this ceremony: the
+// user handle names user, and the client data, authenticator data and
+// signature pass the same checks, with the same arguments, that
+// go-webauthn's validateLogin makes before its later checks (backup flags,
+// extension outputs, sign counter). It skips validateLogin's
+// allowCredentials and metadata checks: discoverable logins have no
+// allowCredentials, and NewCeremonies configures no metadata service.
+func (c *Ceremonies) verified(user webauthn.User, session webauthn.SessionData, p *protocol.ParsedCredentialAssertionData) bool {
+	if !bytes.Equal(p.Response.UserHandle, user.WebAuthnID()) {
+		return false
+	}
+	for _, cred := range user.WebAuthnCredentials() {
+		if !bytes.Equal(cred.ID, p.RawID) {
+			continue
+		}
+		appID, err := p.GetAppID(session.Extensions, cred.AttestationFormat)
+		if err != nil {
+			return false
+		}
+		cfg := c.wa.Config
+		return p.Verify(session.Challenge, session.GetRelyingPartyID(cfg.RPID), appID,
+			session.GetOrigins(cfg.RPOrigins), cfg.RPOpaqueOrigins, cfg.RPTopOrigins,
+			cfg.RPTopOriginVerificationMode, cfg.RPAllowCrossOrigin,
+			session.UserVerification == protocol.VerificationRequired, true,
+			cred.PublicKey, cfg.Signature) == nil
+	}
+	return false
 }
 
 // start stores a new ceremony under a fresh cookie value and sets the
