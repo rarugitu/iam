@@ -7,3 +7,11 @@ STATUS: RUNNING
 ## Handoff notes
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
+
+### 2026-12-03 Preflight (set up by hand, before M1.01)
+- Tools: Go 1.27.4 (`/usr/bin/go`), Node 24.23 + npm 12.2.3, govulncheck v1.10.0 and kubeconform in `~/go/bin`, Helm v4.3.2, Docker 29.10 + Compose v5.8, Python 3.14 with httpx + pyparsing.
+- Playwright: browsers for **`@playwright/test` 1.65.2** are installed (chromium 159, firefox 159, webkit 27.2; all three launch, `context.credentials` present). Pin exactly 1.65.2 so no browser download is needed.
+- Conformance suite: **`release-v5.3.5`** (use it for `SUITE_VERSION`). Images pulled; runner files cached unpatched at `~/.cache/iam/conformance-runner/release-v5.3.5`. A preflight `up` answered `/api/runner/available` in 9 s.
+- Base images pulled (pin these digests in the Dockerfile): `gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5`, `golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5`, `node:24@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f`.
+- Sandbox proxy: outbound traffic goes through an HTTP proxy. `NO_PROXY` already includes `.test` and `localhost.emobix.co.uk`, so browsers using `--host-resolver-rules` for `iam.test`, `*.example.test` and the suite host reach 127.0.0.1 directly. If another test hostname gets a 403 "Approval required", add it to `NO_PROXY` in the test command; don't route test traffic through the proxy. Containers have no proxy env.
+- Network: Go proxy, npm, PyPI, GitHub, GitLab (+ registry CDN), Docker Hub, gcr.io and the Playwright CDNs are allowed. Anything else needs approval: log it in BLOCKED.md.
