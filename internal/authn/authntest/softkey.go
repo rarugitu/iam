@@ -1,4 +1,9 @@
-package authn
+// Package authntest is a software passkey for tests: an ES256 key pair with
+// attestation "none" that answers navigator.credentials.create and .get the
+// way a browser would, so go-webauthn's verification runs end to end
+// without a browser. Only _test.go files import it; it is never linked into
+// the iam binary.
+package authntest
 
 import (
 	"crypto/ecdsa"
@@ -13,38 +18,38 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 )
 
-// softKey is a test-only software passkey: an ES256 key pair with
-// attestation "none", enough to drive go-webauthn's registration and login
-// verification without a browser. Fields are knobs that tests flip to make
+// SoftKey is a software passkey. Fields are knobs that tests flip to make
 // the authenticator misbehave.
-type softKey struct {
-	priv       *ecdsa.PrivateKey
-	id         []byte
-	userHandle []byte
-	count      uint32
+type SoftKey struct {
+	Priv       *ecdsa.PrivateKey
+	ID         []byte
+	UserHandle []byte
+	Count      uint32
 	// flags sent in authenticator data (attested credential data is added
 	// on create). Default: user present + user verified.
-	flags byte
+	Flags byte
 	// origin, rpID and typ override what goes into client data and the RP
 	// ID hash when set.
-	origin string
-	rpID   string
-	typ    string
+	Origin string
+	RPID   string
+	Typ    string
 	// crossOrigin and topOrigin claim the call came from a cross-origin
 	// iframe.
-	crossOrigin bool
-	topOrigin   string
+	CrossOrigin bool
+	TopOrigin   string
 }
 
 const (
-	flagUP = 0x01
-	flagUV = 0x04
-	flagBE = 0x08
-	flagBS = 0x10
-	flagAT = 0x40
+	FlagUP = 0x01
+	FlagUV = 0x04
+	FlagBE = 0x08
+	FlagBS = 0x10
+	FlagAT = 0x40
 )
 
-func newSoftKey(t *testing.T, userHandle []byte) *softKey {
+// New returns a passkey with a fresh key pair and a random 16-byte credential
+// ID that answers with userHandle. It sends user present + user verified.
+func New(t testing.TB, userHandle []byte) *SoftKey {
 	t.Helper()
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -52,17 +57,17 @@ func newSoftKey(t *testing.T, userHandle []byte) *softKey {
 	}
 	id := make([]byte, 16)
 	rand.Read(id)
-	return &softKey{priv: priv, id: id, userHandle: userHandle, flags: flagUP | flagUV}
+	return &SoftKey{Priv: priv, ID: id, UserHandle: userHandle, Flags: FlagUP | FlagUV}
 }
 
-// create answers navigator.credentials.create with options opts as a
+// Create answers navigator.credentials.create with options opts as a
 // browser at origin would, returning the PublicKeyCredential JSON.
-func (k *softKey) create(t *testing.T, opts *protocol.CredentialCreation, origin string) []byte {
+func (k *SoftKey) Create(t testing.TB, opts *protocol.CredentialCreation, origin string) []byte {
 	t.Helper()
 	rpID := opts.Response.RelyingParty.ID
 	clientData := k.clientData(t, "webauthn.create", opts.Response.Challenge, origin)
 
-	pub, err := k.priv.PublicKey.Bytes() // 0x04 ‖ X ‖ Y
+	pub, err := k.Priv.PublicKey.Bytes() // 0x04 ‖ X ‖ Y
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,10 +78,10 @@ func (k *softKey) create(t *testing.T, opts *protocol.CredentialCreation, origin
 		cborInt(-2), cborBytes(pub[1:33]),
 		cborInt(-3), cborBytes(pub[33:65]),
 	)
-	authData := k.authData(rpID, flagAT)
+	authData := k.authData(rpID, FlagAT)
 	authData = append(authData, make([]byte, 16)...) // AAGUID: zero
-	authData = binary.BigEndian.AppendUint16(authData, uint16(len(k.id)))
-	authData = append(authData, k.id...)
+	authData = binary.BigEndian.AppendUint16(authData, uint16(len(k.ID)))
+	authData = append(authData, k.ID...)
 	authData = append(authData, coseKey...)
 	attObj := cborMap(
 		cborText("fmt"), cborText("none"),
@@ -90,15 +95,15 @@ func (k *softKey) create(t *testing.T, opts *protocol.CredentialCreation, origin
 	})
 }
 
-// get answers navigator.credentials.get with options opts as a browser at
+// Get answers navigator.credentials.get with options opts as a browser at
 // origin would, returning the PublicKeyCredential JSON.
-func (k *softKey) get(t *testing.T, opts *protocol.CredentialAssertion, origin string) []byte {
+func (k *SoftKey) Get(t testing.TB, opts *protocol.CredentialAssertion, origin string) []byte {
 	t.Helper()
 	clientData := k.clientData(t, "webauthn.get", opts.Response.Challenge, origin)
 	authData := k.authData(opts.Response.RelyingPartyID, 0)
 	cdHash := sha256.Sum256(clientData)
 	digest := sha256.Sum256(append(authData, cdHash[:]...))
-	sig, err := ecdsa.SignASN1(rand.Reader, k.priv, digest[:])
+	sig, err := ecdsa.SignASN1(rand.Reader, k.Priv, digest[:])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,26 +111,26 @@ func (k *softKey) get(t *testing.T, opts *protocol.CredentialAssertion, origin s
 		"clientDataJSON":    b64(clientData),
 		"authenticatorData": b64(authData),
 		"signature":         b64(sig),
-		"userHandle":        b64(k.userHandle),
+		"userHandle":        b64(k.UserHandle),
 	})
 }
 
-func (k *softKey) clientData(t *testing.T, typ string, challenge []byte, origin string) []byte {
+func (k *SoftKey) clientData(t testing.TB, typ string, challenge []byte, origin string) []byte {
 	t.Helper()
-	if k.typ != "" {
-		typ = k.typ
+	if k.Typ != "" {
+		typ = k.Typ
 	}
-	if k.origin != "" {
-		origin = k.origin
+	if k.Origin != "" {
+		origin = k.Origin
 	}
 	data := map[string]any{
 		"type":        typ,
 		"challenge":   b64(challenge),
 		"origin":      origin,
-		"crossOrigin": k.crossOrigin,
+		"crossOrigin": k.CrossOrigin,
 	}
-	if k.topOrigin != "" {
-		data["topOrigin"] = k.topOrigin
+	if k.TopOrigin != "" {
+		data["topOrigin"] = k.TopOrigin
 	}
 	cd, err := json.Marshal(data)
 	if err != nil {
@@ -135,23 +140,23 @@ func (k *softKey) clientData(t *testing.T, typ string, challenge []byte, origin 
 }
 
 // authData is rpIdHash ‖ flags ‖ signCount; each call counts one use.
-func (k *softKey) authData(rpID string, extra byte) []byte {
-	if k.rpID != "" {
-		rpID = k.rpID
+func (k *SoftKey) authData(rpID string, extra byte) []byte {
+	if k.RPID != "" {
+		rpID = k.RPID
 	}
 	h := sha256.Sum256([]byte(rpID))
-	if k.count != 0 {
-		k.count++
+	if k.Count != 0 {
+		k.Count++
 	}
-	d := append(h[:], k.flags|extra)
-	return binary.BigEndian.AppendUint32(d, k.count)
+	d := append(h[:], k.Flags|extra)
+	return binary.BigEndian.AppendUint32(d, k.Count)
 }
 
-func (k *softKey) marshal(t *testing.T, response map[string]any) []byte {
+func (k *SoftKey) marshal(t testing.TB, response map[string]any) []byte {
 	t.Helper()
 	b, err := json.Marshal(map[string]any{
-		"id":                      b64(k.id),
-		"rawId":                   b64(k.id),
+		"id":                      b64(k.ID),
+		"rawId":                   b64(k.ID),
 		"type":                    "public-key",
 		"response":                response,
 		"clientExtensionResults":  map[string]any{},

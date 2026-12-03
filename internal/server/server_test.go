@@ -22,6 +22,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rarugitu/iam/internal/api"
+	"github.com/rarugitu/iam/internal/audit"
+	"github.com/rarugitu/iam/internal/authn"
 	"github.com/rarugitu/iam/internal/store"
 )
 
@@ -39,8 +42,23 @@ func openStore(t *testing.T, path string) *store.Store {
 	return s
 }
 
+// testRoutes is routes over s with a test API (fixed master key).
+func testRoutes(t *testing.T, s *store.Store) http.Handler {
+	t.Helper()
+	logger := testLogger(t)
+	log, err := audit.New(make([]byte, 32), logger, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := authn.NewCeremonies("https://iam.example.com", time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return routes(s, logger, api.New(s, log, c, logger, time.Now))
+}
+
 func testHandler(t *testing.T) http.Handler {
-	return routes(openStore(t, filepath.Join(t.TempDir(), "iam.db")), testLogger(t))
+	return testRoutes(t, openStore(t, filepath.Join(t.TempDir(), "iam.db")))
 }
 
 func do(h http.Handler, method, target string, hdr map[string]string) *httptest.ResponseRecorder {
@@ -114,7 +132,7 @@ func TestAPICrossOrigin(t *testing.T) {
 		{"cross-site DELETE", "DELETE", map[string]string{"Sec-Fetch-Site": "cross-site"}, 403},
 		{"cross-site PUT", "PUT", map[string]string{"Sec-Fetch-Site": "cross-site"}, 403},
 		{"Origin mismatch, no Fetch Metadata", "POST", map[string]string{"Origin": "https://evil.example"}, 403},
-		// Allowed through to the (still empty) API mux, which answers 404.
+		// Allowed through to the API mux, which has no /api/users: 404.
 		{"same-origin POST", "POST", map[string]string{"Sec-Fetch-Site": "same-origin"}, 404},
 		{"Origin matches Host", "POST", map[string]string{"Origin": "https://example.com"}, 404},
 		{"no browser headers (curl)", "POST", nil, 404},
@@ -126,6 +144,27 @@ func TestAPICrossOrigin(t *testing.T) {
 			w := do(h, c.method, "https://example.com/api/users", c.hdr)
 			if w.Code != c.status {
 				t.Fatalf("status = %d, want %d", w.Code, c.status)
+			}
+		})
+	}
+}
+
+// The enrollment routes (PRD §5.2) are registered under /api/, so they
+// are POST-only, no-store and refuse cross-origin requests.
+func TestEnrollRoutes(t *testing.T) {
+	h := testHandler(t)
+	for _, path := range []string{"/api/enroll/begin", "/api/enroll/finish"} {
+		t.Run(path, func(t *testing.T) {
+			// Reaches the handler: an empty body isn't application/json.
+			w := do(h, "POST", "https://example.com"+path, map[string]string{"Sec-Fetch-Site": "same-origin"})
+			if w.Code != http.StatusUnsupportedMediaType || w.Header().Get("Cache-Control") != "no-store" {
+				t.Errorf("same-origin POST: %d, Cache-Control %q", w.Code, w.Header().Get("Cache-Control"))
+			}
+			if w := do(h, "POST", "https://example.com"+path, map[string]string{"Sec-Fetch-Site": "cross-site"}); w.Code != http.StatusForbidden {
+				t.Errorf("cross-site POST: %d, want 403", w.Code)
+			}
+			if w := do(h, "GET", path, nil); w.Code != http.StatusMethodNotAllowed {
+				t.Errorf("GET: %d, want 405", w.Code)
 			}
 		})
 	}
@@ -186,7 +225,7 @@ func TestReadyz(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := do(routes(s, testLogger(t)), "GET", "/readyz", nil); w.Code != 200 {
+	if w := do(testRoutes(t, s), "GET", "/readyz", nil); w.Code != 200 {
 		t.Fatalf("writable DB: /readyz = %d %q", w.Code, w.Body)
 	}
 	s.Close()
@@ -198,7 +237,7 @@ func TestReadyz(t *testing.T) {
 		f.Close()
 		t.Skip("file still writable after chmod (running as root?)")
 	}
-	h := routes(openStore(t, path), testLogger(t))
+	h := testRoutes(t, openStore(t, path))
 	w := do(h, "GET", "/readyz", nil)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("read-only DB: /readyz = %d %q, want 503", w.Code, w.Body)

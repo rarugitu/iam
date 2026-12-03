@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"log/slog"
+	"time"
 
+	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/server"
 	"github.com/rarugitu/iam/internal/store"
 )
@@ -18,6 +20,10 @@ func serveCmd(ctx context.Context, _ command, env env) error {
 		return err
 	}
 	logger := slog.New(slog.NewJSONHandler(env.stderr, nil))
+	log, err := audit.New(cfg.masterKey, logger, time.Now)
+	if err != nil {
+		return err
+	}
 	s, err := store.Open(ctx, cfg.db)
 	if err != nil {
 		return err
@@ -28,7 +34,9 @@ func serveCmd(ctx context.Context, _ command, env env) error {
 		Listen:  cfg.listen,
 		TLSCert: cfg.tlsCert,
 		TLSKey:  cfg.tlsKey,
+		Issuer:  cfg.issuer,
 		Store:   s,
+		Audit:   log,
 		Logger:  logger,
 	})
 }

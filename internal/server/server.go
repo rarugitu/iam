@@ -13,6 +13,9 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/rarugitu/iam/internal/api"
+	"github.com/rarugitu/iam/internal/audit"
+	"github.com/rarugitu/iam/internal/authn"
 	"github.com/rarugitu/iam/internal/store"
 )
 
@@ -48,7 +51,9 @@ type Config struct {
 	Listen  string // host:port
 	TLSCert string // PEM certificate chain file
 	TLSKey  string // PEM private key file
+	Issuer  string // validated https://<host>: WebAuthn RP ID and origin
 	Store   *store.Store
+	Audit   *audit.Log
 	Logger  *slog.Logger
 }
 
@@ -60,11 +65,16 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
+	ceremonies, err := authn.NewCeremonies(cfg.Issuer, time.Now)
+	if err != nil {
+		return err
+	}
+	ui := api.New(cfg.Store, cfg.Audit, ceremonies, cfg.Logger, time.Now)
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return fmt.Errorf("server: %w", err)
 	}
-	return serve(ctx, ln, routes(cfg.Store, cfg.Logger), certs, certPollInterval, cfg.Logger)
+	return serve(ctx, ln, routes(cfg.Store, cfg.Logger, ui), certs, certPollInterval, cfg.Logger)
 }
 
 // serve runs h over TLS on ln until ctx is done. It closes ln.
@@ -109,14 +119,17 @@ func serve(ctx context.Context, ln net.Listener, h http.Handler, certs *certRelo
 }
 
 // routes registers every route (iam-conventions: one function). Later
-// tasks add the OIDC endpoints here and the UI's JSON API on api.
-func routes(s *store.Store, logger *slog.Logger) http.Handler {
+// tasks add the OIDC endpoints on mux and the UI's JSON API on apiMux.
+func routes(s *store.Store, logger *slog.Logger, ui *api.API) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz)
 	mux.HandleFunc("GET /readyz", readyz(s, logger))
 
-	api := http.NewServeMux()
-	mux.Handle("/api/", apiMiddleware(api))
+	apiMux := http.NewServeMux()
+	// Enrollment and re-enroll links (PRD §5.2).
+	apiMux.HandleFunc("POST /api/enroll/begin", ui.EnrollBegin)
+	apiMux.HandleFunc("POST /api/enroll/finish", ui.EnrollFinish)
+	mux.Handle("/api/", apiMiddleware(apiMux))
 
 	return outer(mux)
 }

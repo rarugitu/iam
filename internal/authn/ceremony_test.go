@@ -2,6 +2,7 @@ package authn
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 	"github.com/go-webauthn/webauthn/webauthn"
+
+	"github.com/rarugitu/iam/internal/authn/authntest"
 )
 
 const (
@@ -139,12 +142,12 @@ func lookupIn(u *testUser) webauthn.DiscoverableUserHandler {
 }
 
 // register runs a full registration and adds the credential to u.
-func register(t *testing.T, c *Ceremonies, u *testUser) *softKey {
+func register(t *testing.T, c *Ceremonies, u *testUser) *authntest.SoftKey {
 	t.Helper()
 	b := newBrowser()
-	k := newSoftKey(t, u.WebAuthnID())
+	k := authntest.New(t, u.WebAuthnID())
 	opts := b.beginRegistration(t, c, u)
-	cred, err := b.finishRegistration(c, u, k.create(t, opts, testIssuer))
+	cred, err := b.finishRegistration(c, u, k.Create(t, opts, testIssuer))
 	if err != nil {
 		t.Fatalf("FinishRegistration: %v", err)
 	}
@@ -253,12 +256,12 @@ func TestRegisterAndLogin(t *testing.T) {
 
 	b := newBrowser()
 	opts := b.beginLogin(t, c)
-	user, cred, err := b.finishLogin(c, u, k.get(t, opts, testIssuer))
+	user, cred, err := b.finishLogin(c, u, k.Get(t, opts, testIssuer))
 	if err != nil {
 		t.Fatalf("FinishLogin: %v", err)
 	}
-	if user != u || !bytes.Equal(cred.ID, k.id) {
-		t.Errorf("logged in %v with %x, want %v with %x", user, cred.ID, u, k.id)
+	if user != u || !bytes.Equal(cred.ID, k.ID) {
+		t.Errorf("logged in %v with %x, want %v with %x", user, cred.ID, u, k.ID)
 	}
 	if _, ok := b.cookies[CeremonyCookieName]; ok {
 		t.Error("ceremony cookie not cleared after finish")
@@ -273,9 +276,9 @@ func TestCeremonyReuse(t *testing.T) {
 		c, _ := newCeremonies(t)
 		u := newTestUser()
 		b := newBrowser()
-		k := newSoftKey(t, u.WebAuthnID())
+		k := authntest.New(t, u.WebAuthnID())
 		opts := b.beginRegistration(t, c, u)
-		resp := k.create(t, opts, testIssuer)
+		resp := k.Create(t, opts, testIssuer)
 		cookie := b.cookies[CeremonyCookieName]
 		if _, err := b.finishRegistration(c, u, resp); err != nil {
 			t.Fatal(err)
@@ -292,7 +295,7 @@ func TestCeremonyReuse(t *testing.T) {
 		k := register(t, c, u)
 		b := newBrowser()
 		opts := b.beginLogin(t, c)
-		resp := k.get(t, opts, testIssuer)
+		resp := k.Get(t, opts, testIssuer)
 		cookie := b.cookies[CeremonyCookieName]
 		if _, _, err := b.finishLogin(c, u, resp); err != nil {
 			t.Fatal(err)
@@ -313,7 +316,7 @@ func TestCeremonyReuse(t *testing.T) {
 			t.Fatalf("garbage response: err = %v, want ErrCeremonyFailed", err)
 		}
 		b.cookies[CeremonyCookieName] = cookie
-		if _, _, err := b.finishLogin(c, u, k.get(t, opts, testIssuer)); !errors.Is(err, ErrNoCeremony) {
+		if _, _, err := b.finishLogin(c, u, k.Get(t, opts, testIssuer)); !errors.Is(err, ErrNoCeremony) {
 			t.Errorf("retry after failure: err = %v, want ErrNoCeremony", err)
 		}
 	})
@@ -336,7 +339,7 @@ func TestCeremonyExpiry(t *testing.T) {
 			b := newBrowser()
 			opts := b.beginLogin(t, c)
 			clk.t = clk.t.Add(tc.after)
-			_, _, err := b.finishLogin(c, u, k.get(t, opts, testIssuer))
+			_, _, err := b.finishLogin(c, u, k.Get(t, opts, testIssuer))
 			if tc.ok && err != nil {
 				t.Errorf("err = %v, want success", err)
 			}
@@ -366,7 +369,7 @@ func TestCeremonyCookieBinding(t *testing.T) {
 	t.Run("no cookie", func(t *testing.T) {
 		b := newBrowser()
 		opts := b.beginLogin(t, c)
-		resp := k.get(t, opts, testIssuer)
+		resp := k.Get(t, opts, testIssuer)
 		delete(b.cookies, CeremonyCookieName)
 		if _, _, err := b.finishLogin(c, u, resp); !errors.Is(err, ErrNoCeremony) {
 			t.Errorf("err = %v, want ErrNoCeremony", err)
@@ -376,7 +379,7 @@ func TestCeremonyCookieBinding(t *testing.T) {
 		t.Run("bad cookie "+bad, func(t *testing.T) {
 			b := newBrowser()
 			opts := b.beginLogin(t, c)
-			resp := k.get(t, opts, testIssuer)
+			resp := k.Get(t, opts, testIssuer)
 			b.cookies[CeremonyCookieName] = &http.Cookie{Name: CeremonyCookieName, Value: bad}
 			if _, _, err := b.finishLogin(c, u, resp); !errors.Is(err, ErrNoCeremony) {
 				t.Errorf("err = %v, want ErrNoCeremony", err)
@@ -390,16 +393,16 @@ func TestCeremonyCookieBinding(t *testing.T) {
 		attacker, victim := newBrowser(), newBrowser()
 		opts := attacker.beginLogin(t, c)
 		victim.beginLogin(t, c)
-		_, _, err := victim.finishLogin(c, u, k.get(t, opts, testIssuer))
+		_, _, err := victim.finishLogin(c, u, k.Get(t, opts, testIssuer))
 		if !errors.Is(err, ErrCeremonyFailed) {
 			t.Errorf("err = %v, want ErrCeremonyFailed (challenge mismatch)", err)
 		}
 	})
 	t.Run("login cookie at registration finish", func(t *testing.T) {
 		b := newBrowser()
-		k2 := newSoftKey(t, u.WebAuthnID())
+		k2 := authntest.New(t, u.WebAuthnID())
 		reg := b.beginRegistration(t, c, u)
-		resp := k2.create(t, reg, testIssuer)
+		resp := k2.Create(t, reg, testIssuer)
 		b.beginLogin(t, c) // replaces the browser's ceremony
 		if _, err := b.finishRegistration(c, u, resp); !errors.Is(err, ErrNoCeremony) {
 			t.Errorf("err = %v, want ErrNoCeremony", err)
@@ -408,7 +411,7 @@ func TestCeremonyCookieBinding(t *testing.T) {
 	t.Run("registration cookie at login finish", func(t *testing.T) {
 		b := newBrowser()
 		opts := b.beginLogin(t, c)
-		resp := k.get(t, opts, testIssuer)
+		resp := k.Get(t, opts, testIssuer)
 		b.beginRegistration(t, c, u)
 		if _, _, err := b.finishLogin(c, u, resp); !errors.Is(err, ErrNoCeremony) {
 			t.Errorf("err = %v, want ErrNoCeremony", err)
@@ -433,58 +436,58 @@ func TestCeremonyVerification(t *testing.T) {
 
 	for _, tc := range []struct {
 		name   string
-		mutate func(k *softKey)
+		mutate func(k *authntest.SoftKey)
 	}{
-		{"wrong origin", func(k *softKey) { k.origin = "https://evil.example.com" }},
-		{"subdomain origin", func(k *softKey) { k.origin = "https://evil.iam.example.com" }},
-		{"http origin", func(k *softKey) { k.origin = "http://iam.example.com" }},
-		{"wrong RP ID", func(k *softKey) { k.rpID = "example.com" }},
-		{"no user verification", func(k *softKey) { k.flags = flagUP }},
-		{"no user presence", func(k *softKey) { k.flags = flagUV }},
-		{"backup state without eligibility", func(k *softKey) { k.flags |= flagBS }},
-		{"wrong client data type", func(k *softKey) { k.typ = "webauthn.get" }},
-		{"cross-origin iframe", func(k *softKey) { k.crossOrigin = true }},
-		{"cross-origin iframe with top origin", func(k *softKey) {
-			k.crossOrigin, k.topOrigin = true, "https://evil.example.com"
+		{"wrong origin", func(k *authntest.SoftKey) { k.Origin = "https://evil.example.com" }},
+		{"subdomain origin", func(k *authntest.SoftKey) { k.Origin = "https://evil.iam.example.com" }},
+		{"http origin", func(k *authntest.SoftKey) { k.Origin = "http://iam.example.com" }},
+		{"wrong RP ID", func(k *authntest.SoftKey) { k.RPID = "example.com" }},
+		{"no user verification", func(k *authntest.SoftKey) { k.Flags = authntest.FlagUP }},
+		{"no user presence", func(k *authntest.SoftKey) { k.Flags = authntest.FlagUV }},
+		{"backup state without eligibility", func(k *authntest.SoftKey) { k.Flags |= authntest.FlagBS }},
+		{"wrong client data type", func(k *authntest.SoftKey) { k.Typ = "webauthn.get" }},
+		{"cross-origin iframe", func(k *authntest.SoftKey) { k.CrossOrigin = true }},
+		{"cross-origin iframe with top origin", func(k *authntest.SoftKey) {
+			k.CrossOrigin, k.TopOrigin = true, "https://evil.example.com"
 		}},
 	} {
 		t.Run("registration: "+tc.name, func(t *testing.T) {
-			k := newSoftKey(t, u.WebAuthnID())
+			k := authntest.New(t, u.WebAuthnID())
 			tc.mutate(k)
 			b := newBrowser()
 			opts := b.beginRegistration(t, c, u)
-			if _, err := b.finishRegistration(c, u, k.create(t, opts, testIssuer)); !errors.Is(err, ErrCeremonyFailed) {
+			if _, err := b.finishRegistration(c, u, k.Create(t, opts, testIssuer)); !errors.Is(err, ErrCeremonyFailed) {
 				t.Errorf("err = %v, want ErrCeremonyFailed", err)
 			}
 		})
 		t.Run("login: "+tc.name, func(t *testing.T) {
 			k := *good
 			if tc.name == "wrong client data type" {
-				k.typ = "webauthn.create"
+				k.Typ = "webauthn.create"
 			} else {
 				tc.mutate(&k)
 			}
 			b := newBrowser()
 			opts := b.beginLogin(t, c)
-			if _, _, err := b.finishLogin(c, u, k.get(t, opts, testIssuer)); !errors.Is(err, ErrCeremonyFailed) {
+			if _, _, err := b.finishLogin(c, u, k.Get(t, opts, testIssuer)); !errors.Is(err, ErrCeremonyFailed) {
 				t.Errorf("err = %v, want ErrCeremonyFailed", err)
 			}
 		})
 	}
 	t.Run("registration for another user", func(t *testing.T) {
 		other := &testUser{sub: "0192f0c4-7a8e-7d6b-9c3e-000000000000", name: "mallory"}
-		k := newSoftKey(t, other.WebAuthnID())
+		k := authntest.New(t, other.WebAuthnID())
 		b := newBrowser()
 		opts := b.beginRegistration(t, c, u)
-		if _, err := b.finishRegistration(c, other, k.create(t, opts, testIssuer)); !errors.Is(err, ErrCeremonyFailed) {
+		if _, err := b.finishRegistration(c, other, k.Create(t, opts, testIssuer)); !errors.Is(err, ErrCeremonyFailed) {
 			t.Errorf("err = %v, want ErrCeremonyFailed", err)
 		}
 	})
 	t.Run("unknown passkey", func(t *testing.T) {
-		k := newSoftKey(t, u.WebAuthnID())
+		k := authntest.New(t, u.WebAuthnID())
 		b := newBrowser()
 		opts := b.beginLogin(t, c)
-		_, _, err := b.finishLogin(c, u, k.get(t, opts, testIssuer))
+		_, _, err := b.finishLogin(c, u, k.Get(t, opts, testIssuer))
 		if !errors.Is(err, ErrCeremonyFailed) || !errors.Is(err, errUnknownCredential) {
 			t.Errorf("err = %v, want ErrCeremonyFailed wrapping the lookup error", err)
 		}
@@ -493,32 +496,32 @@ func TestCeremonyVerification(t *testing.T) {
 		// The lookup finds the credential's owner by credential ID alone;
 		// the user handle the authenticator sends must still match.
 		k := *good
-		k.userHandle = []byte("0192f0c4-7a8e-7d6b-9c3e-000000000000")
+		k.UserHandle = []byte("0192f0c4-7a8e-7d6b-9c3e-000000000000")
 		b := newBrowser()
 		opts := b.beginLogin(t, c)
 		w := httptest.NewRecorder()
 		byID := func(rawID, _ []byte) (webauthn.User, error) { return u, nil }
-		if _, _, err := c.FinishLogin(w, b.request(), k.get(t, opts, testIssuer), byID); !errors.Is(err, ErrCeremonyFailed) {
+		if _, _, err := c.FinishLogin(w, b.request(), k.Get(t, opts, testIssuer), byID); !errors.Is(err, ErrCeremonyFailed) {
 			t.Errorf("err = %v, want ErrCeremonyFailed", err)
 		}
 	})
 	t.Run("credential not owned by the user found", func(t *testing.T) {
 		// A lookup that returns a user who doesn't own the credential.
-		k := newSoftKey(t, u.WebAuthnID())
+		k := authntest.New(t, u.WebAuthnID())
 		b := newBrowser()
 		opts := b.beginLogin(t, c)
 		w := httptest.NewRecorder()
 		anyone := func(rawID, _ []byte) (webauthn.User, error) { return u, nil }
-		if _, _, err := c.FinishLogin(w, b.request(), k.get(t, opts, testIssuer), anyone); !errors.Is(err, ErrCeremonyFailed) {
+		if _, _, err := c.FinishLogin(w, b.request(), k.Get(t, opts, testIssuer), anyone); !errors.Is(err, ErrCeremonyFailed) {
 			t.Errorf("err = %v, want ErrCeremonyFailed", err)
 		}
 	})
 	t.Run("signature by another key", func(t *testing.T) {
 		k := *good
-		k.priv = newSoftKey(t, nil).priv
+		k.Priv = authntest.New(t, nil).Priv
 		b := newBrowser()
 		opts := b.beginLogin(t, c)
-		if _, _, err := b.finishLogin(c, u, k.get(t, opts, testIssuer)); !errors.Is(err, ErrCeremonyFailed) {
+		if _, _, err := b.finishLogin(c, u, k.Get(t, opts, testIssuer)); !errors.Is(err, ErrCeremonyFailed) {
 			t.Errorf("err = %v, want ErrCeremonyFailed", err)
 		}
 	})
@@ -535,7 +538,7 @@ func TestCeremonySignCounter(t *testing.T) {
 		t.Helper()
 		b := newBrowser()
 		opts := b.beginLogin(t, c)
-		_, cred, err := b.finishLogin(c, u, k.get(t, opts, testIssuer))
+		_, cred, err := b.finishLogin(c, u, k.Get(t, opts, testIssuer))
 		if err != nil {
 			t.Fatalf("login: %v", err)
 		}
@@ -545,16 +548,16 @@ func TestCeremonySignCounter(t *testing.T) {
 	if cred := login(); cred.Authenticator.CloneWarning || cred.Authenticator.SignCount != 0 {
 		t.Errorf("counter 0: %+v, want no warning", cred.Authenticator)
 	}
-	k.count = 9 // authData increments: sends 10
+	k.Count = 9 // authData increments: sends 10
 	if cred := login(); cred.Authenticator.CloneWarning || cred.Authenticator.SignCount != 10 {
 		t.Errorf("counter 10: %+v", cred.Authenticator)
 	}
-	k.count = 3 // sends 4 < 10
+	k.Count = 3 // sends 4 < 10
 	if cred := login(); !cred.Authenticator.CloneWarning || cred.Authenticator.SignCount != 10 {
 		t.Errorf("counter decrease: %+v, want CloneWarning, stored count kept, and success", cred.Authenticator)
 	}
 	u.creds[0].Authenticator.CloneWarning = false
-	k.count = 0 // a synced passkey after a counting one: sends 0
+	k.Count = 0 // a synced passkey after a counting one: sends 0
 	if cred := login(); cred.Authenticator.CloneWarning || cred.Authenticator.SignCount != 10 {
 		t.Errorf("counter 0 after 10: %+v, want ignored (no warning, count kept)", cred.Authenticator)
 	}
@@ -579,10 +582,10 @@ func TestCeremonyFlood(t *testing.T) {
 	if len(c.byKey) != c.order.Len() {
 		t.Errorf("index has %d entries, list %d", len(c.byKey), c.order.Len())
 	}
-	if _, _, err := first.finishLogin(c, u, k.get(t, firstOpts, testIssuer)); !errors.Is(err, ErrNoCeremony) {
+	if _, _, err := first.finishLogin(c, u, k.Get(t, firstOpts, testIssuer)); !errors.Is(err, ErrNoCeremony) {
 		t.Errorf("oldest ceremony: err = %v, want ErrNoCeremony (evicted)", err)
 	}
-	if _, _, err := last.finishLogin(c, u, k.get(t, lastOpts, testIssuer)); err != nil {
+	if _, _, err := last.finishLogin(c, u, k.Get(t, lastOpts, testIssuer)); err != nil {
 		t.Errorf("newest ceremony: %v", err)
 	}
 }
@@ -599,8 +602,10 @@ func TestNewCeremoniesOrigin(t *testing.T) {
 	if opts.Response.RelyingParty.ID != testRPID {
 		t.Errorf("rp.id = %q", opts.Response.RelyingParty.ID)
 	}
-	k := newSoftKey(t, u.WebAuthnID())
-	if _, err := b.finishRegistration(c, u, k.create(t, opts, "https://iam.example.com:8443")); err != nil {
+	k := authntest.New(t, u.WebAuthnID())
+	if _, err := b.finishRegistration(c, u, k.Create(t, opts, "https://iam.example.com:8443")); err != nil {
 		t.Errorf("origin with port: %v", err)
 	}
 }
+
+func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }

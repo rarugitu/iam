@@ -363,7 +363,7 @@ func TestEnd(t *testing.T) {
 	alice, bob := e.user("alice", "active"), e.user("bob", "active")
 	id, other, bobs := e.create(alice, t0), e.create(alice, t0), e.create(bob, t0)
 	by := audit.Actor{ID: alice, ClientIP: "10.0.0.2:5555"}
-	if err := e.write(func(ctx context.Context, tx *audit.Tx) error { return End(ctx, tx, by, id) }); err != nil {
+	if err := e.write(func(ctx context.Context, tx *audit.Tx) error { return End(ctx, tx, by, id, "logout") }); err != nil {
 		t.Fatal(err)
 	}
 	// Revoked at once by deleting the row (PRD §5.3).
@@ -377,7 +377,7 @@ func TestEnd(t *testing.T) {
 	}
 	// Ending it again, or a malformed ID, is ErrNoSession and audits nothing.
 	for _, v := range []string{id, "nope"} {
-		err := e.write(func(ctx context.Context, tx *audit.Tx) error { return End(ctx, tx, by, v) })
+		err := e.write(func(ctx context.Context, tx *audit.Tx) error { return End(ctx, tx, by, v, "logout") })
 		if !errors.Is(err, ErrNoSession) {
 			t.Fatalf("End(%q): %v", v, err)
 		}

@@ -128,11 +128,12 @@ func Get(ctx context.Context, s *store.Store, now time.Time, r *http.Request) (S
 	return sess, nil
 }
 
-// End revokes the session with the given ID by deleting its row (PRD
-// §5.3: logout) and audits session.ended with reason=logout against its
-// user. It returns ErrNoSession if there was no such session; nothing is
-// audited then.
-func End(ctx context.Context, tx *audit.Tx, by audit.Actor, id string) error {
+// End revokes the session with the given ID by deleting its row and audits
+// session.ended with the reason against its user. Reasons: "logout" (PRD
+// §5.3) and "signin", a sign-in in the same browser replacing the session
+// it presented (every sign-in gets a new ID). It returns ErrNoSession if
+// there was no such session; nothing is audited then.
+func End(ctx context.Context, tx *audit.Tx, by audit.Actor, id, reason string) error {
 	hash, ok := idHash(id)
 	if !ok {
 		return ErrNoSession
@@ -146,7 +147,7 @@ func End(ctx context.Context, tx *audit.Tx, by audit.Actor, id string) error {
 	if err != nil {
 		return fmt.Errorf("session: end: %w", err)
 	}
-	return tx.Record(ctx, by, "session.ended", sub, "reason=logout count=1")
+	return tx.Record(ctx, by, "session.ended", sub, "reason="+reason+" count=1")
 }
 
 // EndAll revokes every session of the user (PRD §5.3: admin "end

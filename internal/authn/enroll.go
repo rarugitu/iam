@@ -1,0 +1,136 @@
+package authn
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/go-webauthn/webauthn/webauthn"
+
+	"github.com/rarugitu/iam/internal/audit"
+	"github.com/rarugitu/iam/internal/rbac"
+	"github.com/rarugitu/iam/internal/session"
+)
+
+// DefaultPasskeyName labels a passkey stored at enrollment. The user can
+// rename it later (PRD §5.7, My passkeys).
+const DefaultPasskeyName = "Passkey"
+
+// ErrPasskeyRegistered: the credential ID is already stored, for this or
+// another user. Credential IDs are unique (PRD §5.2: a passkey belongs to
+// one user).
+var ErrPasskeyRegistered = errors.New("authn: this passkey is already registered")
+
+// User is a user as WebAuthn sees them. The user handle is the sub's text
+// form (36 bytes, within WebAuthn's 64-byte limit), so a discoverable login
+// names the user without a lookup table. Name and display name are the
+// username: it is what passkey prompts show (PRD §5.1).
+type User struct {
+	Sub         string
+	Username    string
+	Credentials []webauthn.Credential
+}
+
+func (u *User) WebAuthnID() []byte                         { return []byte(u.Sub) }
+func (u *User) WebAuthnName() string                       { return u.Username }
+func (u *User) WebAuthnDisplayName() string                { return u.Username }
+func (u *User) WebAuthnCredentials() []webauthn.Credential { return u.Credentials }
+
+// LookupLink returns whose link token is without consuming it, so the
+// enrollment page can show the username being enrolled (PRD §5.2) and the
+// registration ceremony can be started for that user. It returns
+// ErrInvalidLink for every token ConsumeLink would refuse.
+func LookupLink(ctx context.Context, tx *sql.Tx, now time.Time, token string) (Link, error) {
+	hash, ok := tokenHash(token)
+	if !ok {
+		return Link{}, ErrInvalidLink
+	}
+	var l Link
+	err := tx.QueryRowContext(ctx, `
+		SELECT i.user_sub, i.kind, u.username FROM invites i
+		JOIN users u ON u.sub = i.user_sub
+		WHERE i.token_hash = ? AND i.expires_at > ? AND u.status <> 'disabled'`,
+		hash, now.Unix()).Scan(&l.UserSub, &l.Kind, &l.Username)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Link{}, ErrInvalidLink
+	}
+	if err != nil {
+		return Link{}, fmt.Errorf("authn: look up link: %w", err)
+	}
+	return l, nil
+}
+
+// Enroll redeems the link token and stores cred, verified by a
+// registration ceremony started for sub, as the user's passkey, all in tx
+// (PRD §5.2). The token is consumed in the transaction that stores the
+// passkey, so a failure leaves the link usable. An enrollment link makes an
+// invited user active; a re-enroll link first deletes all the user's
+// passkeys and sessions. The enrollment is audited as user.enrolled with
+// the user as actor. The caller signs the user in within the same tx.
+//
+// Errors: ErrInvalidLink (also when the link isn't sub's), and
+// ErrPasskeyRegistered.
+func Enroll(ctx context.Context, tx *audit.Tx, clientIP string, now time.Time, token, sub string, cred *webauthn.Credential) (Link, error) {
+	l, err := ConsumeLink(ctx, tx, now, token)
+	if err != nil {
+		return Link{}, err
+	}
+	// The ceremony was started for sub; a link that isn't sub's (re-issued
+	// tokens can't collide, so this is defence in depth) rolls back.
+	if l.UserSub != sub {
+		return Link{}, ErrInvalidLink
+	}
+	by := audit.Actor{ID: sub, ClientIP: clientIP}
+	var removed int64
+	if l.Kind == LinkReenroll {
+		res, err := tx.ExecContext(ctx, `DELETE FROM passkeys WHERE user_sub = ?`, sub)
+		if err != nil {
+			return Link{}, fmt.Errorf("authn: enroll: %w", err)
+		}
+		if removed, err = res.RowsAffected(); err != nil {
+			return Link{}, fmt.Errorf("authn: enroll: %w", err)
+		}
+		if _, err := session.EndAll(ctx, tx, by, sub, "reenroll"); err != nil {
+			return Link{}, err
+		}
+	}
+	if err := storePasskey(ctx, tx, now, sub, cred, DefaultPasskeyName); err != nil {
+		return Link{}, err
+	}
+	// ConsumeLink refuses disabled users, so this is invited → active
+	// (PRD §5.1) or active staying active.
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE users SET status = ? WHERE sub = ?`, rbac.StatusActive, sub); err != nil {
+		return Link{}, fmt.Errorf("authn: enroll: %w", err)
+	}
+	details := fmt.Sprintf("kind=%s passkeys_removed=%d", l.Kind, removed)
+	if err := tx.Record(ctx, by, "user.enrolled", sub, details); err != nil {
+		return Link{}, err
+	}
+	return l, nil
+}
+
+// storePasskey inserts a verified credential for sub. It stores what login
+// needs: the COSE public key, the sign counter and the backup-eligible
+// flag (go-webauthn refuses an assertion whose BE flag differs).
+func storePasskey(ctx context.Context, tx *audit.Tx, now time.Time, sub string, cred *webauthn.Credential, name string) error {
+	// Inside BEGIN IMMEDIATE nobody can insert between check and insert.
+	var taken bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM passkeys WHERE credential_id = ?)`, cred.ID).Scan(&taken); err != nil {
+		return fmt.Errorf("authn: store passkey: %w", err)
+	}
+	if taken {
+		return ErrPasskeyRegistered
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO passkeys (credential_id, user_sub, public_key, sign_count, backup_eligible, name, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		cred.ID, sub, cred.PublicKey, int64(cred.Authenticator.SignCount),
+		cred.Flags.BackupEligible, name, now.Unix()); err != nil {
+		return fmt.Errorf("authn: store passkey: %w", err)
+	}
+	return nil
+}
