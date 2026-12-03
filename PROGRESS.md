@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M1.16 SPA serving (d935d64)
+- Done: `internal/server/spa.go` on mux `/` (not `GET /`: ServeMux panics on that next to `/api/`, so spa returns 405 `Allow: GET, HEAD` itself). `/assets/*` → file with `public, max-age=31536000, immutable`, else 404 (never HTML). Any other non-dotfile dist file, else `index.html`, both `no-cache`. No dist index (binary built without UI) → 404. `routes(s, logger, ui, dist fs.FS)`; `Run` passes `fs.Sub(web.Dist, "dist")`; tests use `testDist` (fstest.MapFS) in `spa_test.go`, and `TestEmbeddedDist` checks the real build (skips if unbuilt).
+- M2 must keep `serverPaths`/`serverPrefixes` in spa.go in step with new OIDC routes: they make e.g. `GET /token` a 404 instead of index.html. If M2.08 adds SPA pages for logout confirmation / signed-out, give them paths other than exactly `/logout` (e.g. `/logout/confirm`, `/signed-out`): `/logout` itself is reserved as an exact path, not a prefix.
+- Behaviour changes in old tests: `POST /<unknown>` is now 405 (was 404); `GET /api` is a 307 to `/api/`. Release binary 12.9 MiB stripped (13,500,576 B). Smoke-tested with curl against `iam serve`.
+- Next: M1.17 Playwright setup and first E2E (skill `passkey-e2e`).
+
 ### 2026-12-03 M1.15 Web scaffold (a7cc805)
 - Done: `web/` (React 19.3.1, react-router 8.5.3 declarative `BrowserRouter`, TypeScript 7.0.2 = native `tsc`, Vite 8.4.1 = rolldown, plugin-react 6.3.1), lockfile + `.npmrc` save-exact. Routes `/` → `/login`, `/login`, `/enroll`, `/error?reason=client|redirect_uri` (fixed messages only), `*` → "Page not found". `api.post<T>(path, body)` throws `ApiError{status, message}` (server's `{"error"}` text), 401 → `/login`. `webauthn.ts`: `createPasskey`/`getPasskey` convert go-webauthn JSON; `passkeyError(err)` maps to user text.
 - Pages prefetch begin on mount so the WebAuthn call stays in the click's user gesture (Safari); after any failure they fetch a fresh ceremony. Login success just shows "Signed in": M2.05 replaces that with resuming the pending /authorize request. Enroll reads the token from `location.hash`, never the URL path/query.
