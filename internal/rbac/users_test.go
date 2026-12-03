@@ -538,3 +538,37 @@ func TestGrantAndRevokeRole(t *testing.T) {
 	}
 	e.verify()
 }
+
+func TestUserByUsername(t *testing.T) {
+	e := newEnv(t)
+	var bob User
+	if err := e.write(func(ctx context.Context, tx *audit.Tx) (err error) {
+		bob, err = CreateUser(ctx, tx, cli, "bob")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name     string
+		username string
+		want     User
+		err      error
+	}{
+		{"found", "bob", bob, nil},
+		{"unknown", "alice", User{}, ErrNotFound},
+		{"case differs", "Bob", User{}, ErrNotFound},
+		{"empty", "", User{}, ErrNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got User
+			err := e.write(func(ctx context.Context, tx *audit.Tx) (err error) {
+				got, err = UserByUsername(ctx, tx, tt.username)
+				return err
+			})
+			if !errors.Is(err, tt.err) || got != tt.want {
+				t.Errorf("UserByUsername(%q) = %+v, %v; want %+v, %v", tt.username, got, err, tt.want, tt.err)
+			}
+		})
+	}
+}

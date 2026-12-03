@@ -27,13 +27,13 @@ const (
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	code := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
 }
 
 // run dispatches a subcommand and returns the process exit code.
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	cmd, err := parse(args)
 	if err != nil {
 		fmt.Fprintf(stderr, "iam: %v\n%s", err, usage)
@@ -43,7 +43,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "iam %s: not implemented\n", cmd.name)
 		return exitError
 	}
-	if err := cmd.run(ctx, stdout); err != nil {
+	if err := cmd.run(ctx, cmd, env{getenv: getenv, stdout: stdout, stderr: stderr}); err != nil {
 		fmt.Fprintf(stderr, "iam %s: %v\n", cmd.name, err)
 		return exitError
 	}
@@ -55,7 +55,13 @@ type command struct {
 	name      string
 	arg       string // username or backup file
 	emergency bool
-	run       func(ctx context.Context, stdout io.Writer) error
+	run       func(ctx context.Context, cmd command, env env) error
+}
+
+// env is the process environment a command runs in.
+type env struct {
+	getenv         func(string) string
+	stdout, stderr io.Writer
 }
 
 func parse(args []string) (command, error) {
@@ -72,7 +78,11 @@ func parse(args []string) (command, error) {
 		if len(args) != 3 || (args[1] != "create" && args[1] != "reenroll") {
 			return command{}, fmt.Errorf("expected admin create|reenroll <username>")
 		}
-		return command{name: "admin " + args[1], arg: args[2]}, nil
+		run := adminCreate
+		if args[1] == "reenroll" {
+			run = adminReenroll
+		}
+		return command{name: "admin " + args[1], arg: args[2], run: run}, nil
 	case "backup":
 		if len(args) != 2 {
 			return command{}, fmt.Errorf("expected backup <file>")

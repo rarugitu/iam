@@ -288,3 +288,19 @@ func execCount(ctx context.Context, tx *audit.Tx, query string, args ...any) (in
 	}
 	return n, nil
 }
+
+// UserByUsername returns the user with that username, or ErrNotFound. The
+// CLI names users by username (PRD §5.2, §8).
+func UserByUsername(ctx context.Context, tx *audit.Tx, username string) (User, error) {
+	var u User
+	err := tx.QueryRowContext(ctx,
+		`SELECT sub, username, status, description FROM users WHERE username = ?`, username).
+		Scan(&u.Sub, &u.Username, &u.Status, &u.Description)
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("rbac: read user: %w", err)
+	}
+	return u, nil
+}

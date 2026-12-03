@@ -25,8 +25,8 @@ func TestRun(t *testing.T) {
 		{"keys no subcommand", []string{"keys"}, exitUsage, "keys rotate"},
 		{"keys rotate bad flag", []string{"keys", "rotate", "--force"}, exitUsage, "keys rotate"},
 		{"serve", []string{"serve"}, exitError, "iam serve: not implemented"},
-		{"admin create", []string{"admin", "create", "bob"}, exitError, "iam admin create: not implemented"},
-		{"admin reenroll", []string{"admin", "reenroll", "bob"}, exitError, "iam admin reenroll: not implemented"},
+		{"admin create no env", []string{"admin", "create", "bob"}, exitError, "iam admin create: IAM_ISSUER is not set"},
+		{"admin reenroll no env", []string{"admin", "reenroll", "bob"}, exitError, "iam admin reenroll: IAM_ISSUER is not set"},
 		{"backup", []string{"backup", "/tmp/x.db"}, exitError, "iam backup: not implemented"},
 		{"keys rotate", []string{"keys", "rotate"}, exitError, "iam keys rotate: not implemented"},
 		{"keys rotate emergency", []string{"keys", "rotate", "--emergency"}, exitError, "iam keys rotate: not implemented"},
@@ -34,7 +34,7 @@ func TestRun(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			code := run(context.Background(), tt.args, &stdout, &stderr)
+			code := run(context.Background(), tt.args, func(string) string { return "" }, &stdout, &stderr)
 			if code != tt.code {
 				t.Errorf("exit code = %d, want %d", code, tt.code)
 			}
