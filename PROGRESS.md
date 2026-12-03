@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M1.R1 No audit entries from unproven logins (34d1649)
+- Done: `authn.FinishLogin` returns the new `ErrPasskeyRefused` (with the user, no credential) only when go-webauthn refused an assertion that still passes `verified()`: the same `parsed.Verify(...)` call as go-webauthn v0.18.2's `validateLogin`, plus an exact user-handle match. Everything else is `ErrCeremonyFailed`, which the API logs to slog with `claimed_user` and never audits. `authn.LoginRejected` (actor system) became `LoginRefused(ctx, tx, ip, sub, credID)`: actor = the user, details `reason=refused passkey=<row id>`. In practice it fires only for a changed BE flag or BS without BE.
+- If go-webauthn is upgraded, diff `validateLogin` against `verified()` in ceremony.go: a weaker copy would let forged requests write audit entries again. If an MDS is ever configured, add its check there too.
+- Tests: `TestLoginUnverifiedPasskey` (10 forgeries incl. replayed assertion, disabled user + wrong key: audit_log count unchanged) and `TestLoginRefusedPasskey` in internal/api; `TestCeremonyPasskeyRefused` in internal/authn. PR body: the M1.14 "accepted" item is replaced by a "fixed in M1.R1" line.
+- Next: M1.R2 Witness for CLI-written audit entries (then M1.R3, M1.R4, then M2.02b).
+
 ### 2026-12-03 M2.02a Admin API: guard and users (03f868d)
 - Split M2.02 into M2.02a (done) and M2.02b (clients, redirect URIs, roles, assignments; next). Admin handlers are `api.AdminHandler` (`func(w, r, by audit.Actor)`), registered in server.go via the local `admin(pattern, h)` helper, which wraps `ui.Admin`. Error mapping is `a.adminError` in `internal/api/admin.go`; M2.02b adds `ErrExists`/`ErrBuiltIn`/`ErrInvalidClientID`/`ErrInvalidRoleName`/`ErrInvalidRedirectURI` there, and adds new routes to `TestAdminRoutes` in server_test.go.
 - Routes: `GET|POST /api/admin/users`, `GET|DELETE /api/admin/users/{sub}`, `PUT …/{sub}/description`, `POST …/{sub}/disable|enable|link`, `DELETE …/{sub}/passkeys/{id}`, `DELETE …/{sub}/sessions`. Create answers 201 `{user, link:{url, kind, expires_at}}`; link 201 `{link}`; changes 204; 409 for wrong status, last admin and links for disabled users. `api.New(issuer, …)` builds `<issuer>/enroll#<token>`.
