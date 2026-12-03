@@ -9,7 +9,9 @@ You are one round of an unattended build of iam. Nobody is watching and nobody w
 7. **Commit.** Mark the task `- [x]` in PLAN.md in the same commit. Message: `<task id>: <summary>`, then a body citing the PRD sections (`PRD §5.4`) and noting anything surprising.
 8. **Push** with `git push -u origin build/iam`. If no PR exists for the branch (`gh pr view build/iam` fails), open one: `gh pr create --draft --base main --head build/iam --title "Build iam: M1–M4 (overnight)"` with a body listing the milestones as a checklist. Keep the PR body current when you close a milestone.
 9. **Milestone close tasks (`Mx.99`)** run `/security-review` on the milestone's changes, fix real findings (each fix with a negative test), and list the remaining findings with your reasoning in the PR body.
-10. **Handoff.** Add 3–5 lines at the top of the "Handoff notes" section of PROGRESS.md (task, commit, next task, gotchas and numbers the next round needs), commit, push, and stop.
+10. **Subagents.** Use the Agent tool freely for independent work: researching a library API, writing tests in parallel with the implementation, an unanchored review of your diff before committing, digging through conformance logs. Keep one writer per file and do the final integration, checks and commit yourself.
+11. **Keep going.** Finishing a milestone (`Mx.99`) does not end the run: the next round starts the next milestone. Only `STATUS: DONE` or `STATUS: BLOCKED` ends it.
+12. **Handoff.** Add 3–5 lines at the top of the "Handoff notes" section of PROGRESS.md (task, commit, next task, gotchas and numbers the next round needs), commit, push, and stop.
 
 Never:
 - merge, force-push, rebase published commits, or touch `main` or other branches;
