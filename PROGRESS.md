@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M1.09 Admin CLI (43286dc)
+- Done: `cmd/iam/admin.go`: `adminCreate` (CreateUser + GrantRole(iam, admin) + IssueLink in one `log.Write`, actor `cli`) and `adminReenroll` (any user by username: active → 1 h reenroll, invited → fresh 24 h enroll, disabled/unknown refused). Link alone on stdout; description + slog JSON audit witness on stderr. Added `rbac.UserByUsername`.
+- `run(ctx, args, getenv, stdout, stderr)`; commands are `func(ctx, command, env{getenv, stdout, stderr}) error`. `withAudit` loads config, opens store + audit log: reuse its shape for `keys rotate`/`backup`. Tests: `cmd/iam/admin_test.go` `cliEnv` helper (temp DB + key file, `token`, `consume`, `verify`).
+- Gotcha: SQLite's write lock isn't fair. A writer holding it ~100 % of the time starves another process past busy_timeout 5 s (SQLITE_BUSY; modernc busy handler backs off up to 100 ms). Keep server write txs short: M3.05 pruning and M4.04 seeding should batch, not hold one long tx while the CLI may run.
+- Next: M1.10 HTTP server. Binary 11.4 MB (CGO_ENABLED=0, unstripped).
+
 ### 2026-12-03 M1.08 Enrollment and re-enroll links (61c4341)
 - Done: `internal/authn/links.go`: `IssueLink(ctx, *audit.Tx, by, now, sub) (IssuedLink{Token, Kind, ExpiresAt}, error)` and `ConsumeLink(ctx, *audit.Tx, now, token) (Link{UserSub, Username, Kind}, error)`. Errors: `rbac.ErrNotFound`, `ErrLinkDisabledUser`, `ErrInvalidLink` (one error for malformed/unknown/used/revoked/expired/disabled).
 - Decision: the kind comes from the user's status, not the caller: invited → `enroll` 24 h, active → `reenroll` 1 h, disabled → refused. So `iam admin reenroll` on a still-invited admin hands out a fresh 24 h enrollment link (M1.09: just call IssueLink).
