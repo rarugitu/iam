@@ -1,11 +1,11 @@
 ---
 name: oidc-conformance
-description: Run the OpenID Foundation conformance suite against a local iam as PRD §9 sets out (Config OP plan + oidcc-test-plan, public client, code flow) using a patched suite build and a Playwright driver that answers passkey logins; read results and keep expected-failures honest. Use when changing anything in internal/oidc, discovery metadata, tokens, keys or /authorize behaviour, before closing M2/M4, and when a conformance module fails.
+description: Run the OpenID Foundation conformance suite against a local iam as PRD §9 sets out (Config OP plan + oidcc-test-plan, public client, code flow) using the suite's prebuilt container image, a Go proxy that adds PKCE, and a Playwright driver that answers passkey logins; read results and keep expected-failures honest. Use when changing anything in internal/oidc, discovery metadata, tokens, keys or /authorize behaviour, before closing M2/M4, and when a conformance module fails.
 ---
 
 # OIDC conformance
 
-PRD §9 and §11: iam passes the conformance suite's **Config OP plan** and the comprehensive **`oidcc-test-plan`** as a public client (`client_auth_type=none`) with the code flow, with no unexpected failures or warnings. The suite runs in Docker. Its built-in HtmlUnit browser can't do WebAuthn, so a Playwright driver answers the login pages.
+PRD §9 and §11: iam passes the conformance suite's **Config OP plan** and the comprehensive **`oidcc-test-plan`** as a public client (`client_auth_type=none`) with the code flow, with no unexpected failures or warnings. The suite runs from its **prebuilt container images**. No Java code is written and nothing comes from Maven (CLAUDE.md). Its built-in HtmlUnit browser can't do WebAuthn, so a Playwright driver answers the login pages.
 
 ## Agreed decisions (PRD §9, from the suite's source)
 
@@ -13,15 +13,14 @@ PRD §9 and §11: iam passes the conformance suite's **Config OP plan** and the 
    - iam runs `oidcc-test-plan` instead. It contains every Basic OP module, but isn't certifiable.
    - It also runs `oidcc-config-certification-test-plan`, which checks only discovery and JWKS.
    - RP-initiated logout is covered by Go tests and `passkey-e2e`. iam is not formally OIDF-certified.
-2. **Suite patch** (`test/conformance/suite.patch`, offered upstream). Two changes:
-   - Java: OIDCC modules send PKCE only in `oidcc-ensure-request-with-valid-pkce-succeeds`, but iam requires S256 everywhere. The patch makes `AbstractOIDCCServerTest` do two things when `client_auth_type=none` (RFC 9700 §2.1.1):
-     - append `SetupPkceAndAddToAuthorizationRequest` to `createAuthorizationRequestSequence()`;
-     - add `AddCodeVerifierToTokenEndpointRequest` in `createAuthorizationCodeRequest()`.
+2. **PKCE proxy, not a suite patch.** OIDC test modules send PKCE only in `oidcc-ensure-request-with-valid-pkce-succeeds`, while iam requires S256 everywhere (§5.4). The suite talks to iam through `test/conformance/pkceproxy`, a stdlib-only Go reverse proxy:
+   - `/authorize` (GET query or POST form) without `code_challenge`: it adds `code_challenge=S256(V)` and `code_challenge_method=S256` for a fixed test verifier `V`.
+   - `/token` without `code_verifier`: it adds `code_verifier=V`.
+   - Requests that already carry PKCE, and every other path, pass through untouched.
 
-     Guard it so the dedicated PKCE module doesn't add PKCE twice.
-   - Runner: `scripts/run-test-plan.py` starts `oidcc-server-rotate-keys` without rotating anything. The patch runs `$CONFORMANCE_ROTATE_KEYS_CMD` (e.g. `docker compose exec -T iam /iam keys rotate`) just before `start_test`.
+   iam still verifies PKCE on every request. Never relax PKCE in iam and never add a test-only bypass to the binary.
 
-   Never relax PKCE in iam to pass a test, and never add a test-only bypass to the binary.
+   The runner (`scripts/run-test-plan.py`) starts `oidcc-server-rotate-keys` without rotating anything. A small **Python** patch (`test/conformance/runner.patch`) runs `$CONFORMANCE_ROTATE_KEYS_CMD` just before `start_test`.
 3. **One accepted warning.** `oidcc-codereuse-30seconds` expects tokens from a reused code to be revoked (a SHOULD). iam has no revocation (§3). This is the only entry in `expected-failures.json`.
 4. **Must pass:** `oidcc-prompt-login`, `oidcc-max-age-1`, `oidcc-max-age-10000`, `oidcc-id-token-hint` and `oidcc-prompt-none-*`. PRD v3 §5.3–§5.5 requires re-authentication, `auth_time` and the `id_token_hint` rules.
 
@@ -50,29 +49,25 @@ Behaviour:
 ```
 host ── Playwright driver (Chromium, --host-resolver-rules) ──┐
                                                              ▼
-compose network:  nginx:8443 (localhost.emobix.co.uk) ── server ── mongodb
-                  iam:9443   (alias iam.test)  ◀── suite calls discovery/token/jwks/userinfo
+compose network:  nginx:8443 (localhost.emobix.co.uk) ── server ── mongodb      (prebuilt suite images)
+                  pkceproxy:9443 (alias iam.test) ──▶ iam:9443                  (suite and browser both go through the proxy)
 ```
 
-- The suite is built from source at a pinned tag, with `suite.patch` applied: `builder-compose.yml` (Maven in Docker), then `docker compose up`.
-- `test/conformance/compose.iam.yml` runs iam from the repo Dockerfile on the same network:
-  - alias `iam.test`, port 9443 published (the suite owns 8443/8444);
-  - `IAM_ISSUER=https://iam.test:9443`, `IAM_LISTEN=:9443`;
-  - master key mounted as a file (`IAM_MASTER_KEY_FILE`).
-- TLS: a self-signed P-256 cert for `iam.test` (openssl line in `passkey-e2e`). The suite trusts all certificates, and the driver sets `ignoreHTTPSErrors`.
-- The browser must use the issuer origin exactly. Launch Chromium with `--host-resolver-rules=MAP iam.test 127.0.0.1, MAP localhost.emobix.co.uk 127.0.0.1`.
-- Network approvals needed:
-  - `gitlab.com` (suite source);
-  - Maven Central (`repo.maven.apache.org`, `repo1.maven.org`) for the build;
-  - Docker Hub for the Maven builder and mongo images;
-  - `pypi.org` and `files.pythonhosted.org` for the runner dependencies.
+- **Suite:** `docker-compose-prebuilt.yml` with `IMAGE_TAG` pinned in `test/conformance/SUITE_VERSION`. Images come from `registry.gitlab.com`, mongo from Docker Hub. Nothing is built locally.
+- **iam:** `test/conformance/compose.iam.yml` adds two services on the suite network.
+  - `iam`, from the repo Dockerfile: `IAM_ISSUER=https://iam.test:9443`, `IAM_LISTEN=:9443`, master key mounted as a file (`IAM_MASTER_KEY_FILE`).
+  - `pkceproxy`, with network alias `iam.test` and port 9443 published. It forwards to `https://iam:9443` and keeps the incoming `Host`. The suite owns 8443/8444.
+- **TLS:** self-signed P-256 certs for `iam.test`. The suite trusts all certificates; the proxy skips verification towards iam; the driver sets `ignoreHTTPSErrors`.
+- **Browser:** must use the issuer origin exactly. Launch Chromium with `--host-resolver-rules=MAP iam.test 127.0.0.1, MAP localhost.emobix.co.uk 127.0.0.1`.
+- **Network approvals:** `registry.gitlab.com` and its blob storage (check on the first pull), Docker Hub, `gitlab.com` for the runner's Python files, and `pypi.org` + `files.pythonhosted.org` for its dependencies. No Maven.
 
 ## Files in this repo
 
 ```
-test/conformance/suite.patch              PKCE for public clients + rotate-keys hook (decision 2)
-test/conformance/SUITE_VERSION            suite tag/commit the patch applies to
-test/conformance/compose.iam.yml          iam service on the suite network
+test/conformance/SUITE_VERSION            suite IMAGE_TAG; the runner's Python files are fetched at the same tag
+test/conformance/runner.patch             Python: rotate-keys hook (decision 2)
+test/conformance/pkceproxy/main.go        Go, stdlib only: adds PKCE (decision 2); never part of the iam binary
+test/conformance/compose.iam.yml          iam + pkceproxy on the suite network
 test/conformance/iam.json                 suite config (alias, discoveryUrl, client, client2)
 test/conformance/expected-failures.json   only oidcc-codereuse-30seconds (decision 3)
 test/conformance/expected-skips.json      modules skipped by design, each with a reason
@@ -112,17 +107,20 @@ Copy the exact strings from the first run's logs; never guess them.
 ## Running
 
 ```bash
-SUITE=~/.cache/iam/conformance-suite
-git clone https://gitlab.com/openid/conformance-suite.git $SUITE && git -C $SUITE checkout $(cat test/conformance/SUITE_VERSION)
-git -C $SUITE apply $PWD/test/conformance/suite.patch
-(cd $SUITE && MAVEN_CACHE=./m2 docker compose -f builder-compose.yml run builder)
-python3 -m pip install -r $SUITE/scripts/requirements.txt          # httpx, pyparsing
+TAG=$(cat test/conformance/SUITE_VERSION); R=https://gitlab.com/openid/conformance-suite/-/raw/$TAG
+RUN=~/.cache/iam/conformance-runner/$TAG; mkdir -p $RUN/scripts
+# Only the runner's Python files and the compose file; no Java sources, no build
+for f in scripts/run-test-plan.py scripts/conformance.py scripts/test_plan_parser.py scripts/requirements.txt docker-compose-prebuilt.yml; do
+  curl -fsS -o $RUN/$f $R/$f; done
+patch -d $RUN -p1 < test/conformance/runner.patch
+python3 -m pip install -r $RUN/scripts/requirements.txt          # httpx, pyparsing
 
-docker compose -f $SUITE/docker-compose.yml -f test/conformance/compose.iam.yml up -d
+COMPOSE="docker compose -f $RUN/docker-compose-prebuilt.yml -f $PWD/test/conformance/compose.iam.yml"
+IMAGE_TAG=$TAG $COMPOSE up -d
 node web/e2e/conformance-driver.mjs &
 
-cd $SUITE && CONFORMANCE_SERVER=https://localhost.emobix.co.uk:8443/ CONFORMANCE_DEV_MODE=1 \
-CONFORMANCE_ROTATE_KEYS_CMD="docker compose -f $SUITE/docker-compose.yml -f $OLDPWD/test/conformance/compose.iam.yml exec -T iam /iam keys rotate" \
+cd $RUN && CONFORMANCE_SERVER=https://localhost.emobix.co.uk:8443/ CONFORMANCE_DEV_MODE=1 \
+CONFORMANCE_ROTATE_KEYS_CMD="$COMPOSE exec -T iam /iam keys rotate" \
 python3 scripts/run-test-plan.py --export-dir $OLDPWD/test/conformance/out \
   --expected-failures-file $OLDPWD/test/conformance/expected-failures.json \
   --expected-skips-file $OLDPWD/test/conformance/expected-skips.json \
@@ -140,4 +138,4 @@ python3 scripts/run-test-plan.py --export-dir $OLDPWD/test/conformance/out \
 - `expected-failures.json` holds exactly one entry, the `oidcc-codereuse-30seconds` revocation warning, citing PRD §3 and §9. Any other failure means fixing iam or proposing a PRD change, never a new entry.
 - `expected-skips.json` lists modules that skip because iam doesn't advertise the feature: refresh tokens, extra scopes, unsigned ID tokens, request objects, client-assertion and dynamic-registration modules. Build the list from the first run, and give each entry a comment naming the PRD non-goal.
 - Entry shape follows the suite's `.gitlab-ci/expected-*-oidcc.json`: `test-name`, `variant`, `configuration-filename`, plus `current-block`, `condition`, `expected-result` and `comment` for failures.
-- When the suite version changes, re-apply the patch, rerun, and update `SUITE_VERSION` in the same commit.
+- When the suite version changes, update `SUITE_VERSION`, re-apply `runner.patch`, rerun, and commit the results in one change.

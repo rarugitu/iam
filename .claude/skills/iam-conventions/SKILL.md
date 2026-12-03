@@ -22,7 +22,7 @@ internal/api/        /api/* JSON handlers for the UI (no OpenAPI document, PRD Â
 internal/server/     mux, middleware (headers, CrossOriginProtection, CORS), TLS reload, SPA, graceful shutdown
 web/                 React app; web/embed.go holds //go:embed all:dist
 deploy/helm/iam/     Helm chart (M4)
-test/conformance/    conformance suite config, patch, expected results (see oidc-conformance)
+test/conformance/    conformance config, PKCE proxy, runner patch, expected results (see oidc-conformance)
 ```
 
 Adding a package outside this list needs a one-line reason in the PR.

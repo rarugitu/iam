@@ -222,7 +222,11 @@ The conformance suite's browser automation fills in forms and can't use passkeys
 
 Three limits of the conformance suite shape this plan:
 - The certification plans for Basic OP and RP-Initiated Logout OP hard-code client-secret authentication, and iam has public clients only. iam therefore runs the comprehensive plan, which is not certifiable, and **iam is not formally OIDF-certified**.
-- The suite's OIDC test modules send PKCE only in their PKCE test, while iam requires it on every request. The suite therefore runs with a small patch, kept in the repo and offered upstream, that sends S256 PKCE for public clients. RFC 9700 §2.1.1 requires PKCE for public clients. The same patch lets the runner trigger `iam keys rotate` for the key-rotation test.
+- The suite's OIDC test modules send PKCE only in their PKCE test, while iam requires it on every request (§5.4, RFC 9700 §2.1.1).
+  - The test harness adds PKCE for the suite: a small test-only proxy in front of iam adds an S256 `code_challenge` to authorization requests that lack one, and the matching `code_verifier` to token requests that lack one.
+  - iam itself is unchanged and still verifies PKCE on every request.
+  - The suite runs from its published container image; nothing is written in Java or fetched from Maven.
+  - A small patch to the suite's Python runner triggers `iam keys rotate` for the key-rotation test.
 - `oidcc-codereuse-30seconds` expects tokens from a reused code to be revoked, which is a SHOULD. iam has no revocation (§3), so this test's warning is the one accepted result.
 
 ## 10. Milestones
@@ -250,7 +254,7 @@ Three limits of the conformance suite shape this plan:
 | 10-minute window after disabling a user | Accepted; short token lifetime |
 | Every app depends on iam for renewal every ≤ 10 min, with one replica | §9 availability targets, graceful shutdown, node-failure runbook, apps retry renewal |
 | Apps outside iam's registrable domain can't renew silently | Same-site rule (§8); those apps use a full-page redirect or a backend-for-frontend |
-| No formal OIDF certification (certification plans need client secrets) | Comprehensive `oidcc-test-plan` and the Config OP plan, run with a small suite patch for PKCE (§9); RP-initiated logout covered by our own tests |
+| No formal OIDF certification (certification plans need client secrets) | Comprehensive `oidcc-test-plan` and the Config OP plan, run through a test proxy that adds PKCE (§9); RP-initiated logout covered by our own tests |
 | No rate limiting | Passkeys and link tokens can't be guessed; in-memory stores are capped; Traefik `InFlightConn` if abuse appears |
 | No re-authentication for passkey changes: anyone at an unlocked, signed-in browser can add a passkey and keep access | Accepted (§12.1); passkey additions are audited and listed in My passkeys and the admin UI |
 | RS256 tokens are larger than EdDSA ones | Accepted for compatibility: mandatory for OPs and supported by every library |
