@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M1.02 CI workflow (41285e7)
+- Done: `.github/workflows/ci.yml`, one job; actions pinned by SHA (checkout v7.0.1, setup-go v7.1.0 reading `go.mod`, setup-node v7.2.0 / Node 24). Every `run:` step passed locally (runner: extract steps with PyYAML via `uv run --with pyyaml`; system python has no yaml). Binary: 1664 KiB.
+- Module check: modules outside the §7 allowlist fail; missing allowlisted ones only warn until `EXACT: "true"` (noted in PLAN M2.03). Web build and `npm audit` steps skip until `web/package.json` exists.
+- Right after the push, `gh run list --branch build/iam` showed no runs. Actions may be disabled on the repo or just slow to start; check again next round. If there are still no runs, the owner may need to enable Actions.
+- Next: M1.03 Config.
+
 ### 2026-12-03 M1.01 Scaffold (4b1443f)
 - Done: `go.mod` with no requirements yet (the §7 modules get added by the tasks that import them; `go mod tidy` would drop unused ones). `cmd/iam/main.go`: `run(ctx, args, stdout, stderr) int` → `parse` → `command{name, arg, emergency, run}`; a nil `run` prints "not implemented" and exits 1, usage errors exit 2. Later tasks set `run` in `parse` for their command.
 - `web/embed.go` exports `web.Dist` (`embed.FS`, rooted at `dist/`); use `fs.Sub(web.Dist, "dist")` in M1.16.
