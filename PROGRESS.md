@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M1.01 Scaffold (4b1443f)
+- Done: `go.mod` with no requirements yet (the §7 modules get added by the tasks that import them; `go mod tidy` would drop unused ones). `cmd/iam/main.go`: `run(ctx, args, stdout, stderr) int` → `parse` → `command{name, arg, emergency, run}`; a nil `run` prints "not implemented" and exits 1, usage errors exit 2. Later tasks set `run` in `parse` for their command.
+- `web/embed.go` exports `web.Dist` (`embed.FS`, rooted at `dist/`); use `fs.Sub(web.Dist, "dist")` in M1.16.
+- Draft PR opened: https://github.com/rarugitu/iam/pull/6 (milestone checklist in the body).
+- Next: M1.02 CI workflow (skill `iam-release`). The module check currently prints nothing (0 modules), so make it compare against the expected list only once deps exist, or allow ⊆ until M1.04.
+
 ### 2026-12-03 Preflight (set up by hand, before M1.01)
 - Tools: Go 1.27.4 (`/usr/bin/go`), Node 24.23 + npm 12.2.3, govulncheck v1.10.0 and kubeconform in `~/go/bin`, Helm v4.3.2, Docker 29.10 + Compose v5.8, Python 3.14 with httpx + pyparsing.
 - Playwright: browsers for **`@playwright/test` 1.65.2** are installed (chromium 159, firefox 159, webkit 27.2; all three launch, `context.credentials` present). Pin exactly 1.65.2 so no browser download is needed.
