@@ -8,6 +8,13 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M2.01 Clients, redirect URIs, roles (89cf2db)
+- Done: migration `0002_redirect_uris.sql`; `internal/rbac/clients.go`: `CreateClient`, `DeleteClient` (audits `assignments_removed=N`), `AddRedirectURI`/`RemoveRedirectURI(ctx, tx, by, clientID, kind, uri)` with `KindLogin`/`KindPostLogout`, `CreateRole`/`RenameRole`/`DeleteRole`, and `RedirectURIAllowed(ctx, *sql.Tx, clientID, kind, uri)` (works in `store.Read`). Errors: `ErrExists`, `ErrBuiltIn` (anything on client `iam` except grant/revoke), `ErrInvalidClientID`/`ErrInvalidRoleName`/`ErrInvalidRedirectURI`, `ErrNotFound` (also wraps an unknown kind). M2.02 maps these to HTTP statuses.
+- Matching: exact string; login URIs on `127.0.0.1`/`[::1]`/`localhost` match any port. Post-logout URIs match exactly, port included (PRD §5.3). client_id and role names use the username rule `[a-z0-9._-]{1,64}` (my call: the PRD says "slug").
+- For M2.05/M2.06: `/token` must compare `redirect_uri` with the exact string sent to `/authorize` (store it in the code row), not re-run the any-port match. When appending `code`/`state`/`iss`, keep the registered URI's own query. An unknown client and `iam` have no URIs, so `RedirectURIAllowed` is false for both. /authorize still needs its own "client exists" check for the error page.
+- No listing functions yet (M2.02 adds what the admin API needs). An unanchored subagent review found no bypass. It led to rejecting backslashes and out-of-range https ports.
+- Next: M2.02 Admin JSON API (M2.03 and M2.10 are also unblocked).
+
 ### 2026-12-03 M1.99 Close M1 (293cfcd)
 - Done: `/security-review` on `main...build/iam` (64336ae) found nothing at confidence >= 8, so no code changed. PR #6 body: M1 ticked, areas checked listed, and the accepted M1.14 item (an unauthenticated login request with a known credential ID + sub writes `login.failed`; by design per PRD §5.8/§6).
 - Keep for M2/M3: never expose raw credential IDs (admin passkey list in M2.02/M3.02, My passkeys in M3.01); use the passkey row id instead. At each later `Mx.99`, append a new `### Mx` subsection under "Security review findings not fixed" in the PR body rather than rewriting M1's.
