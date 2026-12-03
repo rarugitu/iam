@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M1.03 Config (36b5aab)
+- Done: `cmd/iam/config.go`: `loadConfig(os.Getenv, need...)` validates only the vars a command names (consts `envIssuer`…`envTLSKey`) and returns `config{issuer, rpID, db, listen, masterKey, tlsCert, tlsKey}`. Not wired into any command yet: M1.09/M1.10 call it from their `run` (serve: all six; admin: issuer, DB, master key; keys: DB, master key; backup: DB, plus master key if M4.01 audits it).
+- Issuer allows a port (`https://localhost:8443`, `https://iam.test:9443`) but refuses a trailing `/`, IP hosts and uppercase; `rpID` = host without port. TLS cert/key are only checked as non-empty; M1.10 loads the files.
+- CI on GitHub works: M1.02's runs completed green (the earlier "no runs" was just a delay).
+- Next: M1.04 Store and migrations.
+
 ### 2026-12-03 M1.02 CI workflow (41285e7)
 - Done: `.github/workflows/ci.yml`, one job; actions pinned by SHA (checkout v7.0.1, setup-go v7.1.0 reading `go.mod`, setup-node v7.2.0 / Node 24). Every `run:` step passed locally (runner: extract steps with PyYAML via `uv run --with pyyaml`; system python has no yaml). Binary: 1664 KiB.
 - Module check: modules outside the §7 allowlist fail; missing allowlisted ones only warn until `EXACT: "true"` (noted in PLAN M2.03). Web build and `npm audit` steps skip until `web/package.json` exists.
