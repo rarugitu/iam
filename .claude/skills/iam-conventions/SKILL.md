@@ -5,95 +5,129 @@ description: Coding conventions and YAGNI guardrails for iam, the passkey-only O
 
 # iam conventions
 
-`prd/prd-iam.md` is the source of truth. Every change must trace to a PRD section; cite it (`PRD §5.4`) in the commit or PR body. If no section asks for it, don't build it.
+`prd/prd-iam.md` (v3) is the source of truth. Every change must trace to a PRD section; cite it (`PRD §5.4`) in the commit or PR body. If no section asks for it, don't build it.
 
 ## Repository layout
 
 ```
-cmd/iam/             main + CLI: serve, admin create, admin reenroll, backup, keys rotate
-internal/store/      database/sql + modernc SQLite; migrations/NNNN_name.sql (embedded)
-internal/authn/      WebAuthn ceremonies, invites/enrollment links, self-service passkeys
-internal/session/    session rows, __Host- cookie, CSRF token
+cmd/iam/             main + CLI: serve, admin create, admin reenroll, backup, keys rotate [--emergency]
+internal/store/      concrete type over database/sql + modernc SQLite; migrations/NNNN_name.sql (embedded)
+internal/authn/      WebAuthn ceremonies, enrollment/re-enroll links, self-service passkeys
+internal/session/    session rows, __Host- cookies, auth_time, idle/absolute expiry
 internal/oidc/       discovery, authorize, token, userinfo, jwks, logout
-internal/keys/       Ed25519 signing keys, 90-day rotation, encryption with IAM_MASTER_KEY
-internal/rbac/       clients, redirect URIs, roles, assignments
-internal/audit/      hash-chained audit_log + slog emit
-internal/api/        /api/* JSON handlers + openapi.yaml (hand-written)
-internal/server/     mux, middleware (headers, rate limit, CORS), TLS reload, SPA serving
+internal/keys/       RSA-2048 RS256 keys: next/active/retired, rotation, AES-256-GCM at rest
+internal/rbac/       clients, redirect URIs, roles, assignments, last-admin rule
+internal/audit/      HMAC-chained audit_log, slog witness, pruning, verification
+internal/api/        /api/* JSON handlers for the UI (no OpenAPI document, PRD §5.7)
+internal/server/     mux, middleware (headers, CrossOriginProtection, CORS, rate limit), TLS reload, SPA, graceful shutdown
 web/                 React app; web/embed.go holds //go:embed all:dist
-deploy/              Kubernetes delivery (M4)
+deploy/helm/iam/     Helm chart (M4)
+test/conformance/    conformance suite config, patch, expected results (see oidc-conformance)
 ```
 
 Adding a package outside this list needs a one-line reason in the PR.
 
-## Dependencies
+## Dependencies (PRD §7 allowlists)
 
-Go direct modules (PRD §3, §7): `modernc.org/sqlite`, `github.com/go-webauthn/webauthn`, `github.com/go-jose/go-jose/v4`. Nothing else without a written reason in the PR; the hard cap is 4. Check:
+Go has **exactly three** direct modules: `modernc.org/sqlite`, `github.com/go-webauthn/webauthn` and `github.com/go-jose/go-jose/v4`. Everything else comes from the stdlib. Check:
 
 ```bash
 go list -m -f '{{if and (not .Main) (not .Indirect)}}{{.Path}}{{end}}' all
 ```
 
-Web: `react`, `react-dom`, `react-router`; dev only: `vite`, `@vitejs/plugin-react`, `typescript`, `@playwright/test`. No UI kit, CSS framework, state library, HTTP client or WebAuthn helper library.
+npm:
+- Runtime: `react`, `react-dom`, `react-router`, and one zero-dependency QR encoder that loads only with the admin routes.
+- Build/test: `typescript`, `vite`, `@vitejs/plugin-react`, `@types/react`, `@types/react-dom`, `@playwright/test`.
+
+Nothing else is allowed. In particular there is no UI kit, no CSS framework, no state or HTTP library, and no WebAuthn library.
 
 ## Go
 
-- Stdlib first: `net/http` ServeMux method patterns (`"POST /token"`), `log/slog` (JSON handler), `crypto/ed25519`, `crypto/rand`, `crypto/subtle`, `embed`, `database/sql`.
-- Pass dependencies through constructors. No package-level mutable state outside `main`.
-- `context.Context` is the first parameter of anything that does I/O.
-- Wrap errors with `%w`. The HTTP layer maps errors to responses and never leaks internal text. OAuth errors follow RFC 6749 §5.2 (JSON) and §4.1.2.1 (redirect), except that an invalid `client_id` or `redirect_uri` never redirects.
-- Interfaces: only the `store` seam (PRD §3), with a single SQLite implementation. No interface for anything with one implementation, and no mocks of the store.
-- Clock: inject `now func() time.Time` where expiry matters, so tests control time.
-- Lifetimes are constants, not settings: access token 10m, ID token 10m, auth code 60s, session idle 8h / absolute 7d, invite link 24h, key rotation 90d, audit retention 1y.
-- Env vars are exactly those in PRD §8. Don't add flags or env vars for anything else.
+- Stdlib first: `net/http` ServeMux method patterns, `http.CrossOriginProtection`, `log/slog` (JSON), `crypto/rsa`, `crypto/aes` + `crypto/cipher` (GCM), `crypto/hkdf`, `crypto/hmac`, `crypto/rand`, `crypto/subtle`, `uuid` (UUIDv7), `embed`, `database/sql`.
+- Pass dependencies through constructors. No package-level mutable state outside `main`. `context.Context` is the first parameter of anything that does I/O.
+- Wrap errors with `%w`. The HTTP layer maps errors and never leaks internals. OAuth errors follow RFC 6749 §5.2 and §4.1.2.1, except that an invalid `client_id` or `redirect_uri` shows an error page and never redirects.
+- No interfaces with a single implementation. `store` is a concrete type (PRD §3), and tests use real SQLite.
+- Inject `now func() time.Time` wherever expiry matters.
+- **No in-memory copies of database state.** CLI commands write to the live DB while the server runs (§7). The only in-memory state is pending authorization requests (10 min), WebAuthn challenges (5 min) and rate-limit buckets.
+- Env vars are exactly `IAM_ISSUER`, `IAM_DB`, `IAM_LISTEN`, `IAM_MASTER_KEY_FILE`, `IAM_TLS_CERT` and `IAM_TLS_KEY`. At startup, check that the issuer is `https://<host>` with no path. There are no runtime settings.
+
+### Constants, not settings (PRD §5, §8)
+
+| Constant | Value |
+|---|---|
+| Access token / ID token / auth code | 10 min / 10 min / 60 s |
+| Session idle / absolute | 8 h / 7 d |
+| Enrollment link / re-enroll link | 24 h / 1 h |
+| WebAuthn challenge / pending authorize request | 5 min / 10 min |
+| Passkey add/remove needs a login within | 5 min |
+| Passkeys per user | max 10 |
+| Key rotation / publish before and after signing | 90 d / ≥ 24 h |
+| JWKS `Cache-Control` | 1 h |
+| Audit retention / backup copies | 1 y / 14 |
 
 ### Security-critical rules
 
-- Random values come only from `crypto/rand`. Bearer secrets (session IDs, invite tokens, auth codes) are 32 random bytes, base64url, and the DB stores only their SHA-256.
-- Compare secrets and hashes with `subtle.ConstantTimeCompare`.
-- Single-use values are consumed atomically: `DELETE ... RETURNING` or `UPDATE ... WHERE used_at IS NULL`, then check the affected row. Never read-then-write.
-- Redirect URIs, post-logout URIs and CORS origins use exact string match against registered values. Never use prefix, wildcard or normalisation.
-- WebAuthn RP ID = issuer host; origins = issuer origin. Store `rpId` with each credential. Write back sign count and flags after every successful login (see go-webauthn README, "Credential Record").
-- Never log tokens, cookies, codes, invite links, CSRF tokens or `IAM_MASTER_KEY`. Log `sub`, `client_id` and event names instead.
-- Responses from `/token`, `/userinfo` and `/api/*` set `Cache-Control: no-store`.
-- Request bodies: `http.MaxBytesReader` plus `json.Decoder.DisallowUnknownFields`.
+- Random values come only from `crypto/rand`. Bearer secrets are 32 random bytes, base64url. The DB stores only their SHA-256: session IDs, auth codes, enrollment and re-enroll tokens. Every login issues a new session ID.
+- Compare secrets with `subtle.ConstantTimeCompare`.
+- Single-use values are consumed atomically (`DELETE … RETURNING`, or a conditional `UPDATE` plus an affected-row check). The enrollment token is consumed in the same transaction that stores the first passkey. Re-enrollment deletes the old passkeys and sessions in that transaction too.
+- Link tokens travel only in the URL fragment (`/enroll#<token>`), never in a path or query.
+- Redirect and post-logout URIs use exact string match. The only exception is the loopback any-port rule (§5.4, RFC 8252 §7.3). `/authorize` rejects `client_id=iam`.
+- WebAuthn:
+  - The RP ID is the issuer host.
+  - Attestation `none`, user verification required, discoverable credentials.
+  - Send `excludeCredentials` when adding a passkey.
+  - A sign counter of 0 is ignored. A decreasing non-zero counter is logged, not blocked.
+  - Challenges are single-use, last 5 min, and are bound to the browser by a short-lived `__Host-` cookie.
+- CSRF: wrap `/api/*` in `http.CrossOriginProtection`. No CSRF tokens. OIDC endpoints are not wrapped, and `/logout` relies on its confirmation step.
+- CORS: `Access-Control-Allow-Origin: *`, without credentials, **only** on discovery, `/jwks.json`, `/token` and `/userinfo`.
+- Rate limits key on the IP from `r.RemoteAddr`. Never trust `X-Forwarded-For`.
+- Admin access requires role `admin` on client `iam`, checked on every request. The last active admin can't be disabled, deleted or lose the role.
+- Never log tokens, codes, session IDs, link tokens or the master key.
+- Set `Cache-Control: no-store` on `/token`, `/userinfo` and `/api/*`. Limit request bodies with `http.MaxBytesReader`; decode JSON with `DisallowUnknownFields`.
+- `/authorize?prompt=none` always answers with a bare redirect, never HTML.
 
 ## SQLite and migrations
 
-- DSN pragmas: `_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)`; driver name `sqlite`.
-- Start with `db.SetMaxOpenConns(1)`. Inside a transaction, use only the `*sql.Tx`. Calling `db.*` while a tx is open deadlocks with one connection.
-- Migrations live in `internal/store/migrations/NNNN_name.sql`, embedded, applied in order inside a transaction, with the version in `PRAGMA user_version`. They are forward-only: never edit a migration that has merged.
-- Tables are only those in PRD §7. A new table or column must cite the requirement that needs it.
-- Times are `INTEGER` unix seconds UTC. User `sub` is a UUIDv7 string. Use the stdlib generator if the pinned Go has one, otherwise a small helper in `internal/store`; don't add a dependency.
+- Every connection sets `_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)`. The image has no writable temp dir. Driver name: `sqlite`.
+- Write transactions are `BEGIN IMMEDIATE` (§5.8, §12): server and CLI must never fork the audit chain. Use the driver's `_txlock=immediate` DSN option if it has one; check at scaffold, otherwise issue the statement explicitly.
+- `db.SetMaxOpenConns(1)`. Inside a transaction use only the `*sql.Tx`; calling `db.*` deadlocks.
+- Migrations are embedded, applied at startup inside a transaction, versioned with `PRAGMA user_version`, and forward-only.
+- Tables are exactly those in §7. A new table or column cites a requirement. Times are `INTEGER` unix seconds UTC. `sub` is a stdlib UUIDv7.
+- Backups use `VACUUM INTO` (`iam backup <file>`).
 
-## HTTP and API
+## HTTP, API and audit
 
-- All routes are registered in one function in `internal/server`, so the full surface is visible in one place.
-- Every state-changing `/api/*` call requires the CSRF header and a valid session. Admin endpoints require role `admin` on client `iam` (PRD §5.6).
-- When a handler or JSON shape changes, update `internal/api/openapi.yaml` in the same change.
-- Every action listed in PRD §5.8 writes an audit event in the same transaction as the change it records.
+- All routes are registered in one function in `internal/server`.
+- `/api/*` is the UI's private JSON API over the session cookie. It has no OpenAPI document and no other consumer.
+- Every event listed in §5.8 appends an audit entry **in the same transaction** as the change it records. The entry's HMAC-SHA-256 uses a key derived with HKDF from the master key, and covers the entry plus the previous hash. Each entry is also emitted to slog, hash included.
+- Every response gets the security headers: CSP self with no inline code, HSTS, `frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `nosniff`.
 
 ## Tests
 
-- Table-driven tests with `t.Run`. Use a real SQLite file in `t.TempDir()` and `httptest` for handlers. No mocking libraries.
-- Every numbered or MUST-style rule gets a negative test, for example: expired or reused code, missing or `plain` PKCE, near-miss redirect URI, wrong `aud`, last passkey removal, disabled user, CSRF missing, idle and absolute session expiry.
-- `go vet ./...` and `go test ./...` must pass. Also run `go test -race ./...` where a C toolchain exists (CI); the release build itself is `CGO_ENABLED=0`.
-- Browser flows: see the `passkey-e2e` skill. Protocol conformance: see the `oidc-conformance` skill.
+- Table-driven `t.Run` tests, real SQLite in `t.TempDir()`, and `httptest`. No mocking libraries.
+- Every MUST-style rule gets a negative test. Examples:
+  - `plain` or missing PKCE; expired or reused code; near-miss redirect URI; `client_id=iam`.
+  - An ID token presented to `/userinfo` (`typ` must be `at+jwt`); wrong `aud`.
+  - Removing the last passkey; an 11th passkey; adding or removing a passkey with a login older than 5 min.
+  - Disabled user; removing the last admin; cross-origin `/api` POST; idle and absolute expiry.
+  - Decreasing counter (logged, not blocked); `prompt=login` and `max_age` forcing a ceremony; `id_token_hint` naming another user.
+- `go vet ./...` and `go test ./...` must pass. Add `go test -race ./...` in CI; the release build is `CGO_ENABLED=0`.
+- Browser flows: `passkey-e2e` skill. Protocol: `oidc-conformance` skill. Gates: `iam-release` skill.
 
 ## Web (web/)
 
-- TypeScript `strict`. A single `web/src/api.ts` wraps `fetch`, adding the CSRF header and handling 401. Components never call `fetch` directly.
-- WebAuthn calls use native `navigator.credentials`. Base64url conversion is a small local helper.
-- CSP is self-only (PRD §6): no inline `<script>`/`<style>` in `index.html`, no `eval`, no CDN assets. Prefer CSS classes over `style={{}}`.
-- Plain CSS with custom properties in one tokens file. Light/dark via `prefers-color-scheme`.
-- The login route stays under 200 KB gzipped. Admin and passkey-management routes load with `React.lazy`.
-- WCAG 2.2 AA: label every control, keep focus order, and announce errors in an `aria-live` region.
-- Check with `npm run build`, which runs `tsc -b` before `vite build`.
+- TypeScript `strict`. A single `web/src/api.ts` wraps `fetch` and handles 401. Same-origin requests pass `CrossOriginProtection` with no extra header.
+- WebAuthn uses `navigator.credentials` directly, plus a small local base64url helper.
+- CSP is self-only: no inline `<script>`/`<style>`, no `eval`, no CDN. Prefer classes over `style={{}}`.
+- Plain CSS with custom properties. Light/dark via `prefers-color-scheme`. English only.
+- The login route stays under 200 KB gzipped. Admin and passkey routes use `React.lazy`, and the QR encoder lives only in the admin chunk.
+- Target current and previous major versions of Chrome, Edge, Firefox and Safari. Meet WCAG 2.2 AA: labelled controls, logical focus order, errors announced via `aria-live`.
+- Check with `npm run build` (`tsc -b` then `vite build`).
 
 ## YAGNI check (run before finishing any change)
 
 1. Which PRD section requires this? If none, remove it.
-2. Does it add a dependency, env var, setting, endpoint, table, column, claim or scope? Each one needs a citation.
-3. Does it add an interface, plugin point or generic layer with fewer than two real implementations? Remove it.
-4. Does it prepare for a non-goal (refresh tokens, federation, tenants, Postgres, consent, client secrets, step-up)? Remove it.
-5. Could a setting be a constant, or could code be deleted instead of configured? Do that.
+2. New dependency, env var, setting, endpoint, table, column, claim or scope? Each needs a citation.
+3. Interface, plugin point or generic layer with fewer than two implementations? Remove it.
+4. Does it prepare for a non-goal? Examples: refresh tokens, revocation, federation, tenants, Postgres, consent, client secrets, step-up beyond `prompt=login`/`max_age`, bulk import, localization, a metrics endpoint, OpenAPI. Remove it.
+5. Could a setting be a constant, or code be deleted rather than configured? Do that.
