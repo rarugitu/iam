@@ -97,6 +97,18 @@ func (s *Store) Write(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	return nil
 }
 
+// Read runs fn in a read-only transaction: one consistent WAL snapshot that
+// takes no write lock, so a long read (audit verification, PRD §5.8) never
+// blocks writers. The same one-connection rule as Write applies to fn.
+func (s *Store) Read(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return fmt.Errorf("store: begin read: %w", err)
+	}
+	defer tx.Rollback() // read-only: nothing to commit
+	return fn(tx)
+}
+
 type migration struct {
 	version int
 	name    string

@@ -358,3 +358,50 @@ func TestConcurrentReadModifyWrite(t *testing.T) {
 		t.Errorf("counter = %d, want %d", n, len(stores)*perStore)
 	}
 }
+
+// Read is one snapshot that doesn't hold up writers: another process can
+// commit while a long read (audit verification) runs, and the read keeps
+// seeing the state it started with.
+func TestReadSnapshotDoesNotBlockWriters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "iam.db")
+	reader := openTest(t, path, twoMigrations)
+	writer := openTest(t, path, twoMigrations)
+	ctx := t.Context()
+
+	err := reader.Read(ctx, func(tx *sql.Tx) error {
+		var before int
+		if err := tx.QueryRowContext(ctx, "SELECT n FROM counter").Scan(&before); err != nil {
+			return err
+		}
+		start := time.Now()
+		if err := writer.Write(ctx, func(wtx *sql.Tx) error {
+			_, err := wtx.ExecContext(ctx, "UPDATE counter SET n = n + 1")
+			return err
+		}); err != nil {
+			t.Fatalf("write during read: %v", err)
+		}
+		if d := time.Since(start); d > time.Second {
+			t.Errorf("write waited %v for the reader", d)
+		}
+		var after int
+		if err := tx.QueryRowContext(ctx, "SELECT n FROM counter").Scan(&after); err != nil {
+			return err
+		}
+		if after != before {
+			t.Errorf("read saw %d then %d inside one snapshot", before, after)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+}
+
+// A failing fn's error comes back unchanged.
+func TestReadReturnsError(t *testing.T) {
+	s := openTest(t, filepath.Join(t.TempDir(), "iam.db"), twoMigrations)
+	want := errors.New("boom")
+	if err := s.Read(t.Context(), func(*sql.Tx) error { return want }); !errors.Is(err, want) {
+		t.Errorf("Read error = %v, want %v", err, want)
+	}
+}
