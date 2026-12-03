@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/authn"
 	"github.com/rarugitu/iam/internal/store"
+	"github.com/rarugitu/iam/web"
 )
 
 // Limits and timeouts are constants, not settings (PRD §8).
@@ -70,11 +72,15 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	ui := api.New(cfg.Store, cfg.Audit, ceremonies, cfg.Logger, time.Now)
+	dist, err := fs.Sub(web.Dist, "dist")
+	if err != nil {
+		return fmt.Errorf("server: %w", err)
+	}
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return fmt.Errorf("server: %w", err)
 	}
-	return serve(ctx, ln, routes(cfg.Store, cfg.Logger, ui), certs, certPollInterval, cfg.Logger)
+	return serve(ctx, ln, routes(cfg.Store, cfg.Logger, ui, dist), certs, certPollInterval, cfg.Logger)
 }
 
 // serve runs h over TLS on ln until ctx is done. It closes ln.
@@ -119,8 +125,9 @@ func serve(ctx context.Context, ln net.Listener, h http.Handler, certs *certRelo
 }
 
 // routes registers every route (iam-conventions: one function). Later
-// tasks add the OIDC endpoints on mux and the UI's JSON API on apiMux.
-func routes(s *store.Store, logger *slog.Logger, ui *api.API) http.Handler {
+// tasks add the OIDC endpoints on mux (and keep spa.go's serverPaths in
+// step) and the UI's JSON API on apiMux. dist is the built web UI.
+func routes(s *store.Store, logger *slog.Logger, ui *api.API, dist fs.FS) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz)
 	mux.HandleFunc("GET /readyz", readyz(s, logger))
@@ -133,6 +140,11 @@ func routes(s *store.Store, logger *slog.Logger, ui *api.API) http.Handler {
 	apiMux.HandleFunc("POST /api/login/begin", ui.LoginBegin)
 	apiMux.HandleFunc("POST /api/login/finish", ui.LoginFinish)
 	mux.Handle("/api/", apiMiddleware(apiMux))
+
+	// Everything else is the embedded React SPA (PRD §7). The pattern has
+	// no method because "GET /" conflicts with "/api/"; spa refuses
+	// anything but GET and HEAD itself.
+	mux.Handle("/", spa(dist))
 
 	return outer(mux)
 }

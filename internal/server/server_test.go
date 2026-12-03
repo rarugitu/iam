@@ -54,7 +54,7 @@ func testRoutes(t *testing.T, s *store.Store) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return routes(s, logger, api.New(s, log, c, logger, time.Now))
+	return routes(s, logger, api.New(s, log, c, logger, time.Now), testDist)
 }
 
 func testHandler(t *testing.T) http.Handler {
@@ -88,7 +88,10 @@ func TestSecurityHeaders(t *testing.T) {
 	}{
 		{"GET", "/healthz", nil, 200},
 		{"GET", "/readyz", nil, 200},
-		{"GET", "/nope", nil, 404},
+		{"GET", "/login", nil, 200},
+		{"GET", "/assets/nope.js", nil, 404},
+		{"GET", "/token", nil, 404},
+		{"POST", "/nope", nil, 405},
 		{"POST", "/healthz", nil, 405},
 		{"GET", "/api/nope", nil, 404},
 		{"POST", "/api/nope", map[string]string{"Sec-Fetch-Site": "cross-site"}, 403},
@@ -196,7 +199,7 @@ func TestNoStore(t *testing.T) {
 		{"/api/", "no-store"},
 		{"/readyz", "no-store"},
 		{"/healthz", ""},
-		{"/apiary", ""}, // not under /api/
+		{"/apiary", "no-cache"}, // not under /api/: the SPA's index.html
 	}
 	for _, c := range cases {
 		if got := do(h, "GET", c.target, nil).Header().Get("Cache-Control"); got != c.want {
