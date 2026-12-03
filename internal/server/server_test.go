@@ -149,15 +149,21 @@ func TestAPICrossOrigin(t *testing.T) {
 	}
 }
 
-// The enrollment routes (PRD §5.2) are registered under /api/, so they
-// are POST-only, no-store and refuse cross-origin requests.
-func TestEnrollRoutes(t *testing.T) {
+// The enrollment and login routes (PRD §5.2) are registered under /api/,
+// so they are POST-only, no-store and refuse cross-origin requests.
+func TestPasskeyRoutes(t *testing.T) {
 	h := testHandler(t)
-	for _, path := range []string{"/api/enroll/begin", "/api/enroll/finish"} {
+	// The status shows the request reached the handler: an empty body isn't
+	// application/json, and login/begin ignores the body.
+	for path, status := range map[string]int{
+		"/api/enroll/begin":  http.StatusUnsupportedMediaType,
+		"/api/enroll/finish": http.StatusUnsupportedMediaType,
+		"/api/login/begin":   http.StatusOK,
+		"/api/login/finish":  http.StatusUnsupportedMediaType,
+	} {
 		t.Run(path, func(t *testing.T) {
-			// Reaches the handler: an empty body isn't application/json.
 			w := do(h, "POST", "https://example.com"+path, map[string]string{"Sec-Fetch-Site": "same-origin"})
-			if w.Code != http.StatusUnsupportedMediaType || w.Header().Get("Cache-Control") != "no-store" {
+			if w.Code != status || w.Header().Get("Cache-Control") != "no-store" {
 				t.Errorf("same-origin POST: %d, Cache-Control %q", w.Code, w.Header().Get("Cache-Control"))
 			}
 			if w := do(h, "POST", "https://example.com"+path, map[string]string{"Sec-Fetch-Site": "cross-site"}); w.Code != http.StatusForbidden {

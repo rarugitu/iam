@@ -129,6 +129,9 @@ func routes(s *store.Store, logger *slog.Logger, ui *api.API) http.Handler {
 	// Enrollment and re-enroll links (PRD §5.2).
 	apiMux.HandleFunc("POST /api/enroll/begin", ui.EnrollBegin)
 	apiMux.HandleFunc("POST /api/enroll/finish", ui.EnrollFinish)
+	// Usernameless passkey login (PRD §5.2, §5.3).
+	apiMux.HandleFunc("POST /api/login/begin", ui.LoginBegin)
+	apiMux.HandleFunc("POST /api/login/finish", ui.LoginFinish)
 	mux.Handle("/api/", apiMiddleware(apiMux))
 
 	return outer(mux)
