@@ -28,7 +28,7 @@ Ordered tasks for PRD §10 milestones M1–M4. 1.0 (external review, restore dri
 - [x] **M1.16 SPA serving.** Serve embedded `web/dist` with index fallback for client routes, long cache for hashed assets, no cache for `index.html`; API and OIDC paths never fall through to the SPA. deps: M1.15. PRD §7. Check: httptest.
 - [x] **M1.17 Playwright setup and first E2E.** `web/playwright.config.ts`, `auth.setup.ts`, fixtures, `enroll.spec.ts`, `login.spec.ts`, session-cookie assertions. Skill: `passkey-e2e`. deps: M1.16. PRD §9. Check: `npx playwright test --project=chromium` green (other browsers if installed).
 - [x] **M1.18 Footprint gates.** Binary size, login bundle, startup and idle RSS scripts from `iam-release` wired into CI; run them locally. deps: M1.02, M1.16. PRD §9. Check: all gates pass locally; numbers recorded in PROGRESS.md.
-- [ ] **M1.99 Close M1.** Run `/security-review` on the M1 diff, fix real findings, list the rest in the PR body; tick M1 in the PR body. deps: all M1 tasks done or blocked.
+- [x] **M1.99 Close M1.** Run `/security-review` on the M1 diff, fix real findings, list the rest in the PR body; tick M1 in the PR body. deps: all M1 tasks done or blocked.
 
 ## M2: OIDC endpoints, clients, roles, JWT signing, keys, first conformance run
 
