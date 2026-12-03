@@ -40,6 +40,16 @@ Keycloak-class systems need heavy infrastructure and configuration for features 
 - Step-up re-authentication.
 - HA clustering, Postgres.
 
+### Design principle: YAGNI
+
+Implementation must follow YAGNI: build only what this PRD requires, nothing for a hypothetical future need. Anything in the non-goals list stays out until a later PRD revision adds it. Reviewers should reject changes that break these rules:
+
+- No feature, endpoint, config option, table column or claim that no requirement in this PRD asks for.
+- No abstraction (interface, plugin point, generic layer) with fewer than two real implementations. The `store` interface is allowed only as a plain seam, with a single SQLite implementation.
+- No new direct dependency beyond the agreed Go modules without a written reason in the PR; prefer the stdlib.
+- No speculative extension hooks for deferred items (refresh tokens, federation, tenants, Postgres).
+- Prefer deleting code to configuring it: a setting needs a requirement and a user who will change it.
+
 ## 4. Personas
 
 | Persona | Need |
