@@ -13,3 +13,4 @@ A passkey-only OAuth2/OIDC provider: one Go binary that embeds a React UI and st
 - `iam-conventions`: layout; Go, SQL, HTTP and React style; the YAGNI checklist. Load before writing or reviewing code.
 - `passkey-e2e`: Playwright E2E tests with the built-in virtual WebAuthn authenticator, the required coverage, and debugging.
 - `iam-release`: build, footprint/perf/supply-chain gates, distroless image, Helm chart, release checklist.
+- `oidc-conformance`: OpenID conformance suite (oidcc-test-plan, public client) with a Playwright login driver; known gaps and expected-failures rules.
