@@ -130,11 +130,11 @@ jobs:
           CGO_ENABLED: "0"
         run: go build -trimpath -ldflags="-s -w" -o bin/iam ./cmd/iam
 
-      - name: Binary size < 20 MiB (PRD §9)
-        run: |
-          size=$(stat -c %s bin/iam)
-          echo "bin/iam: $size bytes ($((size / 1024)) KiB)"
-          test "$size" -lt $((20 * 1024 * 1024))
+      # PRD §9: binary < 20 MiB, login bundle < 200 KB gz, startup < 1 s and
+      # idle RSS < 30 MB on an empty DB and on one seeded to 3,000 users and
+      # a year of audit entries (see the iam-release skill).
+      - name: Footprint gates (PRD §9)
+        run: test/footprint/footprint.sh bin/iam
 
       # PRD §9: Playwright E2E with the virtual WebAuthn authenticator,
       # against the binary built above (see the passkey-e2e skill).
