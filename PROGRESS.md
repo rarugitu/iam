@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M1.07 Users and lifecycle (1ef08ea)
+- Done: `internal/rbac/users.go`: `CreateUser`, `SetDescription`, `DisableUser`, `EnableUser`, `DeleteUser`, `GrantRole`, `RevokeRole`, all `func(ctx, *audit.Tx, audit.Actor, ...)`: wrap them in `log.Write` and combine freely (M1.09: CreateUser + GrantRole(IAMClient, AdminRole) + link in one tx). Errors: `ErrNotFound`, `ErrInvalidUsername`, `ErrUsernameTaken`, `ErrInvalidTransition`, `ErrLastAdmin`. `rbac.ValidUsername` for CLI arg checks.
+- `audit` gained `Actor{ID, ClientIP}` and `tx.Record(ctx, by, action, target, details)`; use it everywhere instead of building `Event`s.
+- Decisions: invited users can be disabled (not literally in the §5.1 table; it revokes their link). Last-admin counts only **active** holders, so an invited admin from `iam admin create` can be disabled/deleted. GrantRole of a held role is a silent no-op. No user lookup by username yet: M1.09 adds what it needs.
+- Next: M1.08 Enrollment and re-enroll links (`invites` has one row per user; refuse `disabled` users; audit `link.issued`).
+
 ### 2026-12-03 M1.06 Audit write path (431527a)
 - Done: `internal/audit`: `audit.New(masterKey, *slog.Logger, now)`, `log.Write(ctx, *store.Store, func(tx *audit.Tx) error)` (wraps `Store.Write`; `audit.Tx` embeds `*sql.Tx`, so do the change and `tx.Append(ctx, audit.Event{Actor, Action, Target, ClientIP, Details})` in the same fn), `log.Verify(ctx, store, from, to)` → `*audit.ChainError{Seq, Reason}`. Witness goes to slog only **after commit** (msg `audit`, hex `hash`/`prev_hash`).
 - Actor must be `audit.ActorCLI`, `audit.ActorSystem` or a canonical lowercase UUID string; Action is non-empty. Action names aren't fixed yet: pick dotted `noun.verb` (`user.created`, `session.ended`) and stay consistent. Details are free text: never put tokens/codes/link tokens in them.
