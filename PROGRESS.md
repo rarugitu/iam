@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M1.11 Sessions (22b9da6)
+- Done: `internal/session`: `Create(ctx, *sql.Tx, now, sub) (id, error)` (pass `tx.Tx` from an `audit.Tx`; no audit entry of its own, since the login/enrollment records it; also sweeps all expired rows), `Get(ctx, store, now, r) (Session{UserSub, AuthTime, LastActive, CreatedAt}, error)` (one write per request: updates last_active), `End(ctx, *audit.Tx, by, id)` (logout, audits `session.ended reason=logout`), `EndAll(ctx, *audit.Tx, by, sub, reason)` (admin/re-enroll), `Cookie(id, now)`, `ClearCookie()`. `ErrNoSession` covers every "not signed in" case.
+- Decisions: cookie `__Host-iam_session` has Max-Age 7 d (not a browser-session cookie), so SSO survives a browser restart up to the absolute limit. Absolute expiry counts from `created_at`. Every login creates a new row, so `auth_time == created_at`. Get also requires the user to be `active` (defence in depth). Expiry is to the second: dead at exactly +8 h idle or +7 d.
+- For M1.13/M1.14: create the session in the same `log.Write` as the audit entry; on login, call `End` on the session the browser presented, if any (new ID per login, no fixation). Re-enroll: `EndAll(..., "reenroll")`. On `ErrNoSession` with a cookie present, send `ClearCookie()`. `rbac.DisableUser` still deletes sessions inline, which is fine. No HTTP routes yet.
+- Next: M1.12 WebAuthn ceremonies (first use of go-webauthn: add it to go.mod).
+
 ### 2026-12-03 M1.10 HTTP server (a55cf7d)
 - Done: `internal/server`: `Run(ctx, Config{Listen, TLSCert, TLSKey, Store, Logger})`; `routes(store, logger)` is the one registration function (add OIDC routes to `mux`, UI JSON routes to the `api` submux, which already has `no-store` + `CrossOriginProtection`). `outer()` = security headers + 64 KiB body cap. `internal/api/json.go`: `decodeJSON(w, r, &v) bool` (415/413/400 written for you), `writeJSON`, `writeError` (`{"error": msg}`). `iam serve` (`cmd/iam/serve.go`) loads all six env vars and logs slog JSON to stderr.
 - Store: `migrate` now takes the write lock only when a migration is pending; `Store.CheckWritable` rewrites `user_version` (no-op writes and bare `BEGIN IMMEDIATE` succeed on a read-only file). M2.03 adds the key check to `readyz` in server.go.
