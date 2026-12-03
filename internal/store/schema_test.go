@@ -80,9 +80,8 @@ func TestSchemaTables(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	// PRD §7 tables needed by M1; redirect_uris, auth_codes and
-	// signing_keys arrive with M2.
-	want := []string{"audit_log", "clients", "invites", "passkeys", "roles", "sessions", "user_roles", "users"}
+	// PRD §7 tables so far; auth_codes and signing_keys arrive later in M2.
+	want := []string{"audit_log", "clients", "invites", "passkeys", "redirect_uris", "roles", "sessions", "user_roles", "users"}
 	if !slices.Equal(got, want) {
 		t.Errorf("tables = %v, want %v", got, want)
 	}
@@ -145,8 +144,20 @@ func TestSchemaDeleteClientCascades(t *testing.T) {
 	mustExec(t, s, `INSERT INTO clients (client_id) VALUES ('app')`)
 	mustExec(t, s, `INSERT INTO roles (client_id, name) VALUES ('app', 'viewer')`)
 	mustExec(t, s, `INSERT INTO user_roles (user_sub, role_id) SELECT ?, id FROM roles WHERE client_id = 'app'`, subA)
+	mustExec(t, s, `INSERT INTO clients (client_id) VALUES ('other')`)
+	for _, c := range []string{"app", "other"} {
+		mustExec(t, s, `INSERT INTO redirect_uris (client_id, kind, uri) VALUES (?, 'login', 'https://a.example/cb')`, c)
+		mustExec(t, s, `INSERT INTO redirect_uris (client_id, kind, uri) VALUES (?, 'post_logout', 'https://a.example/cb')`, c)
+	}
 
 	mustExec(t, s, `DELETE FROM clients WHERE client_id = 'app'`)
+
+	if n := count(t, s, `SELECT count(*) FROM redirect_uris WHERE client_id = 'app'`); n != 0 {
+		t.Errorf("redirect URIs of deleted client: %d", n)
+	}
+	if n := count(t, s, `SELECT count(*) FROM redirect_uris WHERE client_id = 'other'`); n != 2 {
+		t.Errorf("redirect URIs of other client: %d, want 2", n)
+	}
 
 	if n := count(t, s, `SELECT count(*) FROM roles WHERE client_id = 'app'`); n != 0 {
 		t.Errorf("roles of deleted client: %d", n)
@@ -206,6 +217,11 @@ func TestSchemaConstraints(t *testing.T) {
 		{"duplicate role name in client", `INSERT INTO roles (client_id, name) VALUES ('iam', 'admin')`, nil},
 		{"duplicate assignment", `INSERT INTO user_roles (user_sub, role_id) SELECT ?, id FROM roles WHERE name = 'admin'`, []any{subA}},
 		{"assignment to unknown role", `INSERT INTO user_roles (user_sub, role_id) VALUES (?, 9999)`, []any{subA}},
+		{"redirect URI for unknown client", `INSERT INTO redirect_uris (client_id, kind, uri) VALUES ('nope', 'login', 'https://a.example/cb')`, nil},
+		{"redirect URI unknown kind", `INSERT INTO redirect_uris (client_id, kind, uri) VALUES ('iam', 'logout', 'https://a.example/cb')`, nil},
+		{"empty redirect URI", `INSERT INTO redirect_uris (client_id, kind, uri) VALUES ('iam', 'login', '')`, nil},
+		{"redirect URI too long", `INSERT INTO redirect_uris (client_id, kind, uri) VALUES ('iam', 'login', ?)`, []any{"https://a.example/" + string(bytes.Repeat([]byte("a"), 2048))}},
+		{"redirect URI null", `INSERT INTO redirect_uris (client_id, kind, uri) VALUES ('iam', 'login', NULL)`, nil},
 		{"audit null target", `INSERT INTO audit_log (seq, time, actor, action, target, client_ip, details, prev_hash, hash)
 			VALUES (1, 1, 'cli', 'x', NULL, '', '', ?, ?)`, []any{hash32(0), hash32(1)}},
 		{"audit short hash", `INSERT INTO audit_log (seq, time, actor, action, target, client_ip, details, prev_hash, hash)

@@ -48,7 +48,11 @@ type User struct {
 
 // ValidUsername reports whether name follows PRD §5.1: lowercase
 // [a-z0-9._-]{1,64}.
-func ValidUsername(name string) bool {
+func ValidUsername(name string) bool { return validName(name) }
+
+// validName is the lowercase [a-z0-9._-]{1,64} rule shared by usernames,
+// client_ids and role names.
+func validName(name string) bool {
 	if len(name) < 1 || len(name) > 64 {
 		return false
 	}
