@@ -1,0 +1,94 @@
+# CI gates for iam (PRD §6 supply chain, §7 dependency allowlists, §9 footprint).
+# Actions are pinned by commit SHA; the comment gives the release tag.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: go mod verify
+        run: go mod verify
+
+      # PRD §7: exactly three direct Go modules. A module outside the allowlist
+      # fails. Until the tasks that import go-webauthn (M1.12) and go-jose
+      # (M2.03) land, an allowlisted module that is not required yet is only a
+      # warning; set EXACT to true once all three are in go.mod.
+      - name: Direct Go modules (PRD §7)
+        env:
+          EXACT: "false"
+        run: |
+          allowed="github.com/go-jose/go-jose/v4
+          github.com/go-webauthn/webauthn
+          modernc.org/sqlite"
+          allowed=$(printf '%s\n' "$allowed" | sed 's/^ *//' | sort)
+          direct=$(go list -m -f '{{if and (not .Main) (not .Indirect)}}{{.Path}}{{end}}' all | sed '/^$/d' | sort)
+          echo "direct modules:"; printf '  %s\n' $direct
+          extra=$(comm -13 <(echo "$allowed") <(echo "$direct") | sed '/^$/d' | paste -sd " " -)
+          missing=$(comm -23 <(echo "$allowed") <(echo "$direct") | sed '/^$/d' | paste -sd " " -)
+          if [ -n "$extra" ]; then
+            echo "::error::direct modules outside the PRD §7 allowlist: $extra"
+            exit 1
+          fi
+          if [ -n "$missing" ]; then
+            if [ "$EXACT" = "true" ]; then
+              echo "::error::allowlisted modules missing from go.mod: $missing"
+              exit 1
+            fi
+            echo "::warning::allowlisted modules not required yet: $missing"
+          fi
+
+      # web/ is scaffolded in M1.15; until then the embed uses web/dist/.gitkeep.
+      - name: Web build
+        run: |
+          if [ ! -f web/package.json ]; then echo "web/package.json not present yet; skipping"; exit 0; fi
+          npm --prefix web ci
+          npm --prefix web run build
+
+      - name: npm audit (PRD §6)
+        run: |
+          if [ ! -f web/package.json ]; then echo "web/package.json not present yet; skipping"; exit 0; fi
+          npm --prefix web audit --audit-level=high
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test -race
+        run: go test -race ./...
+
+      - name: govulncheck (PRD §6)
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+      - name: Static build
+        env:
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags="-s -w" -o bin/iam ./cmd/iam
+
+      - name: Binary size < 20 MiB (PRD §9)
+        run: |
+          size=$(stat -c %s bin/iam)
+          echo "bin/iam: $size bytes ($((size / 1024)) KiB)"
+          test "$size" -lt $((20 * 1024 * 1024))
