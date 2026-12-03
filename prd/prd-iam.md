@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | Draft v3 (v2 plus review findings; the choices in §12.1 still need agreement) |
+| **Status** | Draft v3.1 (v3 plus the conformance plan in §9 and the §12.1 choices, all agreed) |
 | **Date** | 2026-12-03 |
 | **Backend** | Go 1.27.x (current stable, released Aug 2026; pin the patch release in `go.mod` at scaffold) |
 | **Frontend** | React latest stable + TypeScript + Vite + React Router (verify and pin at scaffold) |
-| **Hosting** | Kubernetes, single replica, SQLite on a PVC, iam terminates TLS with a cert-manager certificate |
+| **Hosting** | Kubernetes, single replica, SQLite on a PVC, Traefik TLS passthrough, iam terminates TLS with a cert-manager certificate |
 | **Footprint target** | 1 static binary, 1 SQLite file, 3 direct Go modules (§7), no external services |
 
 ---
@@ -37,7 +37,8 @@ Keycloak-class systems need heavy infrastructure and configuration for features 
 - Refresh tokens, token revocation/introspection, back-channel logout, DPoP, PAR.
 - Client credentials grant / service accounts, device flow, implicit and ROPC grants.
 - Custom API scopes, permission strings, role inheritance.
-- Step-up re-authentication, beyond the standard `prompt=login` / `max_age` parameters (§5.4) and the freshness rule for passkey changes (§5.2).
+- Step-up re-authentication, beyond the standard `prompt=login` / `max_age` parameters (§5.4).
+- Rate limiting (§6).
 - HA clustering, Postgres.
 - Bulk user import; localization (the UI is English-only).
 
@@ -85,7 +86,7 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 - **WebAuthn options:** attestation `none` (no authenticator allow-list); existing credentials sent as `excludeCredentials` when adding a passkey; a sign counter of 0 is ignored (synced passkeys), and a decreasing non-zero counter is logged, not blocked.
 - **Ceremony state:** challenges are single-use, expire after 5 min and are bound to the requesting browser by a short-lived `__Host-` cookie, so an attacker can't complete a login in a victim's browser.
 - **Enrollment:** admin creates a user and receives a single-use link (and QR) valid **24 h**. The token (≥ 128 random bits) sits in the URL fragment (`/enroll#<token>`), so it never reaches server or proxy logs; it is stored hashed and consumed in the same transaction that stores the first passkey. The page shows the username being enrolled, and enrollment ends with the user signed in.
-- **Self-service passkeys:** a signed-in user can add, rename and remove their own passkeys. Adding or removing needs a passkey login within the last **5 min** (the UI asks for one when needed). Adding a second passkey (on another device or a security key) is the primary recovery path, and the UI prompts users with only one passkey to add one. The last remaining passkey cannot be removed.
+- **Self-service passkeys:** a signed-in user can add, rename and remove their own passkeys. Adding a second passkey (on another device or a security key) is the primary recovery path, and the UI prompts users with only one passkey to add one. The last remaining passkey cannot be removed.
 - **Recovery:** if a user loses a device or all passkeys, an admin issues a re-enroll link: same rules as an invite, but valid **1 h**. Using it deletes all of the user's existing passkeys and sessions, in the same transaction that stores the new passkey. Admins can also remove single passkeys and end a user's sessions without re-enrolling (§5.7).
 - **First admin:** `iam admin create <username>` creates the user with role `admin` on client `iam` and prints a one-time enrollment link; the admin registers a passkey in the browser. `iam admin reenroll <username>` is the out-of-band recovery path.
 - **Root of trust:** whoever can run the binary against the data. On Kubernetes that is `pods/exec` in iam's namespace plus access to its PVC and master-key Secret; restrict both with namespace RBAC.
@@ -107,7 +108,7 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 - **Grants:** authorization code with **PKCE (S256, required)** only; `plain` is rejected.
 - **Endpoints:** `/.well-known/openid-configuration`, `/authorize` (GET and POST), `/token`, `/userinfo`, `/jwks.json`, `/logout`.
 - **Discovery** advertises only what is implemented: response type `code`, grant `authorization_code`, PKCE `S256`, token endpoint auth `none`, ID token alg `RS256`, scopes `openid` and `profile`, subject type `public`, `authorization_response_iss_parameter_supported: true`, `end_session_endpoint`. It states `request_uri_parameter_supported: false` explicitly, because the field defaults to `true` when omitted. It lists `claims_supported`: `sub`, `iss`, `aud`, `exp`, `iat`, `auth_time`, `nonce`, `preferred_username`, `roles`.
-- **Scopes:** `openid` (required), `profile`. Unknown scopes are ignored, not rejected (OIDC Core: "SHOULD be ignored"); the token response returns the granted `scope`.
+- **Scopes:** `openid` (required), `profile`. `profile` is granted when requested, for library compatibility, but changes nothing: `preferred_username` is always sent (§5.5). Unknown scopes are ignored, not rejected (OIDC Core: "SHOULD be ignored"); the token response returns the granted `scope`.
 - **Clients:** public only (no secrets). Auto-approve, no consent screen.
 - **Redirect URIs:** exact string match, `https` only. For native apps and local development, loopback URIs (`http://127.0.0.1`, `http://[::1]` and, discouraged by RFC 8252 §8.3, `http://localhost`) match any port (RFC 8252 §7.3). No wildcards.
 - **Authorization requests:**
@@ -125,9 +126,9 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 ### 5.5 Tokens
 - Access token and ID token are **signed JWTs**, **RS256** (RSA-2048), with `kid` in every header. RS256 is mandatory-to-implement for OPs (OIDC Core §15.1) and every OIDC library supports it. Apps verify locally, so iam is not on the per-request path, but apps need it for renewal every ≤ 10 min (§9 availability).
 - Lifetimes: access **10 min**, ID **10 min**, authorization code **60 s** (single use).
-- **ID token** claims: `iss`, `sub`, `aud` (client_id), `exp`, `iat`, `auth_time`, `nonce` (when sent), `preferred_username` (with scope `profile`), `roles`.
-- **Access token** follows RFC 9068: header `typ: at+jwt`; claims `iss`, `sub`, `aud` (client_id), `client_id`, `exp`, `iat`, `jti`, `scope`, `preferred_username` (with scope `profile`), `roles`. APIs must check `typ`, `iss`, `aud` and `exp`, so an ID token is never accepted as an access token.
-- **Userinfo** (GET and POST) takes a bearer access token, in the `Authorization` header or in a form-encoded POST body (RFC 6750 §2.1, §2.2), never a cookie. It returns `sub`, `preferred_username` (with scope `profile`) and `roles`; it returns `401` once the user is no longer active.
+- **ID token** claims: `iss`, `sub`, `aud` (client_id), `exp`, `iat`, `auth_time`, `nonce` (when sent), `preferred_username`, `roles`.
+- **Access token** follows RFC 9068: header `typ: at+jwt`; claims `iss`, `sub`, `aud` (client_id), `client_id`, `exp`, `iat`, `jti`, `scope`, `preferred_username`, `roles`. APIs must check `typ`, `iss`, `aud` and `exp`, so an ID token is never accepted as an access token.
+- **Userinfo** (GET and POST) takes a bearer access token, in the `Authorization` header or in a form-encoded POST body (RFC 6750 §2.1, §2.2), never a cookie. It returns `sub`, `preferred_username` and `roles`; it returns `401` once the user is no longer active.
 - `roles` contains only the **requesting client's** roles. Role changes apply from the next token (≤ 10 min).
 - **Signing keys** are encrypted at rest with `IAM_MASTER_KEY` (AES-256-GCM) and go through these states: *next* (published in JWKS, not signing), *active*, *retired* (published, not signing), deleted. A key is published ≥ 24 h before it signs and stays published ≥ 24 h after it stops; `/jwks.json` is cacheable for 1 h.
 - **Rotation** is automatic every **90 days**. `iam keys rotate` starts one now (the new key signs after 24 h). `iam keys rotate --emergency` activates a new key at once and drops all others from JWKS, for a compromised key or a master key that can no longer decrypt them.
@@ -141,7 +142,7 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 
 ### 5.7 Admin and user UI (React)
 - **Pages:** login (passkey), invite enrollment, logout confirmation, signed out, and an error page for an invalid client or redirect URI.
-- **My passkeys:** list, add, rename, remove (not the last one; adding and removing need a recent passkey login, §5.2).
+- **My passkeys:** list, add, rename, remove (not the last one).
 - **Admin:**
   - users: create, edit description, disable, re-enable, delete, issue enrollment/re-enroll link (copyable link and QR), list and remove a user's passkeys, end a user's sessions;
   - roles per client and assignments;
@@ -156,10 +157,10 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 - **Witness:** every entry is also emitted as structured JSON via `log/slog`, including its hash, so the cluster's log pipeline holds an independent copy of the chain head and can reveal deleted or rolled-back entries.
 - **Retention 1 year.** Pruning deletes older entries and appends an `audit.pruned` entry recording the last pruned sequence number and hash; verification starts from that anchor.
 - **Verification** is incremental from the last verified checkpoint. The viewer shows the result and what it cannot detect: removal of the newest entries (compare with the slog copy), and anything done by someone holding the master key.
-- Unauthenticated events are audited only after rate limiting (§6).
+- Unauthenticated requests can't add audit entries: login failures with unknown passkeys go to slog only. Behind Traefik TLS passthrough (§8) the client IP field records Traefik's address, not the user's.
 
 ## 6. Security requirements
-- **Rate limiting:** in-memory per-IP token buckets on the login and enrollment ceremony endpoints, sized for many users behind one NAT address. Silent renewal and `/token` are not limited, since they need a valid session or code. The IP is the connection's remote address (§8 network path); forwarded headers are ignored.
+- **No rate limiting.** Passkey assertions and link tokens of ≥ 128 bits can't be guessed, and behind TLS passthrough iam sees only Traefik's address (§8). Instead, the in-memory stores (§7) are capped, evicting the oldest entries first, so request floods can't exhaust memory. Per-IP connection limits, if ever needed, belong in Traefik (`InFlightConn` TCP middleware).
 - **Headers:** strict CSP (self, no inline scripts), HSTS, `frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`; `Cache-Control: no-store` on token, userinfo and API responses (RFC 6749 §5.1).
 - **CSRF:** Go's `http.CrossOriginProtection` (stdlib, Fetch Metadata) on `/api/*`, on top of `SameSite` cookies; no CSRF tokens. OIDC endpoints are cross-origin by design and are not wrapped; `/logout` is protected by its confirmation step.
 - **At rest:** session IDs, authorization codes and enrollment/re-enroll tokens stored as SHA-256 hashes; signing keys encrypted with `IAM_MASTER_KEY`.
@@ -187,15 +188,15 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 - **Store:** a concrete type over `database/sql`. CLI commands write to the same database while the server runs, so the server keeps no in-memory copies of database state. Every connection enables `foreign_keys` (off by default in SQLite) and sets `busy_timeout` and `temp_store=MEMORY` (the image has no writable temp directory).
 - **Schema migrations:** embedded SQL applied at startup; the version lives in `PRAGMA user_version`.
 - **Data tables:** `users`, `passkeys`, `invites` (enrollment and re-enroll links), `sessions`, `clients`, `redirect_uris` (kind: login or post-logout), `roles`, `user_roles`, `auth_codes`, `signing_keys`, `audit_log`.
-- **In memory** (lost on restart, acceptable with one replica): pending authorization requests during login (10 min), WebAuthn challenges (5 min), rate-limit buckets.
+- **In memory** (lost on restart, acceptable with one replica): pending authorization requests during login (10 min), WebAuthn challenges (5 min). Both are capped in size (§6).
 
 ## 8. Operations and deployment
 - **Config:** env vars only: `IAM_ISSUER`, `IAM_DB`, `IAM_LISTEN`, `IAM_MASTER_KEY_FILE`, `IAM_TLS_CERT`, `IAM_TLS_KEY`. There are no runtime settings: lifetimes and limits are constants in code.
 - **Issuer:** `IAM_ISSUER` must be `https://<dedicated-host>` without a path; iam checks this at startup. The host is permanent: it is the passkey RP ID, so changing it invalidates every passkey and all users must re-enroll. Nothing else may be served on that host, because `__Host-` cookies are sent to every path on it.
 - **Same-site rule:** every browser app shares iam's registrable domain (e.g. `iam.example.com` and `app.example.com`). Silent renewal runs in a hidden iframe, and browsers send the `SameSite=Lax` cookie there only on same-site requests (Safari and Firefox also block or partition cross-site cookies). Apps outside the domain renew with a full-page redirect or a backend-for-frontend.
 - **TLS:** iam terminates HTTPS with the certificate cert-manager writes to a mounted Secret. Kubernetes updates mounted Secrets by swapping a `..data` symlink, so iam reloads by polling the files, not by watching them. Passkeys require HTTPS.
-- **Network path:** a `LoadBalancer` Service with `externalTrafficPolicy: Local` routes straight to the pod, so iam sees real client IPs for rate limiting. No Ingress.
-- **Kubernetes:** Helm chart with a StatefulSet of **exactly one replica**, a `ReadWriteOnce` PVC on block storage (SQLite WAL is unsafe on NFS), a cert-manager `Certificate`, the master-key Secret mounted as a file, the Service above and a backup CronJob. Image: distroless static, non-root, read-only root filesystem.
+- **Network path:** Traefik routes the issuer host to iam with an `IngressRouteTCP` (`HostSNI`, `tls.passthrough: true`), and iam terminates TLS itself. iam sees Traefik's address, not the client's, and nothing in iam depends on client IPs (§6).
+- **Kubernetes:** Helm chart with a StatefulSet of **exactly one replica**, a `ReadWriteOnce` PVC on block storage (SQLite WAL is unsafe on NFS), a cert-manager `Certificate`, the master-key Secret mounted as a file, a `ClusterIP` Service, the Traefik `IngressRouteTCP` above and a backup CronJob. Image: distroless static, non-root, read-only root filesystem.
 - **Availability:** graceful shutdown on SIGTERM (drain in-flight requests). A deploy causes seconds of downtime. After a node failure the StatefulSet pod stays down until the node is declared dead or the pod is force-deleted (runbook). Apps retry silent renewal before signing the user out.
 - **Backup:** a daily CronJob runs `iam backup <file>` (`VACUUM INTO`, consistent while the server runs). It needs pod affinity to iam's node, because the RWO volume attaches to one node, and writes to a separate backup volume on encrypted storage; 14 copies are kept. Getting copies off the cluster is the job of the cluster's backup tooling.
 - **Restore:** scale the StatefulSet to 0, replace the DB file, delete its `-wal` and `-shm` files, scale back to 1. The restore is rehearsed before 1.0.
@@ -231,7 +232,7 @@ Three limits of the conformance suite shape this plan:
 | **M1** | Store and migrations, users, passkey enrollment/login, sessions, bootstrap CLI, UI shell; audit write path (HMAC chain, slog); security headers, CSP and CSRF protection; footprint checks in CI |
 | **M2** | OIDC endpoints, clients, roles, JWT signing and key rotation; first conformance suite run (Config OP plan and `oidcc-test-plan`, §9) |
 | **M3** | Admin UI (users, roles, clients), My passkeys page, audit viewer with incremental verification, audit pruning |
-| **M4** | Rate limiting, backup CLI and CronJob, restore drill, Helm chart, E2E tests, conformance automation |
+| **M4** | Backup CLI and CronJob, restore drill, Helm chart, E2E tests, conformance automation |
 | **1.0** | External security review, docs, sample apps (Go, React) |
 
 ## 11. Success metrics
@@ -250,19 +251,22 @@ Three limits of the conformance suite shape this plan:
 | Every app depends on iam for renewal every ≤ 10 min, with one replica | §9 availability targets, graceful shutdown, node-failure runbook, apps retry renewal |
 | Apps outside iam's registrable domain can't renew silently | Same-site rule (§8); those apps use a full-page redirect or a backend-for-frontend |
 | No formal OIDF certification (certification plans need client secrets) | Comprehensive `oidcc-test-plan` and the Config OP plan, run with a small suite patch for PKCE (§9); RP-initiated logout covered by our own tests |
+| No rate limiting | Passkeys and link tokens can't be guessed; in-memory stores are capped; Traefik `InFlightConn` if abuse appears |
+| No re-authentication for passkey changes: anyone at an unlocked, signed-in browser can add a passkey and keep access | Accepted (§12.1); passkey additions are audited and listed in My passkeys and the admin UI |
 | RS256 tokens are larger than EdDSA ones | Accepted for compatibility: mandatory for OPs and supported by every library |
 | SQLite on PVC, single writer | StatefulSet with one replica; CLI writers coordinated by `BEGIN IMMEDIATE` and no server-side caches |
 | Issuer host can never change | Dedicated hostname, checked at startup, documented at install |
 | Master key lost | `--emergency` key replacement; earlier audit entries become unverifiable; key backed up separately |
 | React "latest" version unconfirmed | Check `npm view react version` at scaffold (Go 1.27 is confirmed current) |
 
-### 12.1 Choices made in v3 that need agreement
-- RS256 replaces EdDSA as the only signing algorithm.
-- Network path: `LoadBalancer` Service with iam terminating TLS. Alternative: an Ingress terminates TLS and iam trusts forwarded headers only from the proxy's address range.
+### 12.1 Choices agreed for v3.1
+- RS256 is the only signing algorithm (replaces EdDSA).
+- Network path: Traefik `IngressRouteTCP` with TLS passthrough; iam terminates TLS.
+- No rate limiting; in-memory stores are capped instead (§6).
 - Silent renewal counts as session activity, so an open tab keeps a session alive up to 7 days.
-- Users can be deleted (alternative: disabled only, never deleted).
-- `preferred_username` is sent only with the `profile` scope.
-- Scale target lowered to a few thousand users; bulk import stays out.
+- Users can be deleted (not only disabled).
+- `preferred_username` is always sent; the `profile` scope is still advertised and granted.
+- Scale target: hundreds to a few thousand users; bulk import stays out.
 - CORS `*` on the OIDC endpoints.
-- Re-enroll links valid 1 h; passkey changes need a login within the last 5 min; at most 10 passkeys per user.
+- Re-enroll links valid 1 h; at most 10 passkeys per user; no re-authentication needed to add or remove a passkey.
 - Availability 99.9 % with recovery ≤ 15 min; daily backups kept 14 days.
