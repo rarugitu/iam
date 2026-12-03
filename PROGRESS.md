@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M1.08 Enrollment and re-enroll links (61c4341)
+- Done: `internal/authn/links.go`: `IssueLink(ctx, *audit.Tx, by, now, sub) (IssuedLink{Token, Kind, ExpiresAt}, error)` and `ConsumeLink(ctx, *audit.Tx, now, token) (Link{UserSub, Username, Kind}, error)`. Errors: `rbac.ErrNotFound`, `ErrLinkDisabledUser`, `ErrInvalidLink` (one error for malformed/unknown/used/revoked/expired/disabled).
+- Decision: the kind comes from the user's status, not the caller: invited → `enroll` 24 h, active → `reenroll` 1 h, disabled → refused. So `iam admin reenroll` on a still-invited admin hands out a fresh 24 h enrollment link (M1.09: just call IssueLink).
+- ConsumeLink deletes the row but audits nothing: M1.13 calls it in the tx that stores the passkey, sets `invited`→`active` (enroll) or deletes old passkeys + sessions (reenroll), and records the enrollment. M1.13 also needs a non-consuming lookup to show the username on `/enroll`; add it there (hash via `tokenHash`).
+- Next: M1.09 Admin CLI. Token = 43-char base64url; print `<issuer>/enroll#<token>`.
+
 ### 2026-12-03 M1.07 Users and lifecycle (1ef08ea)
 - Done: `internal/rbac/users.go`: `CreateUser`, `SetDescription`, `DisableUser`, `EnableUser`, `DeleteUser`, `GrantRole`, `RevokeRole`, all `func(ctx, *audit.Tx, audit.Actor, ...)`: wrap them in `log.Write` and combine freely (M1.09: CreateUser + GrantRole(IAMClient, AdminRole) + link in one tx). Errors: `ErrNotFound`, `ErrInvalidUsername`, `ErrUsernameTaken`, `ErrInvalidTransition`, `ErrLastAdmin`. `rbac.ValidUsername` for CLI arg checks.
 - `audit` gained `Actor{ID, ClientIP}` and `tx.Record(ctx, by, action, target, details)`; use it everywhere instead of building `Event`s.
