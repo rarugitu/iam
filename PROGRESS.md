@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M1.04 Store and migrations (d6b1bee)
+- Done: `internal/store`: `Open(ctx, path)` (pragmas + `_txlock=immediate` in the DSN, `SetMaxOpenConns(1)`, migrations in one write tx, refuses a DB whose `user_version` is newer than the binary), `Close`, `Write(ctx, func(*sql.Tx) error)`. No read helper or `DB()` accessor yet: add store methods as tasks need them. Tests use `open(ctx, path, fstest.MapFS)` for synthetic migrations.
+- modernc.org/sqlite v1.64.0 (first §7 module in go.mod) supports `_txlock=immediate`; read-only `BeginTx` stays `BEGIN`. Recorded in the iam-conventions skill. Removing the option makes the two-store tests fail at once with SQLITE_BUSY, so they really test it.
+- `migrations/` has only `.gitkeep`; embed is `all:migrations` and dot-files are skipped. M1.05 can add `0001_*.sql` (versions must run 0001, 0002, … with no gaps). DB path must not contain `?` (the driver splits there).
+- Next: M1.05 Schema for M1. govulncheck clean.
+
 ### 2026-12-03 M1.03 Config (36b5aab)
 - Done: `cmd/iam/config.go`: `loadConfig(os.Getenv, need...)` validates only the vars a command names (consts `envIssuer`…`envTLSKey`) and returns `config{issuer, rpID, db, listen, masterKey, tlsCert, tlsKey}`. Not wired into any command yet: M1.09/M1.10 call it from their `run` (serve: all six; admin: issuer, DB, master key; keys: DB, master key; backup: DB, plus master key if M4.01 audits it).
 - Issuer allows a port (`https://localhost:8443`, `https://iam.test:9443`) but refuses a trailing `/`, IP hosts and uppercase; `rpID` = host without port. TLS cert/key are only checked as non-empty; M1.10 loads the files.
