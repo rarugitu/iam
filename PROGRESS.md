@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M1.99 Close M1 (293cfcd)
+- Done: `/security-review` on `main...build/iam` (64336ae) found nothing at confidence >= 8, so no code changed. PR #6 body: M1 ticked, areas checked listed, and the accepted M1.14 item (an unauthenticated login request with a known credential ID + sub writes `login.failed`; by design per PRD §5.8/§6).
+- Keep for M2/M3: never expose raw credential IDs (admin passkey list in M2.02/M3.02, My passkeys in M3.01); use the passkey row id instead. At each later `Mx.99`, append a new `### Mx` subsection under "Security review findings not fixed" in the PR body rather than rewriting M1's.
+- The review ran as one subagent over the whole diff (~100 s); with no findings, step 2 (per-finding false-positive subagents) had nothing to check.
+- Next: M2.01 Clients, redirect URIs, roles, assignments (first M2 task; M2.03 and M2.10 are also unblocked now).
+
 ### 2026-12-03 M1.18 Footprint gates (e365254)
 - Done: `test/footprint/footprint.sh [bin/iam]` (run from repo root after the web build and static build) checks binary < 20 MiB, login bundle < 200 KB gz, startup to `/readyz` < 1 s and idle RSS < 30 MB (decimal), on an empty DB and on a seeded one. CI's "Footprint gates (PRD §9)" step replaces the old inline binary-size step. Port 18443, so it can run alongside E2E (8443).
 - Seeder: `IAM_DB=… IAM_MASTER_KEY_FILE=… go run ./test/footprint/seed [-entries N]`: 3,000 users + 2 M audit entries over the past year via real rbac/audit code (valid chain). Reuse it in M3.05 to time incremental verification/pruning at scale.
