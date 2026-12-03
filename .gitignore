@@ -8,7 +8,7 @@
 # test output and secrets created by tests
 /web/test-results/
 /web/playwright-report/
-/web/playwright/.auth/
+/web/playwright/
 /test/conformance/out/
 *.pem
 master.key

@@ -39,6 +39,15 @@ export function Enroll() {
     }
   }, [token]);
 
+  // Pasting another link into the same tab changes only the fragment,
+  // which the browser treats as an in-page navigation: start over with the
+  // new token.
+  useEffect(() => {
+    const reload = () => window.location.reload();
+    window.addEventListener("hashchange", reload);
+    return () => window.removeEventListener("hashchange", reload);
+  }, []);
+
   useEffect(() => {
     if (token) {
       begin().catch((err: unknown) => setError(passkeyError(err)));

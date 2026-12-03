@@ -135,3 +135,13 @@ jobs:
           size=$(stat -c %s bin/iam)
           echo "bin/iam: $size bytes ($((size / 1024)) KiB)"
           test "$size" -lt $((20 * 1024 * 1024))
+
+      # PRD §9: Playwright E2E with the virtual WebAuthn authenticator,
+      # against the binary built above (see the passkey-e2e skill).
+      - name: Playwright browsers
+        working-directory: web
+        run: npx playwright install --with-deps chromium firefox webkit
+
+      - name: E2E (PRD §9)
+        working-directory: web
+        run: npx playwright test

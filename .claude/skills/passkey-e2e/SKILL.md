@@ -11,7 +11,7 @@ PRD §9 requires Playwright E2E tests with a virtual authenticator. Go table tes
 
 ```
 web/playwright.config.ts
-web/e2e/auth.setup.ts        enrolls one admin per worker through the CLI + real UI
+web/e2e/auth.setup.ts        enrolls one admin per parallel slot (testInfo.parallelIndex) through the CLI + real UI
 web/e2e/fixtures.ts          iam server env, seeded-credential context, fake RP, helpers
 web/e2e/*.spec.ts            one file per area: enroll, login, oidc, renewal, passkeys, admin, logout, security
 web/playwright/.auth/        captured credentials (gitignored)
@@ -52,10 +52,10 @@ No test-only endpoints, flags or env vars in the binary (§9). Bootstrap only th
 ## Credentials and the sign counter
 
 - The `setup` project (`auth.setup.ts`):
-  1. Runs `bin/iam admin create e2e-admin-<workerIndex>` with the same env.
+  1. Runs `bin/iam admin create e2e-admin-<i>` for each of `config.workers` parallel slots with the same env.
   2. Reads the `/enroll#<token>` link from stdout and opens it in a context with `credentials.install()`.
   3. Completes enrollment, which ends signed in.
-  4. Saves `credentials.get()` to `playwright/.auth/admin-<workerIndex>.json`.
+  4. Saves `credentials.get()` to `playwright/.auth/admin-<i>.json`; specs load the one for `testInfo.parallelIndex` (not `workerIndex`, which changes when a worker restarts after a failure).
 
   Spec projects depend on `setup`.
 - iam logs a decreasing non-zero counter but does not block it (§5.2). Still, write the updated `signCount` back to the worker's file in fixture teardown, so logs stay clean. One test sets a stale counter on purpose and asserts the login still succeeds.

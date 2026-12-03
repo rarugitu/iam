@@ -1,0 +1,92 @@
+// The iam instance the E2E tests run against (PRD §9). Only the PRD §8
+// env vars, the CLI and the real UI are used: the binary has no test-only
+// endpoints, flags or env vars.
+//
+// playwright.config.ts is loaded by the runner and again by every worker.
+// The first load creates a run directory with a throwaway TLS cert and
+// master key and records it in IAM_E2E_DIR; workers inherit that variable
+// and reuse the directory, so the server, the CLI calls and the tests all
+// share one database.
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+// The browser must use exactly this origin: it is the WebAuthn origin and
+// its host is the RP ID (PRD §5.2). __Host- cookies need https.
+export const issuer = "https://localhost:8443";
+export const rpId = "localhost";
+
+// Build first: npm --prefix web run build && CGO_ENABLED=0 go build -o bin/iam ./cmd/iam
+export const binary = resolve(import.meta.dirname, "../../bin/iam");
+
+export const authDir = resolve(import.meta.dirname, "../playwright/.auth");
+
+// The server's slog JSON (audit witness included) for debugging a run.
+export const serverLog = resolve(import.meta.dirname, "../playwright/iam.log");
+
+function runDir(): string {
+  const existing = process.env.IAM_E2E_DIR;
+  if (existing) {
+    return existing;
+  }
+  mkdirSync(dirname(serverLog), { recursive: true });
+  const dir = mkdtempSync(join(tmpdir(), "iam-e2e-"));
+  execFileSync(
+    "openssl",
+    [
+      "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
+      "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
+      "-keyout", "key.pem", "-out", "cert.pem",
+    ],
+    { cwd: dir, stdio: "ignore" },
+  );
+  writeFileSync(join(dir, "master.key"), randomBytes(32).toString("base64") + "\n", { mode: 0o600 });
+  process.env.IAM_E2E_DIR = dir;
+  return dir;
+}
+
+const dir = runDir();
+
+export const iamEnv: Record<string, string> = {
+  IAM_ISSUER: issuer,
+  IAM_LISTEN: "127.0.0.1:8443",
+  IAM_DB: join(dir, "iam.db"),
+  IAM_MASTER_KEY_FILE: join(dir, "master.key"),
+  IAM_TLS_CERT: join(dir, "cert.pem"),
+  IAM_TLS_KEY: join(dir, "key.pem"),
+};
+
+// cli runs an iam CLI command against the test database while the server
+// is running (PRD §8) and returns its stdout.
+export function cli(...args: string[]): string {
+  return execFileSync(binary, args, {
+    env: { PATH: process.env.PATH ?? "", ...iamEnv },
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+// enrollLink turns the CLI's printed link into a path for page.goto. The
+// token travels only in the fragment (PRD §5.2).
+export function enrollLink(stdout: string): string {
+  const link = stdout.trim();
+  const prefix = `${issuer}/enroll#`;
+  if (!link.startsWith(prefix) || link.length === prefix.length) {
+    throw new Error("the CLI did not print an enrollment link");
+  }
+  return link.slice(issuer.length);
+}
+
+// createUser runs `iam admin create <username>` and returns the
+// enrollment link path. In M1 the CLI is the only way to create users;
+// from M2 non-admin users come from the admin API with an admin session.
+export function createUser(username: string): string {
+  return enrollLink(cli("admin", "create", username));
+}
+
+// reenroll runs `iam admin reenroll <username>` and returns the link path.
+export function reenroll(username: string): string {
+  return enrollLink(cli("admin", "reenroll", username));
+}
