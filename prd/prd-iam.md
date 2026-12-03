@@ -106,7 +106,7 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 ### 5.4 OAuth2 / OIDC
 - **Grants:** authorization code with **PKCE (S256, required)** only; `plain` is rejected.
 - **Endpoints:** `/.well-known/openid-configuration`, `/authorize` (GET and POST), `/token`, `/userinfo`, `/jwks.json`, `/logout`.
-- **Discovery** advertises only what is implemented: response type `code`, grant `authorization_code`, PKCE `S256`, token endpoint auth `none`, ID token alg `RS256`, scopes `openid` and `profile`, subject type `public`, `authorization_response_iss_parameter_supported: true`, `end_session_endpoint`.
+- **Discovery** advertises only what is implemented: response type `code`, grant `authorization_code`, PKCE `S256`, token endpoint auth `none`, ID token alg `RS256`, scopes `openid` and `profile`, subject type `public`, `authorization_response_iss_parameter_supported: true`, `end_session_endpoint`. It states `request_uri_parameter_supported: false` explicitly, because the field defaults to `true` when omitted. It lists `claims_supported`: `sub`, `iss`, `aud`, `exp`, `iat`, `auth_time`, `nonce`, `preferred_username`, `roles`.
 - **Scopes:** `openid` (required), `profile`. Unknown scopes are ignored, not rejected (OIDC Core: "SHOULD be ignored"); the token response returns the granted `scope`.
 - **Clients:** public only (no secrets). Auto-approve, no consent screen.
 - **Redirect URIs:** exact string match, `https` only. For native apps and local development, loopback URIs (`http://127.0.0.1`, `http://[::1]` and, discouraged by RFC 8252 §8.3, `http://localhost`) match any port (RFC 8252 §7.3). No wildcards.
@@ -127,7 +127,7 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 - Lifetimes: access **10 min**, ID **10 min**, authorization code **60 s** (single use).
 - **ID token** claims: `iss`, `sub`, `aud` (client_id), `exp`, `iat`, `auth_time`, `nonce` (when sent), `preferred_username` (with scope `profile`), `roles`.
 - **Access token** follows RFC 9068: header `typ: at+jwt`; claims `iss`, `sub`, `aud` (client_id), `client_id`, `exp`, `iat`, `jti`, `scope`, `preferred_username` (with scope `profile`), `roles`. APIs must check `typ`, `iss`, `aud` and `exp`, so an ID token is never accepted as an access token.
-- **Userinfo** takes a bearer access token (no cookies) and returns `sub`, `preferred_username` (with scope `profile`) and `roles`; it returns `401` once the user is no longer active.
+- **Userinfo** (GET and POST) takes a bearer access token, in the `Authorization` header or in a form-encoded POST body (RFC 6750 §2.1, §2.2), never a cookie. It returns `sub`, `preferred_username` (with scope `profile`) and `roles`; it returns `401` once the user is no longer active.
 - `roles` contains only the **requesting client's** roles. Role changes apply from the next token (≤ 10 min).
 - **Signing keys** are encrypted at rest with `IAM_MASTER_KEY` (AES-256-GCM) and go through these states: *next* (published in JWKS, not signing), *active*, *retired* (published, not signing), deleted. A key is published ≥ 24 h before it signs and stays published ≥ 24 h after it stops; `/jwks.json` is cacheable for 1 h.
 - **Rotation** is automatic every **90 days**. `iam keys rotate` starts one now (the new key signs after 24 h). `iam keys rotate --emergency` activates a new key at once and drops all others from JWKS, for a compromised key or a master key that can no longer decrypt them.
@@ -214,24 +214,29 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 | Data loss | ≤ 24 h (daily backups) |
 | Audit volume | About 1–2 audited events per user per day: for 3,000 users, 1–2 M entries (≈ 0.5–1 GB) per year; size the PVC for it |
 | Browsers | Current and previous major versions of Chrome, Edge, Firefox and Safari |
-| Testing | Go table tests; OIDC conformance suite (Basic OP, Config OP and RP-Initiated Logout OP plans; public client, code flow); Playwright E2E with a virtual authenticator |
+| Testing | Go table tests; OIDC conformance suite: the Config OP plan, and the comprehensive `oidcc-test-plan` (which contains every Basic OP test module) run as a public client (`client_auth_type=none`) with the code flow; RP-initiated logout tested by Go and Playwright tests; Playwright E2E with a virtual authenticator |
 | Accessibility | WCAG 2.2 AA |
 
 The conformance suite's browser automation fills in forms and can't use passkeys, so its login step is driven by Playwright with a virtual authenticator, or the suite is run by hand before each release. The release binary never contains a test-only login bypass.
+
+Three limits of the conformance suite shape this plan:
+- The certification plans for Basic OP and RP-Initiated Logout OP hard-code client-secret authentication, and iam has public clients only. iam therefore runs the comprehensive plan, which is not certifiable, and **iam is not formally OIDF-certified**.
+- The suite's OIDC test modules send PKCE only in their PKCE test, while iam requires it on every request. The suite therefore runs with a small patch, kept in the repo and offered upstream, that sends S256 PKCE for public clients. RFC 9700 §2.1.1 requires PKCE for public clients. The same patch lets the runner trigger `iam keys rotate` for the key-rotation test.
+- `oidcc-codereuse-30seconds` expects tokens from a reused code to be revoked, which is a SHOULD. iam has no revocation (§3), so this test's warning is the one accepted result.
 
 ## 10. Milestones
 
 | Phase | Scope |
 |---|---|
 | **M1** | Store and migrations, users, passkey enrollment/login, sessions, bootstrap CLI, UI shell; audit write path (HMAC chain, slog); security headers, CSP and CSRF protection; footprint checks in CI |
-| **M2** | OIDC endpoints, clients, roles, JWT signing and key rotation; first conformance suite run (Basic OP, Config OP, RP-Initiated Logout OP) |
+| **M2** | OIDC endpoints, clients, roles, JWT signing and key rotation; first conformance suite run (Config OP plan and `oidcc-test-plan`, §9) |
 | **M3** | Admin UI (users, roles, clients), My passkeys page, audit viewer with incremental verification, audit pruning |
 | **M4** | Rate limiting, backup CLI and CronJob, restore drill, Helm chart, E2E tests, conformance automation |
 | **1.0** | External security review, docs, sample apps (Go, React) |
 
 ## 11. Success metrics
 - A new app integrates with a stock OIDC library in under 10 minutes, including its client registration (measured with the sample apps' libraries).
-- Passes the OIDC conformance suite: Basic OP, Config OP and RP-Initiated Logout OP plans.
+- Passes the OIDC conformance suite as set out in §9 (Config OP plan and `oidcc-test-plan`, public client, code flow), with no unexpected failures or warnings.
 - Zero critical findings in the external review.
 - Footprint targets in §9 hold in CI.
 
@@ -244,6 +249,7 @@ The conformance suite's browser automation fills in forms and can't use passkeys
 | 10-minute window after disabling a user | Accepted; short token lifetime |
 | Every app depends on iam for renewal every ≤ 10 min, with one replica | §9 availability targets, graceful shutdown, node-failure runbook, apps retry renewal |
 | Apps outside iam's registrable domain can't renew silently | Same-site rule (§8); those apps use a full-page redirect or a backend-for-frontend |
+| No formal OIDF certification (certification plans need client secrets) | Comprehensive `oidcc-test-plan` and the Config OP plan, run with a small suite patch for PKCE (§9); RP-initiated logout covered by our own tests |
 | RS256 tokens are larger than EdDSA ones | Accepted for compatibility: mandatory for OPs and supported by every library |
 | SQLite on PVC, single writer | StatefulSet with one replica; CLI writers coordinated by `BEGIN IMMEDIATE` and no server-side caches |
 | Issuer host can never change | Dedicated hostname, checked at startup, documented at install |
