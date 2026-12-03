@@ -15,3 +15,11 @@ A passkey-only OAuth2/OIDC provider: one Go binary that embeds a React UI and st
 - `passkey-e2e`: Playwright E2E tests with the built-in virtual WebAuthn authenticator, the required coverage, and debugging.
 - `iam-release`: build, footprint/perf/supply-chain gates, distroless image, Helm chart, release checklist.
 - `oidc-conformance`: OpenID conformance suite per PRD §9 (Config OP + oidcc-test-plan, public client), PKCE proxy, Playwright login driver, expected-results rules.
+
+## Build state
+
+- `PLAN.md`: ordered tasks for M1–M4 with done checks. Do tasks in order; cite the task ID and PRD section in commits.
+- `PROGRESS.md`: run status and handoff notes, newest first. Read it before starting work, and add a note when you stop.
+- `BLOCKED.md`: decisions only the owner can make. When blocked, add an entry, mark the task `[!]` and move on; never work around the PRD.
+- Build work happens on branch `build/iam` with one draft PR into `main`. Never merge or force-push; CODEOWNERS review is required.
+- Unattended runs: `.claude/loop.sh` runs `.claude/loop-prompt.md` once per round, logging to `.loop/`.

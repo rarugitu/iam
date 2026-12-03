@@ -1,0 +1,19 @@
+# build output
+/bin/
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+
+# test output and secrets created by tests
+/web/test-results/
+/web/playwright-report/
+/web/playwright/.auth/
+/test/conformance/out/
+*.pem
+master.key
+*.db
+*.db-wal
+*.db-shm
+
+# overnight loop logs
+/.loop/

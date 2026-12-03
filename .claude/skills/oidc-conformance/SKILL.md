@@ -22,7 +22,7 @@ PRD §9 and §11: iam passes the conformance suite's **Config OP plan** and the 
 
    The runner (`scripts/run-test-plan.py`) starts `oidcc-server-rotate-keys` without rotating anything. A small **Python** patch (`test/conformance/runner.patch`) runs `$CONFORMANCE_ROTATE_KEYS_CMD` just before `start_test`.
 3. **One accepted warning.** `oidcc-codereuse-30seconds` expects tokens from a reused code to be revoked (a SHOULD). iam has no revocation (§3). This is the only entry in `expected-failures.json`.
-4. **Must pass:** `oidcc-prompt-login`, `oidcc-max-age-1`, `oidcc-max-age-10000`, `oidcc-id-token-hint` and `oidcc-prompt-none-*`. PRD v3 §5.3–§5.5 requires re-authentication, `auth_time` and the `id_token_hint` rules.
+4. **Must pass:** `oidcc-prompt-login`, `oidcc-max-age-1`, `oidcc-max-age-10000`, `oidcc-id-token-hint` and `oidcc-prompt-none-*`. PRD §5.3–§5.5 require re-authentication, `auth_time` and the `id_token_hint` rules.
 
 ## What iam must expose (PRD §5.4, §5.5)
 
