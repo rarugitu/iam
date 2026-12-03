@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M1.10 HTTP server (a55cf7d)
+- Done: `internal/server`: `Run(ctx, Config{Listen, TLSCert, TLSKey, Store, Logger})`; `routes(store, logger)` is the one registration function (add OIDC routes to `mux`, UI JSON routes to the `api` submux, which already has `no-store` + `CrossOriginProtection`). `outer()` = security headers + 64 KiB body cap. `internal/api/json.go`: `decodeJSON(w, r, &v) bool` (415/413/400 written for you), `writeJSON`, `writeError` (`{"error": msg}`). `iam serve` (`cmd/iam/serve.go`) loads all six env vars and logs slog JSON to stderr.
+- Store: `migrate` now takes the write lock only when a migration is pending; `Store.CheckWritable` rewrites `user_version` (no-op writes and bare `BEGIN IMMEDIATE` succeed on a read-only file). M2.03 adds the key check to `readyz` in server.go.
+- Gotchas: CSP deliberately has no `form-action` (Chrome applies it to post-form redirects: would break /authorize and /logout). Read-only tests skip as root; CI runs as non-root. Pre-existing: two processes creating a brand-new DB file at the same instant can get SQLITE_BUSY during the WAL switch (only on first install; not fixed).
+- Next: M1.11 Sessions. Release binary 10.6 MiB (stripped, CGO_ENABLED=0); govulncheck clean.
+
 ### 2026-12-03 M1.09 Admin CLI (43286dc)
 - Done: `cmd/iam/admin.go`: `adminCreate` (CreateUser + GrantRole(iam, admin) + IssueLink in one `log.Write`, actor `cli`) and `adminReenroll` (any user by username: active → 1 h reenroll, invited → fresh 24 h enroll, disabled/unknown refused). Link alone on stdout; description + slog JSON audit witness on stderr. Added `rbac.UserByUsername`.
 - `run(ctx, args, getenv, stdout, stderr)`; commands are `func(ctx, command, env{getenv, stdout, stderr}) error`. `withAudit` loads config, opens store + audit log: reuse its shape for `keys rotate`/`backup`. Tests: `cmd/iam/admin_test.go` `cliEnv` helper (temp DB + key file, `token`, `consume`, `verify`).
