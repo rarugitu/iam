@@ -68,6 +68,49 @@ jobs:
           npm --prefix web ci
           npm --prefix web run build
 
+      # PRD §7: npm allowlist, exact versions. The QR encoder joins the
+      # runtime list when M3.02 picks it.
+      - name: npm allowlist (PRD §7)
+        run: |
+          if [ ! -f web/package.json ]; then echo "web/package.json not present yet; skipping"; exit 0; fi
+          node - <<'EOF'
+          const pkg = require("./web/package.json");
+          const allowed = {
+            dependencies: ["react", "react-dom", "react-router"],
+            devDependencies: ["typescript", "vite", "@vitejs/plugin-react", "@types/react", "@types/react-dom", "@playwright/test"],
+          };
+          let bad = [];
+          for (const [field, names] of Object.entries(allowed)) {
+            for (const [name, version] of Object.entries(pkg[field] ?? {})) {
+              if (!names.includes(name)) bad.push(`${field}: ${name} is not on the PRD §7 allowlist`);
+              if (!/^\d+\.\d+\.\d+$/.test(version)) bad.push(`${field}: ${name}@${version} is not an exact version`);
+            }
+          }
+          for (const field of ["peerDependencies", "optionalDependencies", "bundleDependencies"]) {
+            if (pkg[field]) bad.push(`${field} is not allowed`);
+          }
+          bad.forEach((m) => console.log(`::error::${m}`));
+          process.exit(bad.length ? 1 : 0);
+          EOF
+
+      # PRD §6: the CSP allows no inline code, so the built page must load
+      # its script and styles from files.
+      - name: No inline code in dist/index.html (PRD §6)
+        run: |
+          if [ ! -f web/package.json ]; then echo "web/package.json not present yet; skipping"; exit 0; fi
+          node - <<'EOF'
+          const html = require("fs").readFileSync("web/dist/index.html", "utf8");
+          const bad = [
+            [/<script\b(?![^>]*\bsrc=)[^>]*>/i, "inline <script>"],
+            [/<style\b/i, "<style> element"],
+            [/\sstyle\s*=/i, "style attribute"],
+            [/\son[a-z]+\s*=/i, "event handler attribute"],
+            [/(src|href)\s*=\s*["']?(data|javascript):/i, "data: or javascript: URL"],
+          ].filter(([re]) => re.test(html));
+          bad.forEach(([, what]) => console.log(`::error::web/dist/index.html has: ${what}`));
+          process.exit(bad.length ? 1 : 0);
+          EOF
+
       - name: npm audit (PRD §6)
         run: |
           if [ ! -f web/package.json ]; then echo "web/package.json not present yet; skipping"; exit 0; fi

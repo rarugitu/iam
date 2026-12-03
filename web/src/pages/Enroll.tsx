@@ -1,0 +1,95 @@
+// Enrollment and re-enrollment links (PRD §5.2): /enroll#<token>. The
+// token stays in the fragment, so it never reaches server or proxy logs;
+// the page sends it only in API request bodies. It shows the username
+// being enrolled and ends signed in.
+import { useCallback, useEffect, useState } from "react";
+import { ApiError, post } from "../api";
+import { createPasskey, passkeyError, type CreationOptionsJSON } from "../webauthn";
+import { Page } from "./Page";
+
+type BeginResponse = {
+  username: string;
+  kind: "enroll" | "reenroll";
+  options: CreationOptionsJSON;
+};
+
+const invalidLink = "This link is invalid or has expired. Ask an administrator for a new one.";
+
+export function Enroll() {
+  const [token] = useState(() => window.location.hash.slice(1));
+  const [link, setLink] = useState<BeginResponse>();
+  const [linkError, setLinkError] = useState(token ? "" : invalidLink);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState("");
+
+  // begin fetches the username and a fresh registration ceremony. A 404
+  // means the link is unusable; any other error leaves it to retry.
+  const begin = useCallback(async () => {
+    try {
+      const res = await post<BeginResponse>("/api/enroll/begin", { token });
+      setLink(res);
+      return res;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setLink(undefined);
+        setLinkError(err.message);
+      }
+      throw err;
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (token) {
+      begin().catch((err: unknown) => setError(passkeyError(err)));
+    }
+  }, [token, begin]);
+
+  async function register() {
+    setBusy(true);
+    setError("");
+    try {
+      const credential = await createPasskey((link ?? (await begin())).options);
+      await post("/api/enroll/finish", { token, credential });
+      setDone(true);
+    } catch (err) {
+      setError(passkeyError(err));
+      begin().catch(() => {});
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (done) {
+    return (
+      <Page title="Passkey registered">
+        <p>
+          Your passkey for <strong>{link?.username}</strong> is registered and you are signed in.
+        </p>
+      </Page>
+    );
+  }
+  if (linkError) {
+    return <Page title="Link not usable" error={linkError} />;
+  }
+  if (!link) {
+    return (
+      <Page title="Register a passkey" error={error}>
+        <p>Checking your link…</p>
+      </Page>
+    );
+  }
+  return (
+    <Page title={link.kind === "reenroll" ? "Replace your passkeys" : "Register a passkey"} error={error}>
+      <p>
+        Account: <strong>{link.username}</strong>
+      </p>
+      {link.kind === "reenroll" && (
+        <p>Registering a new passkey removes all of this account's existing passkeys and signs out its sessions.</p>
+      )}
+      <button type="button" onClick={register} disabled={busy}>
+        {busy ? "Waiting for your passkey…" : "Create a passkey"}
+      </button>
+    </Page>
+  );
+}

@@ -3,6 +3,7 @@
 /web/node_modules/
 /web/dist/*
 !/web/dist/.gitkeep
+/web/*.tsbuildinfo
 
 # test output and secrets created by tests
 /web/test-results/
