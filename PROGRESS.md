@@ -8,6 +8,13 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M1.06 Audit write path (431527a)
+- Done: `internal/audit`: `audit.New(masterKey, *slog.Logger, now)`, `log.Write(ctx, *store.Store, func(tx *audit.Tx) error)` (wraps `Store.Write`; `audit.Tx` embeds `*sql.Tx`, so do the change and `tx.Append(ctx, audit.Event{Actor, Action, Target, ClientIP, Details})` in the same fn), `log.Verify(ctx, store, from, to)` → `*audit.ChainError{Seq, Reason}`. Witness goes to slog only **after commit** (msg `audit`, hex `hash`/`prev_hash`).
+- Actor must be `audit.ActorCLI`, `audit.ActorSystem` or a canonical lowercase UUID string; Action is non-empty. Action names aren't fixed yet: pick dotted `noun.verb` (`user.created`, `session.ended`) and stay consistent. Details are free text: never put tokens/codes/link tokens in them.
+- MAC = HMAC-SHA-256(HKDF(master, info "iam audit-log HMAC-SHA-256 v1")) over "iam-audit-v1" ‖ seq ‖ time (8-byte BE) ‖ length-prefixed strings ‖ prev_hash; genesis prev_hash = 32 zero bytes. Changing this encoding breaks verification of existing logs.
+- Added `store.Read(ctx, fn(*sql.Tx))` (read-only snapshot, doesn't block writers). Verify(from>1) needs row from-1 as its anchor; M3.05 adds checkpoints/pruning anchors on top.
+- Next: M1.07 Users and lifecycle (use `audit.Log.Write` for every change). Concurrent test (2 stores × 2 goroutines × 40 appends) runs in about 2 s under -race.
+
 ### 2026-12-03 M1.05 Schema for M1 (f2abe7b)
 - Done: `internal/store/migrations/0001_m1_schema.sql` (STRICT tables): `users(sub TEXT pk len 36, username UNIQUE + CHECK, status, description '')`, `passkeys(id INTEGER pk, credential_id BLOB UNIQUE, user_sub, public_key, sign_count 0..2^32-1, backup_eligible 0/1, name, created_at)`, `invites(user_sub pk, token_hash UNIQUE 32 B, kind 'enroll'|'reenroll', expires_at)`, `sessions(id_hash pk 32 B, user_sub, auth_time, last_active, created_at)`, `clients(client_id pk)`, `roles(id pk, client_id, name, UNIQUE(client_id,name))`, `user_roles(user_sub, role_id) pk both`, `audit_log(seq pk, time, actor, action, target, client_ip, details, prev_hash 32 B, hash 32 B)`. Seeds `iam` + `admin`.
 - invites has one row per user (pk `user_sub`): M1.08 issues with `INSERT … ON CONFLICT(user_sub) DO UPDATE` (or delete + insert) and consumes with `DELETE … WHERE token_hash = ? RETURNING`. audit_log text columns are NOT NULL ('' when not applicable) so M1.06's hashed encoding has one form; `seq` is assigned explicitly by M1.06 (no AUTOINCREMENT).
