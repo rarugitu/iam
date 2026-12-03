@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -403,5 +404,98 @@ func TestReadReturnsError(t *testing.T) {
 	want := errors.New("boom")
 	if err := s.Read(t.Context(), func(*sql.Tx) error { return want }); !errors.Is(err, want) {
 		t.Errorf("Read error = %v, want %v", err, want)
+	}
+}
+
+// An up-to-date database whose file is read-only still opens and reads
+// (migrate takes no write lock when there is nothing to apply), but
+// CheckWritable fails: what /readyz reports (PRD §8).
+func TestOpenReadOnlyUpToDate(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "iam.db")
+	s, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CheckWritable(t.Context()); err != nil {
+		t.Fatalf("CheckWritable on a writable DB: %v", err)
+	}
+	s.Close()
+	readOnly(t, path)
+	s, err = Open(t.Context(), path)
+	if err != nil {
+		t.Fatalf("Open read-only, up-to-date DB: %v", err)
+	}
+	defer s.Close()
+	err = s.Read(t.Context(), func(tx *sql.Tx) error {
+		var n int
+		return tx.QueryRowContext(t.Context(), "SELECT count(*) FROM clients").Scan(&n)
+	})
+	if err != nil {
+		t.Fatalf("read from read-only DB: %v", err)
+	}
+	if err := s.CheckWritable(t.Context()); err == nil || !strings.Contains(err.Error(), "readonly") {
+		t.Fatalf("CheckWritable on a read-only DB: err = %v, want readonly error", err)
+	}
+
+	// A read-only database that still needs a migration can't be opened.
+	old := filepath.Join(dir, "old.db")
+	s1 := openTest(t, old, map[string]string{"0001_parent.sql": twoMigrations["0001_parent.sql"]})
+	s1.Close()
+	readOnly(t, old)
+	if s2, err := open(t.Context(), old, mapFS(twoMigrations)); err == nil {
+		s2.Close()
+		t.Fatal("open with a pending migration on a read-only DB succeeded")
+	}
+}
+
+// readOnly makes the file at path read-only, skipping the test if that
+// doesn't stop writes (running as root).
+func readOnly(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Chmod(path, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+		f.Close()
+		t.Skip("file still writable after chmod (running as root?)")
+	}
+}
+
+// Two processes opening a database that needs migrating at the same moment
+// both see the old version in their read transaction; the second must
+// re-read under the write lock instead of re-applying migrations.
+//
+// The file already exists in WAL mode: two processes creating a brand-new
+// file at once can get SQLITE_BUSY without the busy handler while one of
+// them switches it to WAL (true before this check existed too).
+func TestConcurrentMigrate(t *testing.T) {
+	for i := range 10 {
+		path := filepath.Join(t.TempDir(), "iam.db")
+		existing := map[string]string{} // version 0
+		if i%2 == 1 {
+			existing["0001_parent.sql"] = twoMigrations["0001_parent.sql"] // version 1
+		}
+		openTest(t, path, existing).Close()
+		var wg sync.WaitGroup
+		errs := make([]error, 4)
+		for g := range errs {
+			wg.Go(func() {
+				s, err := open(t.Context(), path, mapFS(twoMigrations))
+				if err == nil {
+					s.Close()
+				}
+				errs[g] = err
+			})
+		}
+		wg.Wait()
+		for g, err := range errs {
+			if err != nil {
+				t.Fatalf("round %d, opener %d: %v", i, g, err)
+			}
+		}
+		if v := userVersion(t, openTest(t, path, twoMigrations)); v != 2 {
+			t.Fatalf("round %d: user_version = %d, want 2", i, v)
+		}
 	}
 }

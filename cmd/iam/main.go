@@ -27,6 +27,9 @@ const (
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// After the first signal, restore default handling so a second one
+	// kills the process instead of waiting out the drain.
+	context.AfterFunc(ctx, stop)
 	code := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
@@ -73,7 +76,7 @@ func parse(args []string) (command, error) {
 		if len(args) != 1 {
 			return command{}, fmt.Errorf("serve takes no arguments")
 		}
-		return command{name: "serve"}, nil
+		return command{name: "serve", run: serveCmd}, nil
 	case "admin":
 		if len(args) != 3 || (args[1] != "create" && args[1] != "reenroll") {
 			return command{}, fmt.Errorf("expected admin create|reenroll <username>")

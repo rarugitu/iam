@@ -97,6 +97,28 @@ func (s *Store) Write(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	return nil
 }
 
+// CheckWritable reports whether a write can be committed now: the readiness
+// check (PRD §8). BEGIN IMMEDIATE alone succeeds on a read-only file, and a
+// statement that changes nothing never touches the disk, so it rewrites
+// user_version with its current value: one page appended to the WAL. That
+// fails on a file opened read-only and on a volume that became read-only
+// or I/O-failing later. It can't see a disk that is merely almost full, or
+// one whose WAL still has reusable space. It waits for the write lock like
+// any write, so callers bound it with ctx.
+func (s *Store) CheckWritable(ctx context.Context) error {
+	return s.Write(ctx, func(tx *sql.Tx) error {
+		var v int
+		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+			return fmt.Errorf("store: not writable: %w", err)
+		}
+		// PRAGMA takes no bound parameters; v is an int read just above.
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", v)); err != nil {
+			return fmt.Errorf("store: not writable: %w", err)
+		}
+		return nil
+	})
+}
+
 // Read runs fn in a read-only transaction: one consistent WAL snapshot that
 // takes no write lock, so a long read (audit verification, PRD §5.8) never
 // blocks writers. The same one-connection rule as Write applies to fn.
@@ -151,14 +173,27 @@ func loadMigrations(fsys fs.FS) ([]migration, error) {
 // write transaction, so a concurrent process either sees all of them or
 // waits. Migrations are forward-only: a database newer than this binary is
 // refused rather than touched.
+//
+// The version is first checked in a read transaction, so opening an
+// up-to-date database takes no write lock: a CLI command doesn't queue
+// behind the server's writes just to open the file, and a database that
+// became read-only still opens, letting `serve` report it on /readyz
+// (PRD §8) instead of exiting.
 func (s *Store) migrate(ctx context.Context, ms []migration) error {
+	var current int
+	err := s.Read(ctx, func(tx *sql.Tx) error {
+		var err error
+		current, err = schemaVersion(ctx, tx, len(ms))
+		return err
+	})
+	if err != nil || current == len(ms) {
+		return err
+	}
 	return s.Write(ctx, func(tx *sql.Tx) error {
-		var current int
-		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
-			return fmt.Errorf("store: read schema version: %w", err)
-		}
-		if current > len(ms) {
-			return fmt.Errorf("store: database schema version %d is newer than this binary (%d)", current, len(ms))
+		// Re-read under the write lock: another process may have migrated.
+		current, err := schemaVersion(ctx, tx, len(ms))
+		if err != nil {
+			return err
 		}
 		for _, m := range ms[current:] {
 			if _, err := tx.ExecContext(ctx, m.sql); err != nil {
@@ -174,4 +209,17 @@ func (s *Store) migrate(ctx context.Context, ms []migration) error {
 		}
 		return nil
 	})
+}
+
+// schemaVersion reads PRAGMA user_version and refuses a database newer than
+// the latest migration this binary knows.
+func schemaVersion(ctx context.Context, tx *sql.Tx, latest int) (int, error) {
+	var v int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return 0, fmt.Errorf("store: read schema version: %w", err)
+	}
+	if v > latest {
+		return 0, fmt.Errorf("store: database schema version %d is newer than this binary (%d)", v, latest)
+	}
+	return v, nil
 }

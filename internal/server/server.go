@@ -1,0 +1,181 @@
+// Package server is iam's HTTPS front end (PRD §6, §7, §8): the one place
+// routes are registered, the middleware every response passes through,
+// TLS with certificate reload by polling, probes and graceful shutdown.
+package server
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/rarugitu/iam/internal/store"
+)
+
+// Limits and timeouts are constants, not settings (PRD §8).
+const (
+	// maxBodyBytes caps every request body. The largest legitimate one is
+	// a WebAuthn registration response, a few KB.
+	maxBodyBytes = 64 << 10
+
+	// certPollInterval is how often the TLS files are re-read. Kubernetes
+	// updates a mounted Secret by swapping a symlink, so iam polls instead
+	// of watching (PRD §8); cert-manager renews weeks before expiry.
+	certPollInterval = time.Minute
+
+	// shutdownTimeout bounds the drain of in-flight requests on SIGTERM; it
+	// stays under Kubernetes' default 30 s termination grace period.
+	shutdownTimeout = 25 * time.Second
+
+	// readyTimeout bounds /readyz while another process holds the write
+	// lock.
+	readyTimeout = 2 * time.Second
+
+	// HTTP timeouts: there is no rate limiting (PRD §6), so slow clients
+	// must not hold connections open.
+	readHeaderTimeout = 10 * time.Second
+	readTimeout       = 30 * time.Second
+	writeTimeout      = 30 * time.Second
+	idleTimeout       = 2 * time.Minute
+)
+
+// Config is what Run needs.
+type Config struct {
+	Listen  string // host:port
+	TLSCert string // PEM certificate chain file
+	TLSKey  string // PEM private key file
+	Store   *store.Store
+	Logger  *slog.Logger
+}
+
+// Run serves HTTPS on cfg.Listen until ctx is cancelled (SIGTERM), then
+// stops accepting connections and drains in-flight requests (PRD §8). It
+// returns nil after a clean shutdown.
+func Run(ctx context.Context, cfg Config) error {
+	certs, err := loadCerts(cfg.TLSCert, cfg.TLSKey, cfg.Logger)
+	if err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return fmt.Errorf("server: %w", err)
+	}
+	return serve(ctx, ln, routes(cfg.Store, cfg.Logger), certs, certPollInterval, cfg.Logger)
+}
+
+// serve runs h over TLS on ln until ctx is done. It closes ln.
+func serve(ctx context.Context, ln net.Listener, h http.Handler, certs *certReloader, poll time.Duration, logger *slog.Logger) error {
+	srv := &http.Server{
+		Handler: h,
+		TLSConfig: &tls.Config{
+			MinVersion:     tls.VersionTLS12,
+			GetCertificate: certs.get,
+		},
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+	}
+	pollCtx, stopPoll := context.WithCancel(ctx)
+	defer stopPoll()
+	go certs.poll(pollCtx, poll)
+
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ServeTLS(ln, "", "") }()
+	logger.Info("listening", "addr", ln.Addr().String())
+
+	select {
+	case err := <-errc:
+		return fmt.Errorf("server: %w", err)
+	case <-ctx.Done():
+	}
+	logger.Info("shutting down: draining in-flight requests")
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(sctx); err != nil {
+		srv.Close()
+		return fmt.Errorf("server: shutdown: %w", err)
+	}
+	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("server: %w", err)
+	}
+	logger.Info("stopped")
+	return nil
+}
+
+// routes registers every route (iam-conventions: one function). Later
+// tasks add the OIDC endpoints here and the UI's JSON API on api.
+func routes(s *store.Store, logger *slog.Logger) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", healthz)
+	mux.HandleFunc("GET /readyz", readyz(s, logger))
+
+	api := http.NewServeMux()
+	mux.Handle("/api/", apiMiddleware(api))
+
+	return outer(mux)
+}
+
+// outer is what every request passes through before the mux: the PRD §6
+// headers and the body size cap.
+func outer(h http.Handler) http.Handler {
+	return securityHeaders(http.MaxBytesHandler(h, maxBodyBytes))
+}
+
+// The CSP allows only same-origin resources and no inline code (PRD §6).
+// It has no form-action: Chrome applies form-action to the redirects that
+// follow a form POST, which would block /authorize and /logout from
+// redirecting to the apps.
+const contentSecurityPolicy = "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+
+// securityHeaders sets the PRD §6 headers on every response.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		h.Set("Strict-Transport-Security", "max-age=63072000")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Content-Type-Options", "nosniff")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// apiMiddleware wraps the UI's JSON API (PRD §5.7): responses are never
+// cached and cross-origin state-changing requests are refused using Fetch
+// Metadata, on top of SameSite cookies; there are no CSRF tokens (PRD §6).
+func apiMiddleware(next http.Handler) http.Handler {
+	protected := http.NewCrossOriginProtection().Handler(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		protected.ServeHTTP(w, r)
+	})
+}
+
+// healthz reports that the process is up (PRD §8 liveness probe).
+func healthz(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Write([]byte("ok\n"))
+}
+
+// readyz reports whether the database is writable now (PRD §8). M2.03
+// adds the active signing key check.
+func readyz(s *store.Store, logger *slog.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
+		defer cancel()
+		if err := s.CheckWritable(ctx); err != nil {
+			logger.Warn("not ready", "err", err)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte("database not writable\n"))
+			return
+		}
+		w.Write([]byte("ok\n"))
+	}
+}
