@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-03 M1.18 Footprint gates (e365254)
+- Done: `test/footprint/footprint.sh [bin/iam]` (run from repo root after the web build and static build) checks binary < 20 MiB, login bundle < 200 KB gz, startup to `/readyz` < 1 s and idle RSS < 30 MB (decimal), on an empty DB and on a seeded one. CI's "Footprint gates (PRD §9)" step replaces the old inline binary-size step. Port 18443, so it can run alongside E2E (8443).
+- Seeder: `IAM_DB=… IAM_MASTER_KEY_FILE=… go run ./test/footprint/seed [-entries N]`: 3,000 users + 2 M audit entries over the past year via real rbac/audit code (valid chain). Reuse it in M3.05 to time incremental verification/pruning at scale.
+- Numbers (arm64): binary 13,500,576 B; login bundle 83,702 B gz; empty DB startup 20 ms / RSS 15.9 MB; seeded DB (411 MB) startup 7 ms / RSS 15.6 MB. Seeding ~20 s, script ~42 s. Watch startup once M2.03 adds RSA-2048 first-run key generation and M3.05 adds verification at startup.
+- Next: M1.99 Close M1 (`/security-review` on the M1 diff, fix findings with negative tests, list the rest in the PR body incl. the M1.14 credential-ID note, tick M1).
+
 ### 2026-12-03 M1.17 Playwright E2E (5c5bd32)
 - Done: `web/playwright.config.ts` (projects setup/chromium/firefox/webkit), `web/e2e/{iam,fixtures,auth.setup,teardown}.ts`, `enroll.spec.ts`, `login.spec.ts`. @playwright/test 1.65.2 = browser revs already in `~/.cache/ms-playwright` (chromium-1255, firefox-1572, webkit-2388). 31 tests green on all three in ~6 s; 91/91 with `--repeat-each=3`. CI runs them after the static build.
 - Run: `npm --prefix web run build && CGO_ENABLED=0 go build -o bin/iam ./cmd/iam && cd web && npx playwright test`. Fixed port 8443 (one run at a time). Server log: `web/playwright/iam.log` (gitignored); the temp dir with cert/master key/DB is deleted by the global teardown. Helpers: `cli`, `createUser`, `reenroll` (iam.ts), `admin` fixture (seeds the slot's passkey, writes signCount back), `freshContext(browser)`, `session(context)`, `uniqueName`.
