@@ -6,10 +6,13 @@
 // (the request still expires 10 min after the app sent it). The add
 // ceremony is fetched before the click, so navigator.credentials.create
 // runs inside the user gesture (Safari requires it), and again after a
-// failed attempt, since each is single-use.
-import { useCallback, useEffect, useState } from "react";
+// failed attempt, since each is single-use. Focus stays on the pressed
+// button while it waits (BusyButton), and moves to "Continue to app" when
+// the add button goes away after a successful add (WCAG 2.4.3).
+import { useCallback, useEffect, useRef, useState } from "react";
 import { post } from "../api";
 import { createPasskey, passkeyError, type CreationOptionsJSON } from "../webauthn";
+import { BusyButton } from "./BusyButton";
 import { Page } from "./Page";
 
 type BeginResponse = { options: CreationOptionsJSON };
@@ -20,6 +23,7 @@ export function SecondPasskey({ request }: { request: string }) {
   const [busy, setBusy] = useState<"add" | "continue">();
   const [added, setAdded] = useState(false);
   const [error, setError] = useState("");
+  const toAppButton = useRef<HTMLButtonElement>(null);
 
   const begin = useCallback(async () => {
     const res = await post<BeginResponse>("/api/passkeys/begin", {});
@@ -60,6 +64,7 @@ export function SecondPasskey({ request }: { request: string }) {
       setBusy(undefined);
       return;
     }
+    toAppButton.current?.focus();
     setAdded(true);
     await toApp();
   }
@@ -71,16 +76,16 @@ export function SecondPasskey({ request }: { request: string }) {
         security key, so you can still sign in if you lose this one.
       </p>
       {!added && (
-        <button type="button" onClick={add} disabled={busy !== undefined}>
+        <BusyButton type="button" onClick={add} busy={busy !== undefined}>
           {busy === "add" ? "Waiting for your passkey…" : "Add a second passkey"}
-        </button>
+        </BusyButton>
       )}
       <p className="status" role="status">
         {added ? "Passkey added." : ""}
       </p>
-      <button type="button" className="secondary" onClick={toApp} disabled={busy !== undefined}>
+      <BusyButton type="button" className="secondary" onClick={toApp} busy={busy !== undefined} ref={toAppButton}>
         {busy === "continue" ? "Returning to the app…" : "Continue to app"}
-      </button>
+      </BusyButton>
     </Page>
   );
 }

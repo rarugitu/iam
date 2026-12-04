@@ -1,7 +1,8 @@
 // My passkeys (PRD §5.2, §5.7): list, add (excludeCredentials), rename,
-// remove, not the last one; the single-passkey nudge. Each test enrolls
-// its own user, since the tests change passkeys.
-import { expect, session, signIn, test, uniqueName, type Credential } from "./fixtures";
+// remove, not the last one; the single-passkey nudge; focus never falls to
+// the page body (WCAG 2.4.3). Each test enrolls its own user, since the
+// tests change passkeys.
+import { expect, hold, session, signIn, test, uniqueName, type Credential } from "./fixtures";
 import type { BrowserContext, Page } from "@playwright/test";
 import { createUser } from "./iam";
 
@@ -115,6 +116,33 @@ test("adding a passkey the authenticator already holds is refused (excludeCreden
   await expect(page.getByRole("listitem")).toHaveCount(2);
 });
 
+test("Add a passkey keeps focus while it waits, and ignores a second press", async ({ page, context }) => {
+  const username = await enroll(page, "busy");
+  await openMyPasskeys(page, username);
+  // Another device, as in addFromAnotherDevice.
+  const [first] = await context.credentials.get();
+  await context.credentials.delete(first!.id);
+
+  const finish = await hold(page, "POST", /^\/api\/passkeys\/finish$/);
+  const add = page.getByRole("button", { name: "Add a passkey" });
+  await add.focus();
+  await add.press("Enter");
+  await finish.arrived;
+  const waiting = page.getByRole("button", { name: "Waiting for your passkey…" });
+  await expect(waiting).toBeFocused();
+  await expect(waiting).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Rename Passkey" })).toBeDisabled();
+  // A second ceremony would add a third credential to the authenticator.
+  await waiting.press("Enter");
+  await waiting.press(" ");
+  finish.release();
+  await expect(page.getByRole("status")).toHaveText("Passkey added.");
+  await expect(add).toBeFocused();
+  await expect(add).toBeEnabled();
+  await expect(page.getByRole("listitem")).toHaveCount(2);
+  expect(await context.credentials.get()).toHaveLength(1);
+});
+
 test("rename a passkey; an empty or blank name is rejected", async ({ page }) => {
   const username = await enroll(page, "rename");
   await openMyPasskeys(page, username);
@@ -163,19 +191,35 @@ test("remove one of two passkeys; the removed one no longer signs in", async ({ 
   // Removing asks first, and doesn't claim the device is signed out
   // (PRD §5.3: sessions end only by sign-out, expiry or an admin).
   const dialog = page.getByRole("dialog", { name: "Remove Passkey?" });
-  await page.getByRole("button", { name: "Remove Passkey" }).click();
+  const remove = page.getByRole("button", { name: "Remove Passkey" });
+  await remove.click();
   await expect(dialog).toContainText("You can no longer sign in with it.");
   await expect(dialog).toContainText(
     "Browsers already signed in, including on the device that holds it, stay signed in until you sign out there " +
       "or the session ends, which can take up to 7 days.",
   );
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
+  await expect(remove).toBeFocused();
   await expect(names(page)).toHaveText(["Passkey", "Security key"]);
-  await page.getByRole("button", { name: "Remove Passkey" }).click();
+
+  // While the removal runs, the pressed button keeps focus and ignores
+  // presses; once its passkey is gone, focus is on the list's heading.
+  const removal = await hold(page, "DELETE", /^\/api\/passkeys\/\d+$/);
+  await remove.click();
   await dialog.getByRole("button", { name: "Remove passkey" }).click();
+  await removal.arrived;
+  await expect(dialog).toBeHidden();
+  await expect(remove).toBeFocused();
+  await expect(remove).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Add a passkey" })).toBeDisabled();
+  await remove.press("Enter");
+  await expect(dialog).toBeHidden();
+  removal.release();
   await expect(page.getByRole("status")).toHaveText("Passkey removed.");
   await expect(names(page)).toHaveText(["Security key"]);
+  await expect(page.getByRole("heading", { name: "Your passkeys" })).toBeFocused();
   await expect(page.getByText(nudge)).toBeVisible();
   await expect(page.getByRole("button", { name: "Remove Security key" })).toBeDisabled();
 

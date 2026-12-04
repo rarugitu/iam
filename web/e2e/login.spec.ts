@@ -8,6 +8,7 @@ import {
   exchange,
   expect,
   freshContext,
+  hold,
   logLines,
   pkce,
   registerApp,
@@ -220,7 +221,16 @@ test("adding a passkey on the prompt reaches the app; with two passkeys there is
   // excludeCredentials rightly refuses.
   const [old] = await user.credentials.get();
   await user.credentials.delete(old!.id);
-  let landed = await appRedirect(userPage, () => userPage.getByRole("button", { name: "Add a second passkey" }).click());
+  // After the add, its button goes away; focus moves to "Continue to
+  // app", busy while the code is fetched (WCAG 2.4.3).
+  const continuing = await hold(userPage, "POST", /^\/api\/login\/continue$/);
+  await userPage.getByRole("button", { name: "Add a second passkey" }).click();
+  await continuing.arrived;
+  await expect(userPage.getByRole("status")).toHaveText("Passkey added.");
+  const back = userPage.getByRole("button", { name: "Returning to the app…" });
+  await expect(back).toBeFocused();
+  await expect(back).toBeDisabled();
+  let landed = await appRedirect(userPage, async () => continuing.release());
   expect(`${landed.origin}${landed.pathname}`).toBe(callback);
   await exchange(page.request, client, landed.searchParams.get("code")!, first.verifier);
   expect(await user.credentials.get()).toHaveLength(1);

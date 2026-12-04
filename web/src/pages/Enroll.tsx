@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { ApiError, post } from "../api";
 import { createPasskey, passkeyError, type CreationOptionsJSON } from "../webauthn";
+import { BusyButton } from "./BusyButton";
 import { Page } from "./Page";
 
 type BeginResponse = {
@@ -72,7 +73,7 @@ export function Enroll() {
 
   if (done) {
     return (
-      <Page title="Passkey registered">
+      <Page title="Passkey registered" focusHeading>
         <p>
           Your passkey for <strong>{link?.username}</strong> is registered and you are signed in.
         </p>
@@ -101,9 +102,9 @@ export function Enroll() {
       {link.kind === "reenroll" && (
         <p>Registering a new passkey removes all of this account's existing passkeys and signs out its sessions.</p>
       )}
-      <button type="button" onClick={register} disabled={busy}>
+      <BusyButton type="button" onClick={register} busy={busy}>
         {busy ? "Waiting for your passkey…" : "Create a passkey"}
-      </button>
+      </BusyButton>
     </Page>
   );
 }

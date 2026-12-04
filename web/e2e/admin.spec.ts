@@ -14,6 +14,7 @@ import {
   codeFlow,
   expect,
   freshContext,
+  hold,
   session,
   sessionCookie,
   signIn,
@@ -560,4 +561,38 @@ test("granting a role keeps an issued link on screen", async ({ page }) => {
   await page.getByRole("button", { name: `Revoke viewer on ${client}` }).click();
   await expect(page.getByRole("status").first()).toHaveText(`${username} no longer has viewer on ${client}.`);
   await expect(page.getByLabel("Link", { exact: true })).toHaveValue(link);
+});
+
+// WCAG 2.4.3: a pressed button keeps focus while its request runs and
+// ignores further presses, and a button replaced by its counterpart
+// (Disable → Re-enable) hands focus over instead of dropping it.
+test("admin buttons keep focus while their request runs", async ({ page }) => {
+  const username = uniqueName("adm-busy");
+  await createUser(page, username);
+  await openUser(page, username);
+
+  const disablePath = /^\/api\/admin\/users\/[^/]+\/disable$/;
+  const disables: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && disablePath.test(new URL(r.url()).pathname)) disables.push(r.url());
+  });
+  const disabling = await hold(page, "POST", disablePath);
+  const disable = page.getByRole("button", { name: "Disable user" });
+  await disable.focus();
+  await disable.press("Enter");
+  await disabling.arrived;
+  await expect(disable).toBeFocused();
+  await expect(disable).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Delete user" })).toBeDisabled();
+  await disable.press("Enter");
+  disabling.release();
+  await expect(page.getByRole("status").first()).toHaveText(`${username} disabled.`);
+  const enable = page.getByRole("button", { name: "Re-enable user" });
+  await expect(enable).toBeFocused();
+  await expect(enable).toBeEnabled();
+  await expect(statusOf(page)).toHaveText("Disabled");
+  // The press while busy sent nothing (a second disable would also have
+  // answered 409, already disabled).
+  expect(disables).toHaveLength(1);
+  await expect(page.getByRole("alert")).toHaveText("");
 });

@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link as RouterLink, useLocation, useNavigate } from "react-router";
 import { get, post } from "../../api";
+import { BusyButton } from "../BusyButton";
 import { Page } from "../Page";
 import { AdminNav } from "./AdminNav";
 import { apiClientsPath, builtInClient, clientPath, errorText, type Client } from "./admin";
@@ -74,9 +75,9 @@ export function Clients() {
             spellCheck={false}
             required
           />
-          <button type="submit" disabled={busy}>
+          <BusyButton type="submit" busy={busy}>
             Create client
-          </button>
+          </BusyButton>
         </div>
       </form>
       <p className="status" role="status">

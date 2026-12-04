@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { post } from "../api";
 import { getPasskey, passkeyError, type RequestOptionsJSON } from "../webauthn";
+import { BusyButton } from "./BusyButton";
 import { Page } from "./Page";
 import { SecondPasskey } from "./SecondPasskey";
 
@@ -64,7 +65,7 @@ export function Login() {
   }
   if (done) {
     return (
-      <Page title="Signed in">
+      <Page title="Signed in" focusHeading>
         <p>You are signed in to iam.</p>
         <p>
           <Link to="/passkeys">Manage your passkeys</Link>
@@ -78,9 +79,9 @@ export function Login() {
   return (
     <Page title="Sign in" error={error}>
       <p>Use the passkey on this device, your phone or a security key.</p>
-      <button type="button" onClick={signIn} disabled={busy}>
+      <BusyButton type="button" onClick={signIn} busy={busy}>
         {busy ? "Waiting for your passkey…" : "Sign in with a passkey"}
-      </button>
+      </BusyButton>
     </Page>
   );
 }

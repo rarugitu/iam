@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link as RouterLink, useNavigate, useParams } from "react-router";
 import { del, get, post, put } from "../../api";
+import { BusyButton } from "../BusyButton";
 import { Page } from "../Page";
 import { apiClientPath, apiClientsPath, builtInClient, clientsPath, errorText, type Client } from "./admin";
 
@@ -229,9 +230,9 @@ function ClientDetails({ id }: { id: string }) {
                       autoFocus
                     />
                     <div className="actions">
-                      <button type="submit" disabled={busy}>
+                      <BusyButton type="submit" busy={busy}>
                         Save
-                      </button>
+                      </BusyButton>
                       <button type="button" className="secondary" onClick={() => closeRename(role)}>
                         Cancel
                       </button>
@@ -242,25 +243,25 @@ function ClientDetails({ id }: { id: string }) {
                     <p className="passkey-name mono">{role}</p>
                     {!builtIn && (
                       <div className="actions">
-                        <button
+                        <BusyButton
                           type="button"
                           className="secondary"
                           onClick={() => startRename(role)}
-                          disabled={busy}
+                          busy={busy}
                           ref={(el) => {
-                            // As in MyPasskeys: focus returns once the
-                            // button is enabled again.
-                            if (el && !el.disabled && returnFocus.current === role) {
+                            // As in MyPasskeys: focus returns to it once
+                            // its form closes.
+                            if (el && returnFocus.current === role) {
                               returnFocus.current = undefined;
                               el.focus();
                             }
                           }}
                         >
                           Rename<span className="visually-hidden"> role {role}</span>
-                        </button>
-                        <button type="button" className="secondary danger" onClick={() => deleteRole(role)} disabled={busy}>
+                        </BusyButton>
+                        <BusyButton type="button" className="secondary danger" onClick={() => deleteRole(role)} busy={busy}>
                           Delete<span className="visually-hidden"> role {role}</span>
-                        </button>
+                        </BusyButton>
                       </div>
                     )}
                   </>
@@ -286,9 +287,9 @@ function ClientDetails({ id }: { id: string }) {
                 spellCheck={false}
                 required
               />
-              <button type="submit" className="secondary" disabled={busy}>
+              <BusyButton type="submit" className="secondary" busy={busy}>
                 Create role
-              </button>
+              </BusyButton>
             </div>
           </form>
         )}
@@ -301,9 +302,9 @@ function ClientDetails({ id }: { id: string }) {
             Deleting the client removes its redirect URIs, its roles and everyone's assignments of them.
           </p>
           <div className="actions">
-            <button type="button" className="secondary danger" onClick={remove} disabled={busy}>
+            <BusyButton type="button" className="secondary danger" onClick={remove} busy={busy}>
               Delete client
-            </button>
+            </BusyButton>
           </div>
         </section>
       )}
@@ -351,9 +352,9 @@ function UriList({ kind, title, hint, label, uris, busy, onAdd, onRemove }: UriL
             <li key={u}>
               <p className="mono">{u}</p>
               <div className="actions">
-                <button type="button" className="secondary" onClick={() => onRemove(kind, u)} disabled={busy}>
+                <BusyButton type="button" className="secondary" onClick={() => onRemove(kind, u)} busy={busy}>
                   Remove<span className="visually-hidden"> {u}</span>
-                </button>
+                </BusyButton>
               </div>
             </li>
           ))}
@@ -374,9 +375,9 @@ function UriList({ kind, title, hint, label, uris, busy, onAdd, onRemove }: UriL
             spellCheck={false}
             required
           />
-          <button type="submit" className="secondary" disabled={busy}>
+          <BusyButton type="submit" className="secondary" busy={busy}>
             Add<span className="visually-hidden"> {label.replace(/^New /, "")}</span>
-          </button>
+          </BusyButton>
         </div>
       </form>
     </section>

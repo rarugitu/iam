@@ -6,6 +6,7 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { post } from "../api";
+import { BusyButton } from "./BusyButton";
 import { Page } from "./Page";
 
 type LogoutResponse = { redirect: string };
@@ -35,9 +36,9 @@ export function SignOut() {
   return (
     <Page title="Sign out of iam?" error={error}>
       <p>An application asked iam to sign you out. If you didn&apos;t ask to sign out, close this page.</p>
-      <button type="button" onClick={signOut} disabled={busy}>
+      <BusyButton type="button" onClick={signOut} busy={busy}>
         {busy ? "Signing out…" : "Sign out"}
-      </button>
+      </BusyButton>
     </Page>
   );
 }

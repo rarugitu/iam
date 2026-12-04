@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import { Link as RouterLink, useNavigate, useParams } from "react-router";
 import { del, get, post, put } from "../../api";
+import { BusyButton } from "../BusyButton";
 import { Page } from "../Page";
 import {
   apiClientsPath,
@@ -61,8 +62,9 @@ function UserDetails({ sub }: { sub: string }) {
   const [grantChoice, setGrantChoice] = useState("");
   const [description, setDescription] = useState("");
   const [link, setLink] = useState<Link>();
-  // The passkey whose removal the dialog is asking about.
-  const [removing, setRemoving] = useState<Passkey>();
+  // The passkey whose removal the dialog is asking about, and its Remove
+  // button.
+  const [removing, setRemoving] = useState<{ key: Passkey; opener: HTMLElement }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -251,9 +253,9 @@ function UserDetails({ sub }: { sub: string }) {
         <label htmlFor="description">Description</label>
         <textarea id="description" value={description} onChange={(e) => setDescription(e.target.value)} rows={2} />
         <div className="actions">
-          <button type="submit" className="secondary" disabled={busy}>
+          <BusyButton type="submit" className="secondary" busy={busy}>
             Save description
-          </button>
+          </BusyButton>
         </div>
       </form>
 
@@ -270,9 +272,9 @@ function UserDetails({ sub }: { sub: string }) {
               Issuing a link revokes any earlier unused one.
             </p>
             <div className="actions">
-              <button type="button" className="secondary" onClick={issueLink} disabled={busy}>
+              <BusyButton type="button" className="secondary" onClick={issueLink} busy={busy}>
                 {user.status === "invited" ? "Issue enrollment link" : "Issue re-enroll link"}
-              </button>
+              </BusyButton>
             </div>
           </>
         )}
@@ -303,9 +305,14 @@ function UserDetails({ sub }: { sub: string }) {
                   </p>
                   {!onlyPasskey && (
                     <div className="actions">
-                      <button type="button" className="secondary" onClick={() => setRemoving(k)} disabled={busy}>
+                      <BusyButton
+                        type="button"
+                        className="secondary"
+                        onClick={(e) => setRemoving({ key: k, opener: e.currentTarget })}
+                        busy={busy}
+                      >
                         Remove<span className="visually-hidden"> passkey {k.name}</span>
-                      </button>
+                      </BusyButton>
                     </div>
                   )}
                 </li>
@@ -315,9 +322,10 @@ function UserDetails({ sub }: { sub: string }) {
         )}
         {removing && (
           <ConfirmDialog
-            title={`Remove the passkey "${removing.name}" of ${name}?`}
+            title={`Remove the passkey "${removing.key.name}" of ${name}?`}
             confirm="Remove passkey"
-            onConfirm={() => removePasskey(removing)}
+            opener={removing.opener}
+            onConfirm={() => removePasskey(removing.key)}
             onCancel={() => setRemoving(undefined)}
           >
             <p>{name} can no longer sign in with it.</p>
@@ -360,9 +368,9 @@ function UserDetails({ sub }: { sub: string }) {
                   </RouterLink>
                 </p>
                 <div className="actions">
-                  <button type="button" className="secondary" onClick={() => revokeRole(a)} disabled={busy}>
+                  <BusyButton type="button" className="secondary" onClick={() => revokeRole(a)} busy={busy}>
                     Revoke<span className="visually-hidden"> {roleLabel(a)}</span>
-                  </button>
+                  </BusyButton>
                 </div>
               </li>
             ))}
@@ -394,9 +402,9 @@ function UserDetails({ sub }: { sub: string }) {
                   </optgroup>
                 ))}
               </select>
-              <button type="submit" className="secondary" disabled={busy}>
+              <BusyButton type="submit" className="secondary" busy={busy}>
                 Grant role
-              </button>
+              </BusyButton>
             </div>
           </form>
         )}
@@ -406,22 +414,22 @@ function UserDetails({ sub }: { sub: string }) {
         <h2 id="access-heading">Access</h2>
         <div className="actions">
           {user.status === "active" && (
-            <button type="button" id="end-sessions" className="secondary" onClick={endSessions} disabled={busy}>
+            <BusyButton type="button" id="end-sessions" className="secondary" onClick={endSessions} busy={busy}>
               End all sessions
-            </button>
+            </BusyButton>
           )}
           {user.status === "disabled" ? (
-            <button type="button" className="secondary" onClick={enable} disabled={busy}>
+            <BusyButton type="button" className="secondary" onClick={enable} busy={busy}>
               Re-enable user
-            </button>
+            </BusyButton>
           ) : (
-            <button type="button" className="secondary" onClick={disable} disabled={busy}>
+            <BusyButton type="button" className="secondary" onClick={disable} busy={busy}>
               Disable user
-            </button>
+            </BusyButton>
           )}
-          <button type="button" className="secondary danger" onClick={remove} disabled={busy}>
+          <BusyButton type="button" className="secondary danger" onClick={remove} busy={busy}>
             Delete user
-          </button>
+          </BusyButton>
         </div>
         <p className="muted">
           Disabling ends the user's sessions and revokes their unused link. Ending sessions signs them out everywhere;

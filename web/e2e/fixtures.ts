@@ -189,6 +189,36 @@ export async function signIn(page: Page) {
   await expect(page.getByRole("heading", { name: "Signed in" })).toBeVisible();
 }
 
+// hold stops the page's next `method` request to an iam path matching
+// `path` until release() is called, so a test can look at the page while a
+// request runs (focus on busy buttons, WCAG 2.4.3). arrived resolves once
+// the request is held. Other requests, and later matching ones, pass.
+export async function hold(
+  page: Page,
+  method: string,
+  path: RegExp,
+): Promise<{ arrived: Promise<void>; release: () => void }> {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let arrive!: () => void;
+  const arrived = new Promise<void>((resolve) => (arrive = resolve));
+  let held = false;
+  await page.route(
+    (url) => url.origin === issuer && path.test(url.pathname),
+    async (route) => {
+      if (held || route.request().method() !== method) {
+        await route.fallback();
+        return;
+      }
+      held = true;
+      arrive();
+      await released;
+      await route.continue();
+    },
+  );
+  return { arrived, release };
+}
+
 // ---- Fake relying party (PRD §5.4, §5.5) ----
 //
 // The app is a real HTTP server on loopback in each worker process, so its
