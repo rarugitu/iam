@@ -2,7 +2,11 @@
 // iam binary with Playwright's virtual WebAuthn authenticator. See the
 // passkey-e2e skill. Build the binary first (e2e/iam.ts).
 import { defineConfig, devices } from "@playwright/test";
-import { binary, iamEnv, issuer, serverLog } from "./e2e/iam";
+import { binary, iamEnv, issuer, sameSiteEnv, sameSiteIssuer, sameSiteLog, serverLog } from "./e2e/iam";
+
+// Tests tagged @same-site need the second iam (e2e/iam.ts) and run only in
+// the same-site project.
+const sameSite = /@same-site/;
 
 export default defineConfig({
   testDir: "e2e",
@@ -18,19 +22,44 @@ export default defineConfig({
   projects: [
     // Enrolls one admin per parallel worker through the CLI and the UI.
     { name: "setup", testMatch: /.*\.setup\.ts/, use: { ...devices["Desktop Chrome"] } },
-    { name: "chromium", use: { ...devices["Desktop Chrome"] }, dependencies: ["setup"] },
-    { name: "firefox", use: { ...devices["Desktop Firefox"] }, dependencies: ["setup"] },
-    { name: "webkit", use: { ...devices["Desktop Safari"] }, dependencies: ["setup"] },
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, dependencies: ["setup"], grepInvert: sameSite },
+    { name: "firefox", use: { ...devices["Desktop Firefox"] }, dependencies: ["setup"], grepInvert: sameSite },
+    { name: "webkit", use: { ...devices["Desktop Safari"] }, dependencies: ["setup"], grepInvert: sameSite },
+    // Silent renewal in a hidden iframe (PRD §5.4, §8): iam and the app
+    // share the registrable domain example.test, so the SameSite=Lax
+    // session cookie reaches the iframe. Chromium only: the resolver rule
+    // maps both names to this machine. Enrolls its own admin. The routed
+    // app page counts as a public address and iam as loopback, so Chromium's
+    // Local Network Access check would block the iframe; in production both
+    // are public, so the check is off here.
+    {
+      name: "same-site",
+      grep: sameSite,
+      use: {
+        ...devices["Desktop Chrome"],
+        baseURL: sameSiteIssuer,
+        launchOptions: {
+          args: [
+            "--host-resolver-rules=MAP iam.example.test 127.0.0.1, MAP app.example.test 127.0.0.1",
+            "--disable-features=LocalNetworkAccessChecks",
+          ],
+        },
+      },
+    },
   ],
-  webServer: {
-    // iam's slog output goes to a file, not the test report.
-    command: `"${binary}" serve 2>"${serverLog}"`,
-    env: iamEnv,
-    url: `${issuer}/readyz`,
+  // iam's slog output goes to a file, not the test report.
+  webServer: [
+    { env: iamEnv, url: `${issuer}/readyz`, log: serverLog },
+    // Node cannot resolve iam.example.test; /readyz ignores the host.
+    { env: sameSiteEnv, url: "https://127.0.0.1:8444/readyz", log: sameSiteLog },
+  ].map(({ env, url, log }) => ({
+    command: `"${binary}" serve 2>"${log}"`,
+    env,
+    url,
     ignoreHTTPSErrors: true,
     reuseExistingServer: false,
-    stdout: "ignore",
-    stderr: "ignore",
-    gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
-  },
+    stdout: "ignore" as const,
+    stderr: "ignore" as const,
+    gracefulShutdown: { signal: "SIGTERM" as const, timeout: 5000 },
+  })),
 });

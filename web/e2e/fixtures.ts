@@ -1,7 +1,17 @@
 // Shared fixtures for the passkey E2E tests (PRD §9).
-import { test as base, expect, type Browser, type BrowserContext, type Cookie } from "@playwright/test";
-import { randomBytes } from "node:crypto";
+import {
+  test as base,
+  expect,
+  type APIRequestContext,
+  type Browser,
+  type BrowserContext,
+  type Cookie,
+  type Page,
+} from "@playwright/test";
+import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { authDir, issuer } from "./iam";
 
@@ -60,3 +70,151 @@ export const test = base.extend<{ admin: Credential }>({
     }
   },
 });
+
+// signIn runs a usernameless passkey login on iam's own login page.
+export async function signIn(page: Page) {
+  await page.goto("/login");
+  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await expect(page.getByRole("heading", { name: "Signed in" })).toBeVisible();
+}
+
+// ---- Fake relying party (PRD §5.4, §5.5) ----
+//
+// The app is a real HTTP server on loopback in each worker process, so its
+// pages load after iam's redirects in every browser. A routed fake origin
+// does not work: Playwright does not route the request that follows a
+// server redirect (checked with 1.65), and an unresolvable app host leaves
+// a failed navigation that lands late and interrupts the next goto
+// (Firefox). Its URIs are registered exactly, port included.
+const appServer = createServer((_req, res) => {
+  res.writeHead(200, { "Content-Type": "text/html" });
+  res.end("<!doctype html><title>app</title><p>app</p>");
+});
+await new Promise<void>((resolve) => appServer.listen(0, "127.0.0.1", resolve));
+appServer.unref();
+
+export const rp = `http://127.0.0.1:${(appServer.address() as AddressInfo).port}`;
+export const callback = `${rp}/cb`;
+export const afterLogout = `${rp}/bye`;
+
+// appRedirect runs navigate and waits for the browser to land on the app;
+// it returns the app page's URL.
+export async function appRedirect(page: Page, navigate: () => Promise<unknown>): Promise<URL> {
+  await navigate();
+  await page.waitForURL((url) => url.origin === rp);
+  return new URL(page.url());
+}
+
+// pkce returns a fresh RFC 7636 S256 verifier and its challenge.
+export function pkce(): { verifier: string; challenge: string } {
+  const verifier = randomBytes(32).toString("base64url");
+  return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
+}
+
+export type App = {
+  client: string;
+  redirectURIs?: string[];
+  postLogoutURIs?: string[];
+  roles?: string[];
+};
+
+// registerApp creates a public client through the admin API with the
+// signed-in admin's session (request shares the browser context's
+// cookies) and returns its client_id.
+export async function registerApp(request: APIRequestContext, app: Omit<App, "client"> = {}): Promise<string> {
+  const client = uniqueName("app");
+  const ok = async (res: Promise<{ status(): number }>, status: number) => expect((await res).status()).toBe(status);
+  await ok(request.post("/api/admin/clients", { data: { client_id: client } }), 201);
+  for (const uri of app.redirectURIs ?? [callback]) {
+    await ok(request.post(`/api/admin/clients/${client}/redirect_uris`, { data: { uri } }), 204);
+  }
+  for (const uri of app.postLogoutURIs ?? []) {
+    await ok(request.post(`/api/admin/clients/${client}/post_logout_redirect_uris`, { data: { uri } }), 204);
+  }
+  for (const name of app.roles ?? []) {
+    await ok(request.post(`/api/admin/clients/${client}/roles`, { data: { name } }), 204);
+  }
+  return client;
+}
+
+// grant gives the user sub the role on client through the admin API.
+export async function grant(request: APIRequestContext, sub: string, client: string, role: string) {
+  expect((await request.put(`/api/admin/users/${sub}/roles/${client}/${role}`)).status()).toBe(204);
+}
+
+// authorizeURL is an authorization request for client with the given PKCE
+// challenge; extra adds or overrides parameters.
+export function authorizeURL(client: string, challenge: string, extra: Record<string, string> = {}): string {
+  return (
+    "/authorize?" +
+    new URLSearchParams({
+      client_id: client,
+      redirect_uri: callback,
+      response_type: "code",
+      scope: "openid",
+      state: "st-e2e",
+      nonce: "n-e2e",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      ...extra,
+    }).toString()
+  );
+}
+
+export type Tokens = { access_token: string; id_token: string; token_type: string; expires_in: number; scope: string };
+
+// exchange redeems a code at /token as a public client with the verifier.
+export async function exchange(request: APIRequestContext, client: string, code: string, verifier: string): Promise<Tokens> {
+  const res = await request.post("/token", {
+    form: { grant_type: "authorization_code", code, redirect_uri: callback, client_id: client, code_verifier: verifier },
+  });
+  expect(res.status(), await res.text()).toBe(200);
+  return (await res.json()) as Tokens;
+}
+
+export type JWT = { header: Record<string, unknown>; claims: Record<string, unknown> };
+
+// verified checks a token's RS256 signature against /jwks.json and returns
+// its header and claims.
+export async function verified(request: APIRequestContext, token: string): Promise<JWT> {
+  const [h, p, sig] = token.split(".");
+  const header = JSON.parse(Buffer.from(h!, "base64url").toString()) as Record<string, unknown>;
+  expect(header.alg).toBe("RS256");
+  const jwks = (await (await request.get("/jwks.json")).json()) as { keys: Record<string, string>[] };
+  const jwk = jwks.keys.find((k) => k.kid === header.kid);
+  expect(jwk, "the token's kid is published").toBeDefined();
+  const key = createPublicKey({ key: jwk!, format: "jwk" });
+  expect(verify("RSA-SHA256", Buffer.from(`${h}.${p}`), key, Buffer.from(sig!, "base64url"))).toBe(true);
+  return { header, claims: JSON.parse(Buffer.from(p!, "base64url").toString()) as Record<string, unknown> };
+}
+
+// codeFlow sends the browser through /authorize for client, in a new tab
+// of page's context, and returns the tokens. With login, iam must show its
+// login page first, and the passkey ceremony runs; without, the session
+// must answer at once. A new tab per round trip: in WebKit (Playwright
+// 1.65) the fourth iam-to-app redirect on one page that ran a ceremony
+// fails inside Playwright with "Assertion error".
+export async function codeFlow(
+  page: Page,
+  client: string,
+  { login, extra = {} }: { login: boolean; extra?: Record<string, string> },
+): Promise<Tokens> {
+  const { verifier, challenge } = pkce();
+  const url = authorizeURL(client, challenge, extra);
+  const tab = await page.context().newPage();
+  let landed: URL;
+  if (login) {
+    await tab.goto(url);
+    await expect(tab).toHaveURL(/\/login\?request=[\w-]{43}$/);
+    landed = await appRedirect(tab, () => tab.getByRole("button", { name: "Sign in with a passkey" }).click());
+  } else {
+    landed = await appRedirect(tab, () => tab.goto(url));
+  }
+  await tab.close();
+  expect(`${landed.origin}${landed.pathname}`).toBe(callback);
+  const params = landed.searchParams;
+  expect(params.get("error")).toBeNull();
+  expect(params.get("state")).toBe(extra.state ?? "st-e2e");
+  expect(params.get("iss")).toBe(issuer);
+  return exchange(page.request, client, params.get("code")!, verifier);
+}

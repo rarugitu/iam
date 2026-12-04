@@ -37,7 +37,7 @@ func (b *browser) authorize(extra url.Values) string {
 	b.e.t.Helper()
 	p := url.Values{
 		"client_id": {"app"}, "redirect_uri": {appCB}, "response_type": {"code"}, "scope": {"openid"},
-		"state": {"st-1"}, "code_challenge": {"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGcSjtSFWh"},
+		"state": {"st-1"}, "code_challenge": {"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"},
 		"code_challenge_method": {"S256"},
 	}
 	for k, v := range extra {

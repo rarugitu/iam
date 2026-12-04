@@ -18,6 +18,13 @@ import { dirname, join, resolve } from "node:path";
 export const issuer = "https://localhost:8443";
 export const rpId = "localhost";
 
+// A second iam for silent renewal in a hidden iframe (PRD §5.4, §8 same-site
+// rule): its apps share the registrable domain example.test. Only the
+// same-site project uses it; its Chromium maps both names to 127.0.0.1
+// (playwright.config.ts). Same binary, separate database.
+export const sameSiteIssuer = "https://iam.example.test:8444";
+export const sameSiteApp = "https://app.example.test";
+
 // Build first: npm --prefix web run build && CGO_ENABLED=0 go build -o bin/iam ./cmd/iam
 export const binary = resolve(import.meta.dirname, "../../bin/iam");
 
@@ -37,7 +44,7 @@ function runDir(): string {
     "openssl",
     [
       "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1",
-      "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
+      "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,DNS:iam.example.test,IP:127.0.0.1",
       "-keyout", "key.pem", "-out", "cert.pem",
     ],
     { cwd: dir, stdio: "ignore" },
@@ -58,11 +65,24 @@ export const iamEnv: Record<string, string> = {
   IAM_TLS_KEY: join(dir, "key.pem"),
 };
 
+export const sameSiteEnv: Record<string, string> = {
+  ...iamEnv,
+  IAM_ISSUER: sameSiteIssuer,
+  IAM_LISTEN: "127.0.0.1:8444",
+  IAM_DB: join(dir, "same-site.db"),
+};
+
+export const sameSiteLog = resolve(import.meta.dirname, "../playwright/iam-same-site.log");
+
 // cli runs an iam CLI command against the test database while the server
-// is running (PRD §8) and returns its stdout.
+// is running (PRD §8) and returns its stdout. env picks the instance.
 export function cli(...args: string[]): string {
+  return cliWith(iamEnv, ...args);
+}
+
+export function cliWith(env: Record<string, string>, ...args: string[]): string {
   return execFileSync(binary, args, {
-    env: { PATH: process.env.PATH ?? "", ...iamEnv },
+    env: { PATH: process.env.PATH ?? "", ...env },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -70,13 +90,13 @@ export function cli(...args: string[]): string {
 
 // enrollLink turns the CLI's printed link into a path for page.goto. The
 // token travels only in the fragment (PRD §5.2).
-export function enrollLink(stdout: string): string {
+export function enrollLink(stdout: string, origin = issuer): string {
   const link = stdout.trim();
-  const prefix = `${issuer}/enroll#`;
+  const prefix = `${origin}/enroll#`;
   if (!link.startsWith(prefix) || link.length === prefix.length) {
     throw new Error("the CLI did not print an enrollment link");
   }
-  return link.slice(issuer.length);
+  return link.slice(origin.length);
 }
 
 // createUser runs `iam admin create <username>` and returns the

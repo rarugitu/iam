@@ -1,13 +1,6 @@
 // Usernameless passkey login (PRD §5.2) and the session cookie (PRD §5.3).
-import type { Page } from "@playwright/test";
-import { expect, session, sessionCookie, test, uniqueName } from "./fixtures";
+import { codeFlow, expect, registerApp, session, sessionCookie, signIn, test, uniqueName } from "./fixtures";
 import { createUser, rpId } from "./iam";
-
-async function signIn(page: Page) {
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
-  await expect(page.getByRole("heading", { name: "Signed in" })).toBeVisible();
-}
 
 test("usernameless login with a registered passkey", async ({ page, context, admin }) => {
   expect(admin.rpId).toBe(rpId);
@@ -82,42 +75,10 @@ test("a decreasing signature counter is logged, not blocked", async ({ page, con
 test("the login page resumes the authorization request", async ({ page, context, admin }) => {
   expect(admin).toBeDefined();
   await signIn(page);
-  const client = uniqueName("app");
-  const callback = "http://127.0.0.1:9/cb"; // loopback: any port matches (PRD §5.4)
-  const status = await page.evaluate(async ({ client, callback }) => {
-    const json = { method: "POST", headers: { "Content-Type": "application/json" } };
-    const a = await fetch("/api/admin/clients", { ...json, body: JSON.stringify({ client_id: client }) });
-    const b = await fetch(`/api/admin/clients/${client}/redirect_uris`, { ...json, body: JSON.stringify({ uri: callback }) });
-    return [a.status, b.status];
-  }, { client, callback });
-  expect(status).toEqual([201, 204]);
-  // The app is not running: answer its callback here.
-  await page.route("http://127.0.0.1:9/cb**", (route) => route.fulfill({ body: "app" }));
-  const authorize = (extra: Record<string, string>) =>
-    "/authorize?" +
-    new URLSearchParams({
-      client_id: client,
-      redirect_uri: callback,
-      response_type: "code",
-      scope: "openid",
-      state: "st-e2e",
-      code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGcSjtSFWh",
-      code_challenge_method: "S256",
-      ...extra,
-    }).toString();
-
-  for (const extra of [{}, { prompt: "login" }]) {
-    if (!("prompt" in extra)) {
-      await context.clearCookies();
-    }
-    await page.goto(authorize(extra));
-    await expect(page).toHaveURL(/\/login\?request=[\w-]{43}$/);
-    await page.getByRole("button", { name: "Sign in with a passkey" }).click();
-    await page.waitForURL((url) => url.origin === "http://127.0.0.1:9");
-    const params = new URL(page.url()).searchParams;
-    expect(params.get("code")).toMatch(/^[\w-]{43}$/);
-    expect(params.get("state")).toBe("st-e2e");
-    expect(params.get("iss")).toBe("https://localhost:8443");
-    expect(await session(context)).toBeDefined();
-  }
+  const client = await registerApp(page.request);
+  await context.clearCookies();
+  await codeFlow(page, client, { login: true });
+  expect(await session(context)).toBeDefined();
+  await codeFlow(page, client, { login: true, extra: { prompt: "login" } });
+  expect(await session(context)).toBeDefined();
 });
