@@ -71,6 +71,8 @@ Because iam can't tell which program listens on the port, a request with a loopb
 - There is **no SSO and no silent renewal** for loopback URIs: `prompt=none` always returns `login_required`. Plan for one passkey prompt per sign-in.
 - Requests with an `https` redirect URI keep SSO and silent renewal as described below.
 
+**`https` on a loopback host is not a loopback URI.** An `https` redirect URI whose host is `localhost`, `127.0.0.1` or `[::1]` (for example `https://localhost:8443/cb` for a local dev server with a certificate) is an ordinary `https` URI: it matches **exactly**, port included, and gets **SSO and silent renewal** with no passkey prompt. Any program that can listen on that port on a signed-in user's machine could then receive codes, so register such URIs **only on dev clients**, never on a production client.
+
 ## Signing in: authorization code + PKCE
 
 ### 1. Authorization request

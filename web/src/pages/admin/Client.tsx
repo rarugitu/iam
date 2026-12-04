@@ -183,7 +183,7 @@ function ClientDetails({ id }: { id: string }) {
           <UriList
             kind="redirect_uris"
             title="Redirect URIs"
-            hint="Where iam sends users back after sign-in. Exact match: https, or http on 127.0.0.1, [::1] or localhost (any port) for native apps and local development, which always ask for a passkey: keep those on a separate dev client. No wildcards."
+            hint="Where iam sends users back after sign-in. Exact match: https, or http on 127.0.0.1, [::1] or localhost (any port) for native apps and local development, which always ask for a passkey: keep those on a separate dev client. https on localhost, 127.0.0.1 or [::1] is exact match with silent sign-in: dev clients only. No wildcards."
             label="New redirect URI"
             uris={client.redirect_uris}
             busy={busy}

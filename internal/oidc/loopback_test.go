@@ -15,12 +15,15 @@ import (
 // listens on a loopback port, so a loopback redirect URI never gets a code
 // from the session alone. With a valid session the request still goes to
 // the login page (prompt=none: login_required), on every loopback host;
-// the same client's https redirect URI keeps SSO.
+// the same client's https redirect URIs keep SSO, on loopback hosts too:
+// https://localhost:8443/cb is an ordinary https URI (exact match, silent
+// SSO), which is why docs/integration.md keeps it to dev clients.
 func TestAuthorizeLoopback(t *testing.T) {
+	const httpsLoopback = "https://localhost:8443/cb"
 	e := newAuthEnv(t)
 	by := audit.Actor{ID: audit.ActorCLI}
 	err := e.log.Write(t.Context(), e.s, func(tx *audit.Tx) error {
-		for _, uri := range []string{"http://[::1]/cb", "http://localhost:8080/cb"} {
+		for _, uri := range []string{"http://[::1]/cb", "http://localhost:8080/cb", httpsLoopback} {
 			if err := rbac.AddRedirectURI(t.Context(), tx, by, "app", rbac.KindLogin, uri); err != nil {
 				return err
 			}
@@ -70,6 +73,24 @@ func TestAuthorizeLoopback(t *testing.T) {
 				t.Errorf("response = %v", q)
 			}
 		})
+		// https on a loopback host: silent SSO, but no any-port rule.
+		t.Run(method+" https loopback host keeps SSO", func(t *testing.T) {
+			p := params()
+			p.Set("redirect_uri", httpsLoopback)
+			p.Set("prompt", "none")
+			if q := appResponse(t, e.authorize(method, p, aliceSub), httpsLoopback); !q.Has("code") || q.Has("error") {
+				t.Errorf("response = %v", q)
+			}
+		})
+		for _, uri := range []string{"https://localhost:9443/cb", "https://localhost/cb"} {
+			t.Run(method+" https loopback host other port "+uri, func(t *testing.T) {
+				p := params()
+				p.Set("redirect_uri", uri)
+				if got := e.authorize(method, p, aliceSub).Header().Get("Location"); got != "/error?reason=redirect_uri" {
+					t.Errorf("Location = %q, want the error page", got)
+				}
+			})
+		}
 	}
 }
 
