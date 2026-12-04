@@ -1,12 +1,18 @@
 # Progress
 
-STATUS: RUNNING
+STATUS: DONE
 
 `STATUS` is `RUNNING`, `DONE` (every PLAN.md task is `[x]` or `[!]` and nothing more can be built) or `BLOCKED` (every remaining `[ ]` task depends on a `[!]` one). The loop script stops on `DONE` or `BLOCKED`.
 
 ## Handoff notes
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
+
+### 2026-12-04 CI.99 CI green on the PR; STATUS: DONE
+- All green on HEAD 8890aaf: push run 47325039234 (attempt 1 and a rerun, attempt 2) and PR run 47325047212. E2E 243 passed each time. PR #6 body has a new "CI" section with the gate table and a "CI fixes" milestone line.
+- p95 `/token` benchmark (limit 50 ms): push 13.24, PR **45.31** (2.36 ms/op, a slow runner), rerun 19.66 ms. Seeded p95: 12.84 / 29.09 / 17.89 ms. Over 7 runs since CI.2 the benchmark p95 ranged 13–45 ms with p50 at 10–15 ms. What remains is RS256 signing CPU, so a slow runner can still cross 50 ms. If it fails, open a CI.n task under the CI.2 rules (no best-of-3 unless the code is proven fast); the PR body says the same.
+- Checks: go vet/test, web build (login 87.19 KB gz), 3 Go modules. No code change this round. Clean start: tree was clean, nothing reset.
+- Every PLAN.md task is `[x]` → `STATUS: DONE`. CI on this commit (docs only) was watched after the push; see the commit after this one if it failed.
 
 ### 2026-12-04 CI.3 Flaky E2E tests (28308c0)
 - Admin race (product): client/user/users/clients pages set the status before the reload and cleared inputs after it, so a test acting on the status hit a busy (aria-disabled, click ignored) button or had its next role/choice wiped. Now: status + busy=false after the reload, inputs cleared on action success (`change(..., succeeded)`). Regression: `slowReloads()` in admin.spec (300 ms on GET /api/admin/clients) in both affected tests; 6/6 failed before the fix.
