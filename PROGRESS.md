@@ -1,6 +1,6 @@
 # Progress
 
-STATUS: BLOCKED
+STATUS: RUNNING
 
 `STATUS` is `RUNNING`, `DONE` (every PLAN.md task is `[x]` or `[!]` and nothing more can be built) or `BLOCKED` (every remaining `[ ]` task depends on a `[!]` one). The loop script stops on `DONE` or `BLOCKED`.
 

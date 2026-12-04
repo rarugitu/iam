@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v2, for owner review (v1 plus the owner's feedback of 2026-12-04, §10) |
+| **Status** | Agreed (Draft v2, approved by the owner 2026-12-04) |
 | **Date** | 2026-12-04 |
 | **Builds on** | `prd/prd-iam.md` v3.3, released as `v0.1.0`. Everything there still applies; this document only adds to it. |
 | **Ships as** | `v0.2.0` |

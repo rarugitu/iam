@@ -110,3 +110,4 @@ Things only the owner can settle. Each entry:
 - Owner feedback (2026-12-04) on Draft v1 → Draft v2: "Home" label, `/signed-out` keeps only "Sign in again", stale Admin link accepted with API-side refusal tested, automatic live dark mode, session end on My passkeys (NAV §10). §11 has no open items; approval pending.
 - Recommendation: A.
 - Tasks skipped because of it: N.01–N.99 (all depend on N.00).
+- **Decided by the owner (2026-12-04):** A. Draft v2 approved; PRD status Agreed. Task: N.00 done, build continues with N.01.
