@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M5.R7 Document https loopback URIs (8e7cb9d)
+- Done: docs/integration.md "Native apps and local development" gains a paragraph: `https` on localhost/127.0.0.1/[::1] is an ordinary https URI (exact match, port included, silent SSO), so dev clients only. Admin client page redirect-URI hint says the same in one sentence. No code change; `internal/rbac/clients.go` already behaved so.
+- Test: `TestAuthorizeLoopback` registers `https://localhost:8443/cb` and checks prompt=none gets a code, and `:9443`/no port hit the error page; letting `withoutLoopbackPort` accept https fails all 6 new subtests.
+- Checks: go vet/test, web build (login 87.18 KB gz), 3 Go modules, `bin/iam` rebuilt, E2E admin + loopback chromium 21/21. Clean start: tree was clean, nothing reset.
+- Next: M5.R99 (security review on the diff since ce2775b, full E2E on all projects, `test/conformance/run.sh`, PR #6 body, then STATUS: DONE).
+
 ### 2026-12-04 M5.R6 CLI writers refuse when the signing keys don't decrypt (28b229b)
 - Done: `checkedWrite` (cmd/iam/admin.go) = `log.Write` that runs `keys.Check` first in the same transaction; `admin create/reenroll` (via `withAudit`, now handing out a `writeFunc`) and `backup` (`backup.started` write) use it → ErrUndecryptable naming `--emergency`, rollback, no audit entry, no copy. `keys rotate` untouched. Runbook: intro says backup/admin refuse too (failing backup job = lost-key sign), step 1/3 reasons reworded, Backups section names the failure message.
 - Surprise: an empty `signing_keys` table passes Check, so a key replaced after `admin create` but before the first `serve` still lets commands write under the new key; the M5.R1 "newest entry verifies" message now names that case (no longer "the daily iam backup"). `TestKeysEmergencyAfterCommandUnderNewKey` rebuilt on it; new `TestCLIWritersRefuseUndecryptableKeys`. Two mutations each caught.
