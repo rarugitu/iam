@@ -55,3 +55,13 @@ Things only the owner can settle. Each entry:
   - C. Keep as is (wording fixed by M3.R2); rely on admins pressing "End sessions".
 - Recommendation: A. It closes the stolen-device path with the least UI.
 - Tasks skipped because of it: none; implement as a new task once §5.2/§5.3 are amended.
+
+## M4.03-followup: after a master-key replacement the audit log never verifies again, and pruning stops for good
+- Date: 2026-12-04
+- What blocks it: spec gap, found while writing the lost-master-key runbook (M4.03) and reproduced with the binary: after `iam keys rotate --emergency` under a new master key, the server logs `audit chain verification failed, pruning skipped` ("entry 1: hash does not match the entry") on every daily run, and the Audit page reports "Verification failed at entry 1 … changed outside iam". §8 says that losing the key means "earlier audit entries can no longer be verified", which suggests later ones should still verify. But nothing marks where the new key's chain starts, so the whole log fails. Prune verifies before it deletes, so the 1-year retention (§5.8) stops too, and `audit_log` grows by about 0.5–1 GB a year. The same happens after a leaked key is replaced. Today the runbook documents this behaviour and points to the slog witness.
+- Options:
+  - A. `iam keys rotate --emergency`, when the newest entry doesn't verify under the current master key, also appends an `audit.rekeyed` anchor (like `audit.pruned`: last seq + stored hash, HMAC under the new key) in the same transaction. Verification and pruning start from the newest anchor. The Audit page then says "entries before N were written under a replaced master key and can't be verified", and pruning later deletes them by age. No new CLI command. Cost: a new audit action and anchor rule in a security-sensitive package. Someone holding the new master key could hide old entries behind an anchor, but they are already the root of trust (§5.2).
+  - B. A separate `iam audit rekey` command does the same. This adds a §8 CLI command, which needs a PRD change.
+  - C. Keep today's behaviour and document it (done in `docs/runbooks.md`). Retention never runs again unless someone edits the database by hand.
+- Recommendation: A. It matches §8's wording, adds no command, and keeps §5.8 retention working.
+- Tasks skipped because of it: none. Implement as a new task (e.g. `M4.R2`) once §5.8/§8 confirm A, with negative tests: an anchor without a valid HMAC, an anchor that isn't the newest, and an emergency rotation with an unchanged key appending no anchor.

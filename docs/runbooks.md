@@ -1,0 +1,429 @@
+# iam operations runbooks
+
+Install notes and the procedures PRD §8 asks for: restore, node failure and lost master key, plus the root of trust (§5.2). Rehearse the restore before 1.0 (§8).
+
+The commands assume:
+
+- release `iam` in namespace `iam`, installed from `deploy/helm/iam`;
+- the master-key Secret is called `iam-master-key`.
+
+With those, the chart creates these objects:
+
+| Object | Name |
+|---|---|
+| StatefulSet, Service, Certificate, IngressRouteTCP | `iam` |
+| Pod | `iam-0` |
+| TLS Secret (written by cert-manager) | `iam-tls` |
+| Database claim, mounted at `/data`; the DB is `/data/iam.db` | `data-iam-0` |
+| Backup claim, mounted at `/backup` by the backup job; the copy is `/backup/iam.db` | `backup-iam-0` |
+| Backup CronJob | `iam-backup` |
+
+A release whose name contains `iam` (e.g. `iam-prod`) uses that name as the base for every object. Any other release name, say `auth`, gets the base name `auth-iam` (pod `auth-iam-0`, claim `data-auth-iam-0`, and so on).
+
+The image is distroless: it has no shell, and the binary is `/iam`. CLI commands run inside the pod with `kubectl exec`. The pod's environment already holds `IAM_ISSUER`, `IAM_DB` and `IAM_MASTER_KEY_FILE`, so the commands need no flags. Each CLI command is audited, and its audit witness JSON goes to your terminal on stderr. The server's log repeats those entries within a few seconds.
+
+## Install
+
+### Before you start
+
+- Kubernetes with Helm 4, cert-manager and Traefik. The chart needs the Traefik CRDs (`traefik.io/v1alpha1`) and the cert-manager CRDs.
+- A cert-manager `ClusterIssuer` or `Issuer` that can issue a certificate for the issuer host.
+- **A dedicated issuer host**, e.g. `iam.example.com`, with DNS pointing at Traefik. The host is permanent: it is the passkey RP ID, so changing it later makes every passkey useless and every user must re-enroll. Serve nothing else on this host: iam's `__Host-` cookies are sent to every path on it (§8).
+- Every browser app that renews silently must share the issuer's registrable domain (e.g. `app.example.com`). Apps on other domains renew with a full-page redirect or a backend-for-frontend (§8).
+- Two storage classes, both with `volumeBindingMode: WaitForFirstConsumer`:
+  - for the database: block storage, never NFS (SQLite WAL is unsafe on NFS);
+  - for backups: encrypted at rest (§8).
+- The release image digest (`sha256:…`). The chart takes digests only, not tags.
+
+### Steps
+
+1. Create the namespace and the master key. The key is 32 random bytes, base64-encoded (§6):
+
+   ```bash
+   kubectl create namespace iam
+   umask 077
+   head -c 32 /dev/urandom | base64 > master.key
+   kubectl -n iam create secret generic iam-master-key --from-file=master-key=master.key
+   ```
+
+   Store `master.key` somewhere safe, **apart from the database backups** (for example a password manager or an offline safe), then delete the local file. Without the master key nobody can verify the audit log, and iam can't open its signing keys.
+
+2. Write `values-iam.yaml`. Every value here is required:
+
+   ```yaml
+   image:
+     digest: sha256:<release digest>
+   issuerHost: iam.example.com
+   masterKeySecret: iam-master-key
+   certIssuerRef:
+     name: <your issuer>
+     kind: ClusterIssuer   # or Issuer
+   backup:
+     storageClass: <encrypted storage class>
+   ```
+
+   Optional values: `storage.storageClass` (empty means the cluster default), `storage.size` (2Gi), `backup.size` (16Gi), `backup.schedule` (`0 3 * * *`) and `traefikEntryPoint` (`websecure`). Storage classes and sizes can't change after install, because they come from StatefulSet claim templates. To resize later, edit the PVCs.
+
+3. Install, then wait for the certificate and the pod:
+
+   ```bash
+   helm install iam deploy/helm/iam --namespace iam -f values-iam.yaml
+   kubectl -n iam wait --for=condition=Ready certificate/iam --timeout=10m
+   kubectl -n iam rollout status sts/iam --timeout=10m
+   curl -fsS https://iam.example.com/readyz
+   ```
+
+   `/readyz` answers `ok` once the database is writable and the active signing key is loaded. On first start iam creates its signing key.
+
+4. Create the first admin, then open the printed link in a browser within 24 h and register a passkey:
+
+   ```bash
+   kubectl -n iam exec iam-0 -- /iam admin create <username>
+   ```
+
+   The link (`https://<issuer host>/enroll#<token>`) is on stdout. Treat it as a secret until it is used. After enrolling, sign in at `/admin`. Add a second passkey under "My passkeys": otherwise the CLI below is the only way back in (§6).
+
+5. Restrict the root of trust with namespace RBAC (next section).
+
+### Upgrade
+
+A new version may migrate the schema, and migrations are forward-only: an older binary refuses a newer database ("database schema version N is newer than this binary"). In that case, going back means restoring the pre-upgrade backup. There is only one on-cluster copy (see [Backups](#backups)), and the next scheduled run, made by the new version, would replace it. So suspend the backup CronJob, take a manual backup, and upgrade:
+
+```bash
+kubectl -n iam patch cronjob iam-backup -p '{"spec":{"suspend":true}}'
+# then the manual backup from "Backups" below
+# set image.digest to the new digest in values-iam.yaml, then:
+helm upgrade iam deploy/helm/iam --namespace iam -f values-iam.yaml
+kubectl -n iam rollout status sts/iam --timeout=10m
+```
+
+The one replica restarts, which causes a few seconds of downtime. iam drains in-flight requests on SIGTERM. Sessions and passkeys survive the restart. Sign-ins and authorization requests that are in progress are lost, and users retry them.
+
+Once the new version works, resume backups. `helm upgrade` may already have cleared `suspend`; check the SUSPEND column:
+
+```bash
+kubectl -n iam patch cronjob iam-backup -p '{"spec":{"suspend":false}}'
+kubectl -n iam get cronjob iam-backup
+```
+
+To go back instead, scale to 0 and follow [Restore](#restore) steps 1–4 with the pre-upgrade copy. Then, in place of step 5, start the old version with `helm rollback iam --namespace iam` (or `helm upgrade` with the old digest). Scaling up with the new digest would migrate the restored database again. Then check that `kubectl -n iam get sts iam -o wide` shows the old image with 1 replica; if it still shows 0, scale to 1.
+
+### Uninstall
+
+`helm uninstall iam -n iam` keeps both claims (`data-iam-0`, `backup-iam-0`) and the master-key Secret. Delete those by hand only after copying the data elsewhere.
+
+## Root of trust
+
+Whoever can run the binary against the data controls iam (§5.2). They can create an admin (`iam admin create`), read every table, and with the master key forge audit entries. On Kubernetes, that power comes from any of these:
+
+- `pods/exec`, `pods/attach` or `pods/ephemeralcontainers` (`kubectl debug`) in namespace `iam`, and cluster-wide `nodes/proxy`, which reaches the kubelet's exec API;
+- creating or changing workloads in `iam` (pods, jobs, cronjobs, deployments, the StatefulSet): any pod there can mount `data-iam-0` and `iam-master-key`;
+- reading the Secret `iam-master-key` (`get`, `list` or `watch` on secrets);
+- changing RBAC in `iam` (roles and rolebindings, the `bind` and `escalate` verbs) or `impersonate`, which grant any of the above;
+- the volumes behind `data-iam-0` and `backup-iam-0`, their snapshots, and copies made by the cluster's backup tooling;
+- etcd, its snapshots and the control-plane nodes, where the Secret is stored (unencrypted unless the cluster encrypts Secrets at rest);
+- root on the node that runs `iam-0`, and cluster-admin;
+- off-cluster copies: the backed-up master key, and database copies such as `iam-backup.db` below.
+
+Grant these only to the people who operate iam: bind namespace roles to them, and to nobody else. Keep the master key out of the backups that hold the database: exclude Secret `iam-master-key` from namespace backups, or store those backups under separate access (§8).
+
+To review one user, list everything they may do in the namespace, and look for the verbs above. For a group, add `--as-group=<group>`, for example `--as=probe --as-group=<group>`:
+
+```bash
+kubectl -n iam auth can-i --list --as=<user>
+```
+
+Every CLI action is audited with actor `cli` (§5.8), and iam's container log repeats the entry. The audit log can't show reads of the database, the volumes or the Secret.
+
+### Admin locked out (sole admin lost every passkey)
+
+```bash
+kubectl -n iam exec iam-0 -- /iam admin reenroll <username>
+```
+
+The command prints a link. For an active user it is a re-enroll link, valid 1 h: using it deletes the user's old passkeys and sessions and stores the new passkey (§5.2). A user who never enrolled gets a fresh 24 h enrollment link instead. Either way, the user's earlier unused link stops working. A disabled user gets no link. If no admin can sign in at all, create a new one with `iam admin create <new-username>`.
+
+## Backups
+
+The CronJob `iam-backup` runs `/iam backup /backup/iam.db` daily (`backup.schedule`). It runs on iam's node, because the database volume is ReadWriteOnce. The copy is made with `VACUUM INTO` while the server runs, and it is a single self-contained SQLite file (no `-wal`). Each run is audited as `backup.started` (the copy contains this entry) and `backup.written`.
+
+**Today only one copy exists.** Each run replaces `/backup/iam.db`. The replace is atomic, so a failed run keeps the previous copy. Keeping 14 dated copies is an open decision (BLOCKED.md, M4.02). Until then, the cluster's backup tooling must copy the backup volume, or snapshot it daily, and keep 14 days (§8, §12.1). Getting copies off the cluster is that tooling's job in any case (§8).
+
+Back up on demand, e.g. before an upgrade. A manual run also replaces the one copy. It ignores the CronJob's `concurrencyPolicy`, so first make sure no backup job is active (`kubectl -n iam get jobs`, COMPLETIONS `0/1`): two runs would write the same temporary file. If the job fails, `wait` runs until its timeout, and `kubectl logs` shows why:
+
+```bash
+kubectl -n iam get jobs
+kubectl -n iam create job --from=cronjob/iam-backup iam-backup-manual
+kubectl -n iam wait --for=condition=Complete job/iam-backup-manual --timeout=30m
+kubectl -n iam logs job/iam-backup-manual      # "backup written to /backup/iam.db" plus the audit JSON
+kubectl -n iam delete job iam-backup-manual
+```
+
+Check that backups run: `kubectl -n iam get cronjob iam-backup` (LAST SCHEDULE) and `kubectl -n iam get jobs`.
+
+To copy the latest backup to your machine, use a helper pod that mounts the backup claim read-only. The StatefulSet attaches both of its claims to `iam-0`'s node, so the helper must run there too (pod affinity). It needs a shell and `tar` for `kubectl cp`, so it uses Alpine, pinned by digest:
+
+```bash
+kubectl -n iam apply -f - <<'EOF'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: iam-backup-copy
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile: {type: RuntimeDefault}
+  affinity:
+    podAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels: {app.kubernetes.io/instance: iam, app.kubernetes.io/component: server}
+  containers:
+    - name: shell
+      image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+      command: ["sleep", "3600"]
+      securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
+      volumeMounts:
+        - {name: backup, mountPath: /backup, readOnly: true}
+  volumes:
+    - name: backup
+      persistentVolumeClaim: {claimName: backup-iam-0, readOnly: true}
+EOF
+kubectl -n iam wait --for=condition=Ready pod/iam-backup-copy --timeout=5m
+umask 077   # kubectl cp doesn't keep the copy's 0600 mode
+kubectl -n iam cp iam-backup-copy:/backup/iam.db ./iam-backup.db
+kubectl -n iam delete pod iam-backup-copy
+```
+
+The file holds every user, passkey public key, session hash and audit entry, and the signing keys sealed with the master key. Keep it on encrypted storage, apart from the master key.
+
+## Restore
+
+Restore when the database is lost or corrupt (iam fails to start, or logs SQLite errors), or to undo damage. Target: back within 15 min (§12.1). The steps follow §8: scale to 0, replace the DB file, delete its `-wal` and `-shm` files, scale back to 1. The old files are moved aside, not deleted, so you can undo the restore.
+
+A backup only opens with the master key that was current when the backup was made. If the master key was replaced since then, use the old key, or follow [Lost master key](#lost-master-key) after the restore.
+
+1. Stop iam, and wait for any running backup job to finish:
+
+   ```bash
+   kubectl -n iam scale sts/iam --replicas=0
+   kubectl -n iam wait --for=delete pod/iam-0 --timeout=2m
+   kubectl -n iam get pods -l app.kubernetes.io/component=backup    # none Running
+   ```
+
+2. Start a helper pod that mounts both claims. iam's image has no shell, so the helper uses Alpine and runs as iam's user (65532), which keeps file ownership right:
+
+   ```bash
+   kubectl -n iam apply -f - <<'EOF'
+   apiVersion: v1
+   kind: Pod
+   metadata:
+     name: iam-restore
+   spec:
+     restartPolicy: Never
+     automountServiceAccountToken: false
+     securityContext:
+       runAsNonRoot: true
+       runAsUser: 65532
+       runAsGroup: 65532
+       fsGroup: 65532
+       fsGroupChangePolicy: OnRootMismatch
+       seccompProfile: {type: RuntimeDefault}
+     containers:
+       - name: shell
+         image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+         command: ["sleep", "3600"]
+         securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
+         volumeMounts:
+           - {name: data, mountPath: /data}
+           - {name: backup, mountPath: /backup, readOnly: true}
+     volumes:
+       - name: data
+         persistentVolumeClaim: {claimName: data-iam-0}
+       - name: backup
+         persistentVolumeClaim: {claimName: backup-iam-0, readOnly: true}
+   EOF
+   kubectl -n iam wait --for=condition=Ready pod/iam-restore --timeout=5m
+   kubectl -n iam exec iam-restore -- ls -l --full-time /data /backup
+   ```
+
+   When you restore to undo damage, check the time of `/backup/iam.db`: a copy made after the damage contains it.
+
+3. Put the backup in place as `/data/iam.db.new`. Use the on-cluster copy:
+
+   ```bash
+   kubectl -n iam exec iam-restore -- cp /backup/iam.db /data/iam.db.new
+   ```
+
+   or a copy from elsewhere, for example one from the cluster's backup tooling or from [Backups](#backups):
+
+   ```bash
+   kubectl -n iam cp ./iam-backup.db iam-restore:/data/iam.db.new
+   ```
+
+   Restore only files written by `iam backup` (`/backup/iam.db`, or copies of the backup volume). A snapshot of the database volume `data-iam-0` holds a live WAL database: `iam.db` alone misses the transactions still in `iam.db-wal`. To use one, restore the whole volume instead of following these steps.
+
+4. Move the current database and its `-wal` and `-shm` files aside, then swap the backup in. A stale `-wal` file next to a replaced database corrupts it, so none may remain:
+
+   ```bash
+   kubectl -n iam exec iam-restore -- sh -euc '
+     old=/data/before-restore-$(date -u +%Y%m%dT%H%M%SZ)
+     mkdir "$old"
+     for f in /data/iam.db /data/iam.db-wal /data/iam.db-shm; do
+       if [ -e "$f" ]; then mv "$f" "$old/"; fi
+     done
+     mv /data/iam.db.new /data/iam.db
+     ls -l /data "$old"'
+   ```
+
+5. Remove the helper and start iam:
+
+   ```bash
+   kubectl -n iam delete pod iam-restore
+   kubectl -n iam scale sts/iam --replicas=1
+   kubectl -n iam rollout status sts/iam --timeout=10m
+   curl -fsS https://iam.example.com/readyz
+   ```
+
+   If the pod doesn't become ready, look at `kubectl -n iam logs iam-0`. "signing keys can't be decrypted with this master key" means the backup was made under another master key.
+
+6. Check the result:
+   - Sign in at `/admin`.
+   - On the Audit log page, chain verification says "Verified". The newest entries are the backup's own `backup.started` and anything iam has written since it started.
+   - Once everything works, delete the `before-restore-*` directory, using the helper pod again.
+
+7. Reconcile what the backup doesn't have. Everything after the backup's `backup.started` entry is gone from the database, but iam's log witness in the cluster's log pipeline still holds it: search for `"msg":"audit"` lines with a higher `seq`, written before the restore. After the restore, iam reuses those sequence numbers for new entries, so tell the two apart by time. Then act on what you find:
+   - `user.disabled`, `user.deleted`, `role.revoked`, `passkey.removed` and `session.ended` are undone, and the restore brings back the sessions they ended. Repeat these changes in the admin UI, and use "End sessions" for the affected users.
+   - A `key.deleted` entry with `reason=emergency` means a compromised signing key is back: run `kubectl -n iam exec iam-0 -- /iam keys rotate --emergency` again.
+   - Users created or re-enrolled since the backup need new links, and passkeys added since then are gone: users sign in with another passkey or get a re-enroll link. Clients, redirect URIs and roles changed since the backup must be changed again.
+   - Signing keys created after the backup are gone. Tokens they signed fail to verify, and apps get new ones at their next renewal (≤ 10 min).
+
+## Node failure
+
+After a node failure the StatefulSet pod stays down: Kubernetes won't start `iam-0` elsewhere until it knows the old one is gone, because two copies writing one SQLite file would corrupt it (§8). Target: back within 15 min (§12.1).
+
+1. Confirm the symptoms. iam's node is `NotReady`. For about 5 minutes (the default not-ready toleration), `iam-0` can still show `Running` on that node, and only then turns `Terminating`. Act on the node's status, not the pod's, or the 15 minutes run out:
+
+   ```bash
+   kubectl -n iam get pod iam-0 -o wide
+   kubectl get nodes
+   ```
+
+2. **Make sure the node is really down**: powered off, terminated in the cloud console, or unreachable and fenced. Don't continue while the old pod might still be running and writing, for example on a node that only lost its connection to the control plane.
+
+3. Tell Kubernetes the node is gone. The out-of-service taint (Kubernetes 1.28 and later) deletes the node's pods and detaches their volumes at once:
+
+   ```bash
+   kubectl taint nodes <node> node.kubernetes.io/out-of-service=nodeshutdown:NoExecute
+   ```
+
+   Without the taint, force-delete the pod instead. Its volumes (`data-iam-0`, and `backup-iam-0`, which the StatefulSet attaches to the pod too) may then stay attached to the dead node for several minutes, and `kubectl get volumeattachments` shows them until they are detached:
+
+   ```bash
+   kubectl -n iam delete pod iam-0 --force --grace-period=0
+   ```
+
+4. Watch iam come back on another node (Ctrl-C once it is `Running` and ready), then check it:
+
+   ```bash
+   kubectl -n iam get pod iam-0 -o wide -w
+   curl -fsS https://iam.example.com/readyz
+   ```
+
+   If `iam-0` stays `Pending` with a volume node affinity conflict, the volume is zonal and no healthy node is left in its zone. Add a node in that zone. If the zone is lost, [restore](#restore) a copy from outside the cluster, because the backup claim sits in the same zone as the database. First get new, empty volumes: scale to 0, delete both claims (`kubectl -n iam delete pvc data-iam-0 backup-iam-0`), and scale to 1. iam starts on an empty database, which has no users. Then restore into it from step 1.
+
+5. Later, once the node is repaired or deleted, remove the taint:
+
+   ```bash
+   kubectl taint nodes <node> node.kubernetes.io/out-of-service=nodeshutdown:NoExecute-
+   ```
+
+Sessions and passkeys survive: they are in the database. Sign-ins and authorization requests that were in progress are lost (they are held in memory), and users retry them. Apps retry silent renewal before signing users out (§8).
+
+## Lost master key
+
+Use this when the master key is lost, or when it leaked: anyone holding it can open the signing keys and forge audit entries (§5.8, §6). If the key is lost, iam refuses to start: the pod restarts again and again, and its log says "signing keys can't be decrypted with this master key; if the master key was lost or replaced, run `iam keys rotate --emergency`". If the Secret itself is gone, the pod stays in `ContainerCreating`.
+
+What is lost (§8): the signing keys, so tokens in flight stop verifying, and verification of the audit entries written so far. Users, passkeys, sessions, clients and roles are not encrypted, and they stay.
+
+1. Stop iam. A server still running with the old key couldn't open keys sealed with the new one:
+
+   ```bash
+   kubectl -n iam scale sts/iam --replicas=0
+   kubectl -n iam wait --for=delete pod/iam-0 --timeout=2m
+   ```
+
+2. Create a new key and replace the Secret, then back the new key up as in [Install](#install). The commands delete and recreate the Secret rather than `kubectl apply` it, because `apply` would keep a copy of the key in the `last-applied-configuration` annotation:
+
+   ```bash
+   umask 077
+   head -c 32 /dev/urandom | base64 > master.key
+   kubectl -n iam delete secret iam-master-key --ignore-not-found
+   kubectl -n iam create secret generic iam-master-key --from-file=master-key=master.key
+   ```
+
+3. Run `iam keys rotate --emergency` once, in a pod with iam's image, the database and the new key. The command deletes every signing key and creates one that signs at once:
+
+   ```bash
+   IMAGE=$(kubectl -n iam get sts iam -o jsonpath='{.spec.template.spec.containers[0].image}')
+   kubectl -n iam apply -f - <<EOF
+   apiVersion: v1
+   kind: Pod
+   metadata:
+     name: iam-rekey
+   spec:
+     restartPolicy: Never
+     automountServiceAccountToken: false
+     enableServiceLinks: false
+     securityContext:
+       runAsNonRoot: true
+       runAsUser: 65532
+       runAsGroup: 65532
+       fsGroup: 65532
+       fsGroupChangePolicy: OnRootMismatch
+       seccompProfile: {type: RuntimeDefault}
+     containers:
+       - name: iam
+         image: ${IMAGE}
+         command: ["/iam", "keys", "rotate", "--emergency"]
+         env:
+           - {name: IAM_DB, value: /data/iam.db}
+           - {name: IAM_MASTER_KEY_FILE, value: /etc/iam/master-key/master-key}
+         securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
+         volumeMounts:
+           - {name: data, mountPath: /data}
+           - {name: master-key, mountPath: /etc/iam/master-key, readOnly: true}
+     volumes:
+       - name: data
+         persistentVolumeClaim: {claimName: data-iam-0}
+       - name: master-key
+         secret:
+           secretName: iam-master-key
+           defaultMode: 0440
+           items: [{key: master-key, path: master-key}]
+   EOF
+   kubectl -n iam wait --for=jsonpath='{.status.phase}'=Succeeded pod/iam-rekey --timeout=5m
+   kubectl -n iam logs iam-rekey
+   kubectl -n iam delete pod iam-rekey
+   ```
+
+   The log shows "removed N signing keys…" and "signing key <kid> published, signs from <time>", plus the audit JSON (`key.deleted` for each old key, then `key.created` with `reason=emergency removed=N`). Write down the `seq` of `key.created`: entries before it were written under the old key. If the pod ends `Failed`, read its log before you retry.
+
+4. Start iam:
+
+   ```bash
+   kubectl -n iam scale sts/iam --replicas=1
+   kubectl -n iam rollout status sts/iam --timeout=10m
+   curl -fsS https://iam.example.com/readyz
+   ```
+
+Afterwards:
+
+- Apps fetch the new key from `/jwks.json` when they meet its `kid`. Tokens signed by the old keys fail, and apps get new ones through silent renewal, because the iam session still exists.
+- **The audit log can no longer be verified.** The entries before the rotation fail under the new key, so the Audit log page reports "Verification failed at entry …" (the first entry, or the newest `audit.pruned` entry). Today it keeps reporting that for later entries too. Pruning verifies the chain first, so it stops as well: iam logs "audit chain verification failed, pruning skipped" daily, and the log grows past one year. This is an open item in BLOCKED.md (M4.03-followup). Until it is settled, the cluster log pipeline's witness copy is the record for entries after the rotation.
+- Backups made before the rotation hold signing keys sealed with the old key. Restoring one needs the old key, or this procedure again.
