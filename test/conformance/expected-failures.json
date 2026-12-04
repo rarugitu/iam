@@ -2,10 +2,10 @@
   {
     "test-name": "oidcc-codereuse-30seconds",
     "variant": "*",
-    "configuration-filename": "iam.json",
+    "configuration-filename": "*/iam.json",
     "current-block": "Testing if access token was revoked after authorization code reuse (the AS 'should' have revoked the access token)",
     "condition": "EnsureHttpStatusCodeIs4xx",
     "expected-result": "warning",
-    "comment": "PRD §3, §9: iam has no token revocation, so tokens from a reused code stay valid until they expire (10 min). RFC 6749 §4.1.2 only says SHOULD. Block and condition copied from the suite's .gitlab-ci/expected-failures-oidcc.json at the SUITE_VERSION tag; confirm against the first run (M2.12)."
+    "comment": "PRD §3, §9: iam has no token revocation, so tokens from a reused code stay valid until they expire (10 min). RFC 6749 §4.1.2 only says SHOULD. Block and condition confirmed by the first full run (M2.12a). configuration-filename is a pattern because run.sh passes the runner an absolute path."
   }
 ]

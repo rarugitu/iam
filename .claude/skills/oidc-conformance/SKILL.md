@@ -42,7 +42,7 @@ Behaviour:
 - Userinfo: Bearer header on GET or POST, **and** `access_token` in a POST form body (RFC 6750 §2.2). Reject ID tokens (`typ` must be `at+jwt`).
 - JWKS: every key has a distinct `kid`. RSA keys must be ≥ 2048 bits.
 - Key rotation: plain `iam keys rotate` publishes a *next* key at once and keeps the active one, which is what `oidcc-server-rotate-keys` checks. Don't use `--emergency` here: it drops the old key and the test warns. The running server must see the new key without a restart (no caches, §7).
-- Redirect URIs match exactly, including a registered query string (`oidcc-redirect-uri-query-OK`).
+- Redirect URIs match exactly, including a registered query string. (`oidcc-redirect-uri-query-OK` is not in `oidcc-test-plan` with `client_registration=static_client` at release-v5.3.5; only `oidcc-redirect-uri-query-added` runs, and it expects the error page.)
 
 ## Topology
 
@@ -86,8 +86,7 @@ web/e2e/conformance-driver.mjs            Playwright driver
 ```
 
 Register `conformance-1` and `conformance-2` through the admin API, with these redirect URIs:
-- `https://localhost.emobix.co.uk:8443/test/a/iam/callback`;
-- the query variant from `oidcc-redirect-uri-query-OK`.
+- `https://localhost.emobix.co.uk:8443/test/a/iam/callback` (the only one the static-client plan needs at release-v5.3.5).
 
 Copy the exact strings from the first run's logs; never guess them.
 
