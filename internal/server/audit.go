@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -34,6 +35,10 @@ func pruneAudit(ctx context.Context, log *audit.Log, s *store.Store, every time.
 			case n > 0:
 				logger.Info("audit entries pruned", "count", n)
 			}
+			// Hand the garbage of reading every entry back to the OS now
+			// rather than leaving it to the background scavenger: an idle
+			// server sits on it otherwise (PRD §9 idle RAM).
+			debug.FreeOSMemory()
 			select {
 			case <-done:
 				return

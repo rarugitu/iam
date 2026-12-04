@@ -24,10 +24,19 @@ import (
 // command serialise their writes on the file lock (waiting up to
 // busy_timeout) instead of failing with SQLITE_BUSY on a lock upgrade or
 // forking the audit chain (PRD §5.8, §12).
+//
+// cache_size(-1024) caps the page cache at 1 MiB, half SQLite's default,
+// for the idle-RAM gate (PRD §9). Reading a year of audit entries (the
+// daily full verification, §5.8) fills the cache, and the driver's
+// allocator keeps freed pages resident for reuse, so the cap bounds what
+// an idle server holds after it (~2 MiB less on a §9-scale DB). The
+// working set of ordinary requests at §9 scale is smaller, and a miss is
+// a read from the OS page cache.
 const dsnOptions = "?_pragma=foreign_keys(1)" +
 	"&_pragma=journal_mode(WAL)" +
 	"&_pragma=busy_timeout(5000)" +
 	"&_pragma=temp_store(MEMORY)" +
+	"&_pragma=cache_size(-1024)" +
 	"&_txlock=immediate"
 
 //go:embed all:migrations

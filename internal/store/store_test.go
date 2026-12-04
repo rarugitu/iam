@@ -79,7 +79,8 @@ func TestPragmas(t *testing.T) {
 		{"foreign_keys", "1"},
 		{"journal_mode", "wal"},
 		{"busy_timeout", "5000"},
-		{"temp_store", "2"}, // MEMORY
+		{"temp_store", "2"},     // MEMORY
+		{"cache_size", "-1024"}, // KiB: idle RSS after a full audit verification (PRD §9)
 	}
 	for _, tc := range tests {
 		t.Run(tc.pragma, func(t *testing.T) {
