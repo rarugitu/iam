@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M2.02b Admin API: clients, redirect URIs, roles, assignments (7ca9487)
+- Done: `internal/api/admin_clients.go`. Routes: `GET|POST /api/admin/clients` (create → 201 `{client}`), `DELETE …/clients/{client}`, `POST|DELETE …/{client}/redirect_uris` and `…/post_logout_redirect_uris` (add body `{uri}`; **remove takes `?uri=<exact>`**, so M3.03's UI must use `URLSearchParams`/`encodeURIComponent`), `POST …/{client}/roles {name}`, `PUT|DELETE …/roles/{role}` (rename body `{name}`), `PUT|DELETE /api/admin/users/{sub}/roles/{client}/{role}` (grant is idempotent, body ignored). Changes answer 204. `GET /api/admin/users/{sub}` gains `roles:[{client_id, role}]`. The list includes `iam` (roles `["admin"]`); the UI must hide the URI/role editing for it (the API answers 409 `msgBuiltIn`).
+- `rbac.ListClients(ctx, *sql.Tx)` → `[]Client{ID, RedirectURIs, PostLogoutRedirectURIs, Roles}` and `rbac.UserRoles(ctx, *sql.Tx, sub)` → `[]Assignment` (sorted, never nil). `AddURI(kind)`/`RemoveURI(kind)` are factories returning `AdminHandler`; server.go now imports rbac for the kinds.
+- Tests: `internal/api/admin_clients_test.go` (near-miss URIs on add and remove, iam refusals, last admin revoking own admin, non-admin snapshot via the new `e.dumpRows(queries...)`/`auditHead` helpers in enroll_test.go). `TestAdminClientRoutesWiring` (server_test.go) runs a real mux round trip with a seeded admin session, so a wrong `{name}` in a pattern fails. Mutation checks (wrong kind on a route, last-admin check removed) fail the tests.
+- Next: M2.03 Signing keys (see the M1.R4 note for the /readyz hook).
+
 ### 2026-12-04 M1.R4 Cheap /readyz (1997b16)
 - Done: `internal/server/ready.go`: `readiness` (`newReadiness(check, now, logger)`, an `http.Handler`) runs `check` at most once per `readyInterval` (5 s); concurrent callers wait on its mutex and share the result, 503s included. The check ctx is detached from the request (`WithoutCancel` + `readyTimeout` 2 s). "not ready" is logged once per check, not per request. The old `readyz` func in server.go is gone.
 - M2.03: add the active-key check by passing a combined `func(ctx) error` (CheckWritable, then active key) to `newReadiness` in `routes`; keep the 503 body generic or extend it. Note: a /readyz can lag a fixed DB or a new key by up to 5 s.
