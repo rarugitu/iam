@@ -4,6 +4,7 @@
 // (internal/oidc); these prove the browser path end to end.
 import {
   appRedirect,
+  appSignIn,
   authorizeURL,
   callback,
   codeFlow,
@@ -38,7 +39,7 @@ test("code flow: code, state and iss; /token with the verifier; signed tokens wi
   const { verifier, challenge } = pkce();
   await page.goto(authorizeURL(client, challenge));
   await expect(page).toHaveURL(/\/login\?request=[\w-]{43}$/);
-  const landed = await appRedirect(page, () => page.getByRole("button", { name: "Sign in with a passkey" }).click());
+  const landed = await appRedirect(page, () => appSignIn(page));
   expect(`${landed.origin}${landed.pathname}`).toBe(callback);
   const params = landed.searchParams;
   expect([...params.keys()].sort()).toEqual(["code", "iss", "state"]);
@@ -299,7 +300,7 @@ test.describe("cross-site POST /authorize", () => {
       [tab2, second, "st-tab2"],
     ] as const) {
       await tab.reload();
-      const landed = await appRedirect(tab, () => tab.getByRole("button", { name: "Sign in with a passkey" }).click());
+      const landed = await appRedirect(tab, () => appSignIn(tab));
       await tab.close();
       expect(`${landed.origin}${landed.pathname}`).toBe(callback);
       expect(landed.searchParams.get("state")).toBe(state);

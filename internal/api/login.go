@@ -39,8 +39,11 @@ type loginFinishRequest struct {
 
 type loginFinishResponse struct {
 	// Redirect is where the browser goes next: the app's redirect URI
-	// with a code, or iam's error page.
-	Redirect string `json:"redirect"`
+	// with a code, or iam's error page. Empty when Nudge is set.
+	Redirect string `json:"redirect,omitempty"`
+	// Nudge says the user has a single passkey: the login page offers to
+	// add a second one, then calls /api/login/continue (PRD §5.2).
+	Nudge bool `json:"nudge,omitempty"`
 }
 
 // LoginBegin handles POST /api/login/begin (PRD §5.2): it starts a
@@ -62,7 +65,11 @@ func (a *API) LoginBegin(w http.ResponseWriter, r *http.Request) {
 // Answers 204 with the session cookie. With a request ID it then resumes
 // that authorization request (PRD §5.4, §7) and answers 200 with
 // loginFinishResponse; a failed login leaves the request pending, so the
-// user can try again. Only the browser that sent the request to
+// user can try again. Users with a single passkey would otherwise go
+// straight back to the app and never see the §5.2 prompt to add another,
+// so for them the request is held instead ({"nudge": true}) and
+// ContinueLogin issues the code once they leave the prompt (PRD §5.2,
+// §12); not for a request with max_age, whose auth_time would age. Only the browser that sent the request to
 // /authorize can resume it (oidc.BrowserCookieName); any other gets the
 // expired-request error page after signing in.
 //
@@ -176,9 +183,41 @@ func (a *API) LoginFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The session's auth_time, to the second (session.Create).
-	loc, err := a.resume(r, req.Request, owner.Sub, time.Unix(now.Unix(), 0))
+	authTime := time.Unix(now.Unix(), 0)
+	resume := a.pending.Resume
+	if len(owner.Credentials) == 1 {
+		resume = a.pending.Hold
+	}
+	loc, err := resume(r, req.Request, owner.Sub, authTime)
 	if err != nil {
 		// Signed in, but no code: the app can start again.
+		a.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, loginFinishResponse{Redirect: loc, Nudge: loc == ""})
+}
+
+type continueLoginRequest struct {
+	// Request is the authorization request the login page held for the
+	// single-passkey nudge.
+	Request string `json:"request"`
+}
+
+// ContinueLogin handles POST /api/login/continue {request} (PRD §5.2,
+// §5.4): the login page calls it when the user leaves the single-passkey
+// nudge, by adding a passkey or by choosing to continue. It finishes the
+// request LoginFinish held for this browser and this session's user, with
+// that login's auth_time, and answers 200 with loginFinishResponse. A
+// request the user didn't just sign in for on the login page gives the
+// expired-request page, so a session alone never answers prompt=login,
+// max_age or id_token_hint.
+func (a *API) ContinueLogin(w http.ResponseWriter, r *http.Request, by audit.Actor) {
+	var req continueLoginRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	loc, err := a.pending.Continue(r, req.Request, by.ID)
+	if err != nil {
 		a.internalError(w, r, err)
 		return
 	}

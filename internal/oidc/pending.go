@@ -60,6 +60,12 @@ type pendingEntry struct {
 	browser [sha256.Size]byte // SHA-256 of the browser cookie's value
 	created time.Time
 	size    int // entrySize, counted in pendingStore.bytes
+
+	// heldFor and authTime are set by hold: the user who signed in on the
+	// login page for this request, and when, while the page shows the
+	// single-passkey nudge (PRD §5.2).
+	heldFor  string
+	authTime time.Time
 }
 
 // entrySize is what an entry for req with ID id counts against
@@ -126,18 +132,68 @@ func (p *pendingStore) add(req authRequest, browser [sha256.Size]byte) string {
 func (p *pendingStore) take(id string, browser [sha256.Size]byte) (authRequest, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	e, ok := p.byID[id]
+	pe, ok := p.find(id, browser)
 	if !ok {
 		return authRequest{}, false
 	}
-	if subtle.ConstantTimeCompare(e.Value.(*pendingEntry).browser[:], browser[:]) != 1 {
-		return authRequest{}, false
-	}
-	pe := p.remove(e)
-	if !p.now().Before(pe.created.Add(PendingTTL)) {
-		return authRequest{}, false
-	}
+	p.remove(p.byID[id])
 	return pe.req, true
+}
+
+// hold records that sub signed in at authTime on the login page opened
+// for the request with the given ID, and keeps the request pending, so the
+// page can show the single-passkey nudge before the code is issued (PRD
+// §5.2). The request then waits PendingTTL from now, as the user is being
+// waited for again, and moves to the back of the eviction order. It
+// reports false where take would, and for a request with max_age: its
+// auth_time must not age while the user reads the nudge, or the app's
+// max_age check could refuse the ID token.
+func (p *pendingStore) hold(id string, browser [sha256.Size]byte, sub string, authTime time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	pe, ok := p.find(id, browser)
+	if !ok || pe.req.MaxAge >= 0 {
+		return false
+	}
+	pe.heldFor, pe.authTime = sub, authTime
+	pe.created = p.now()
+	p.order.MoveToBack(p.byID[id])
+	return true
+}
+
+// takeHeld is take for a request that hold recorded a login for: it also
+// requires that login to be sub's, and returns its auth_time. A request
+// nobody signed in for on the login page, or someone else did, stays
+// pending, and takeHeld reports false: a session alone never satisfies a
+// request that was sent to the login page (prompt=login, max_age,
+// id_token_hint).
+func (p *pendingStore) takeHeld(id string, browser [sha256.Size]byte, sub string) (authRequest, time.Time, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	pe, ok := p.find(id, browser)
+	if !ok || pe.heldFor == "" || pe.heldFor != sub {
+		return authRequest{}, time.Time{}, false
+	}
+	p.remove(p.byID[id])
+	return pe.req, pe.authTime, true
+}
+
+// find returns the live entry with the given ID if it was stored for
+// browser; an expired one is dropped. p.mu must be held.
+func (p *pendingStore) find(id string, browser [sha256.Size]byte) (*pendingEntry, bool) {
+	e, ok := p.byID[id]
+	if !ok {
+		return nil, false
+	}
+	pe := e.Value.(*pendingEntry)
+	if subtle.ConstantTimeCompare(pe.browser[:], browser[:]) != 1 {
+		return nil, false
+	}
+	if !p.now().Before(pe.created.Add(PendingTTL)) {
+		p.remove(e)
+		return nil, false
+	}
+	return pe, true
 }
 
 // remove drops e from the store and returns its entry; p.mu must be held.

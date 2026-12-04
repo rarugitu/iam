@@ -433,3 +433,71 @@ func TestPendingTakeWrongBrowser(t *testing.T) {
 		t.Fatal("own browser can't take it")
 	}
 }
+
+// takeHeld returns a request only after hold recorded a login for it, for
+// the same user and browser; otherwise the request stays pending. hold
+// restarts the request's PendingTTL and refuses requests with max_age.
+func TestPendingHold(t *testing.T) {
+	now := t0
+	p := newPendingStore(func() time.Time { return now })
+	other := sha256.Sum256([]byte("other"))
+	id := p.add(authRequest{ClientID: "app", MaxAge: -1}, anyBrowser)
+	if _, _, ok := p.takeHeld(id, anyBrowser, "alice"); ok {
+		t.Fatal("taken without a login")
+	}
+	if p.hold(id, other, "alice", t0) || p.hold("nope", anyBrowser, "alice", t0) {
+		t.Fatal("held for another browser or an unknown ID")
+	}
+	loginAt := t0.Add(time.Minute)
+	if !p.hold(id, anyBrowser, "alice", loginAt) {
+		t.Fatal("hold failed")
+	}
+	for name, c := range map[string]struct {
+		browser [sha256.Size]byte
+		sub     string
+	}{
+		"other user":    {anyBrowser, "bob"},
+		"other browser": {other, "alice"},
+		"no user":       {anyBrowser, ""},
+	} {
+		if _, _, ok := p.takeHeld(id, c.browser, c.sub); ok {
+			t.Fatalf("%s took it", name)
+		}
+	}
+	if p.len() != 1 {
+		t.Fatalf("len = %d: a refused takeHeld must leave the request", p.len())
+	}
+	req, at, ok := p.takeHeld(id, anyBrowser, "alice")
+	if !ok || req.ClientID != "app" || !at.Equal(loginAt) {
+		t.Fatalf("takeHeld = %v %v %v", req, at, ok)
+	}
+	if _, _, ok := p.takeHeld(id, anyBrowser, "alice"); ok {
+		t.Fatal("taken twice")
+	}
+
+	// hold restarts the wait: PendingTTL from the hold, not from add.
+	id = p.add(authRequest{ClientID: "app", MaxAge: -1}, anyBrowser)
+	now = now.Add(PendingTTL - time.Second)
+	p.hold(id, anyBrowser, "alice", now)
+	now = now.Add(PendingTTL - time.Second)
+	if _, _, ok := p.takeHeld(id, anyBrowser, "alice"); !ok {
+		t.Fatal("not taken within PendingTTL of the hold")
+	}
+	id = p.add(authRequest{ClientID: "app", MaxAge: -1}, anyBrowser)
+	p.hold(id, anyBrowser, "alice", now)
+	now = now.Add(PendingTTL)
+	if _, _, ok := p.takeHeld(id, anyBrowser, "alice"); ok {
+		t.Fatal("taken PendingTTL after the hold")
+	}
+
+	// max_age: never held.
+	for _, maxAge := range []int{0, 3600} {
+		id = p.add(authRequest{ClientID: "app", MaxAge: maxAge}, anyBrowser)
+		if p.hold(id, anyBrowser, "alice", now) {
+			t.Fatalf("max_age=%d held", maxAge)
+		}
+		if _, ok := p.take(id, anyBrowser); !ok {
+			t.Fatal("a refused hold must leave the request")
+		}
+	}
+}

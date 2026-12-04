@@ -78,6 +78,16 @@ func redirectOf(t *testing.T, w *httptest.ResponseRecorder) string {
 	return resp.Redirect
 }
 
+// enrolledTwice is enrolled plus a second passkey (on another device), so
+// logins through the login page resume at once, without the
+// single-passkey nudge (nudge_test.go).
+func (e *testEnv) enrolledTwice(name string) (string, *authntest.SoftKey, *browser) {
+	e.t.Helper()
+	sub, k, b := e.enrolled(name)
+	b.addPasskey(authntest.New(e.t, []byte(sub)))
+	return sub, k, b
+}
+
 // codeFor checks that loc is appCB with a code, state st-1 and iss, and
 // returns the stored code's user and auth_time.
 func (e *testEnv) codeFor(loc string) (string, int64) {
@@ -121,7 +131,7 @@ func TestLoginResumesAuthorize(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			e := newTestEnv(t)
 			e.registerApp()
-			alice, k, b := e.enrolled("alice")
+			alice, k, b := e.enrolledTwice("alice")
 			if !c.signedIn {
 				b = e.browser()
 			}
@@ -154,7 +164,7 @@ func TestLoginResumesAuthorize(t *testing.T) {
 func TestLoginResumeFailures(t *testing.T) {
 	e := newTestEnv(t)
 	e.registerApp()
-	alice, k, _ := e.enrolled("alice")
+	alice, k, _ := e.enrolledTwice("alice")
 	b := e.browser()
 	id := b.authorize(nil)
 
@@ -196,8 +206,8 @@ func TestLoginResumeFailures(t *testing.T) {
 func TestLoginResumeOtherBrowser(t *testing.T) {
 	e := newTestEnv(t)
 	e.registerApp()
-	alice, kAlice, _ := e.enrolled("alice")
-	bob, kBob, attacker := e.enrolled("bob")
+	alice, kAlice, _ := e.enrolledTwice("alice")
+	bob, kBob, attacker := e.enrolledTwice("bob")
 	victim := e.browser()
 	id := victim.authorize(nil)
 	if _, ok := victim.cookies[oidc.BrowserCookieName]; !ok {

@@ -167,7 +167,14 @@ async function visit(t, { url, method }) {
       // oidcc-prompt-login and max_age want proof that iam asked again.
       t.shot = await page.screenshot({ fullPage: true });
       await button.click();
-      await page.waitForURL((u) => !(u.origin === issuer && u.pathname === "/login"), { timeout: 30_000 });
+      // A user with one passkey is first asked to add another (PRD §5.2).
+      const onward = page.getByRole("button", { name: "Continue to app" });
+      const away = (u) => !(u.origin === issuer && u.pathname === "/login");
+      await Promise.race([page.waitForURL(away, { timeout: 30_000 }), onward.waitFor({ timeout: 30_000 })]);
+      if (await onward.isVisible()) {
+        await onward.click();
+        await page.waitForURL(away, { timeout: 30_000 });
+      }
       log("signed in");
       continue;
     }

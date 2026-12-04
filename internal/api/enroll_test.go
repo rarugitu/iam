@@ -72,7 +72,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.api = New(testIssuer, s, e.log, c, logger, now, e.op.Resume, e.op.PostLogoutRedirect)
+	e.api = New(testIssuer, s, e.log, c, logger, now, Pending{Resume: e.op.Resume, Hold: e.op.Hold, Continue: e.op.Continue}, e.op.PostLogoutRedirect)
 	t.Cleanup(func() {
 		// PRD §6: logs never contain link tokens or session IDs.
 		for _, tok := range e.tokens {

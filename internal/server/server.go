@@ -94,7 +94,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	ui := api.New(cfg.Issuer, cfg.Store, cfg.Audit, ceremonies, cfg.Logger, time.Now, op.Resume, op.PostLogoutRedirect)
+	ui := api.New(cfg.Issuer, cfg.Store, cfg.Audit, ceremonies, cfg.Logger, time.Now, api.Pending{Resume: op.Resume, Hold: op.Hold, Continue: op.Continue}, op.PostLogoutRedirect)
 	dist, err := fs.Sub(web.Dist, "dist")
 	if err != nil {
 		return fmt.Errorf("server: %w", err)
@@ -185,6 +185,8 @@ func routes(s *store.Store, k *keys.Keys, logger *slog.Logger, ui *api.API, op *
 	// My passkeys (PRD §5.2, §5.7): every handler is an api.SelfHandler,
 	// registered only through ui.SignedIn, which requires a live session.
 	self := func(pattern string, h api.SelfHandler) { apiMux.HandleFunc(pattern, ui.SignedIn(h)) }
+	// The login page's single-passkey nudge hands back to the app here.
+	self("POST /api/login/continue", ui.ContinueLogin)
 	self("GET /api/passkeys", ui.MyPasskeys)
 	self("POST /api/passkeys/begin", ui.AddPasskeyBegin)
 	self("POST /api/passkeys/finish", ui.AddPasskeyFinish)

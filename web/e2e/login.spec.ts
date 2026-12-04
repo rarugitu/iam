@@ -1,6 +1,7 @@
 // Usernameless passkey login (PRD §5.2) and the session cookie (PRD §5.3).
 import {
   appRedirect,
+  appSignIn,
   authorizeURL,
   callback,
   codeFlow,
@@ -149,10 +150,87 @@ test("a leaked login page URL can't finish the request in another browser", asyn
   await other.close();
 
   // The request is still pending here.
-  const landed = await appRedirect(tab, () => tab.getByRole("button", { name: "Sign in with a passkey" }).click());
+  const landed = await appRedirect(tab, () => appSignIn(tab));
   expect(`${landed.origin}${landed.pathname}`).toBe(callback);
   expect(landed.searchParams.get("state")).toBe("st-e2e");
   await tab.close();
   const tokens = await exchange(page.request, client, landed.searchParams.get("code")!, verifier);
   expect(tokens.token_type).toBe("Bearer");
+});
+
+// PRD §5.2, §12: a user with one passkey who signs in through /authorize
+// is asked to add a second one before going back to the app, and "Continue
+// to app" then reaches the app with a code. The code waits for the choice.
+// (Requests with max_age skip the prompt: oidc.spec's max_age=0 round trip
+// goes through codeFlow, which expects no prompt for them.)
+test("app login with one passkey: the second-passkey prompt, then Continue reaches the app", async ({
+  page,
+  context,
+  admin,
+}) => {
+  expect(admin).toBeDefined();
+  await signIn(page);
+  const client = await registerApp(page.request);
+  await context.clearCookies();
+
+  const { verifier, challenge } = pkce();
+  const tab = await context.newPage();
+  await tab.goto(authorizeURL(client, challenge));
+  await expect(tab).toHaveURL(/\/login\?request=[\w-]{43}$/);
+  await tab.getByRole("button", { name: "Sign in with a passkey" }).click();
+  const heading = tab.getByRole("heading", { name: "Add a second passkey" });
+  await expect(heading).toBeFocused();
+  await expect(tab.getByText("You have only one passkey")).toBeVisible();
+  await expect(tab).toHaveURL(/\/login\?request=[\w-]{43}$/);
+  await expect(tab.getByRole("button", { name: "Add a second passkey" })).toBeEnabled();
+  expect(await session(context)).toBeDefined(); // signed in already
+
+  const landed = await appRedirect(tab, () => tab.getByRole("button", { name: "Continue to app" }).click());
+  await tab.close();
+  expect(`${landed.origin}${landed.pathname}`).toBe(callback);
+  expect(landed.searchParams.get("state")).toBe("st-e2e");
+  const tokens = await exchange(page.request, client, landed.searchParams.get("code")!, verifier);
+  expect(tokens.token_type).toBe("Bearer");
+});
+
+// Adding the second passkey on the prompt (on "another device") goes on to
+// the app; from then on the user has two passkeys, and an app login goes
+// straight back with no prompt (prompt=login forces the login page).
+test("adding a passkey on the prompt reaches the app; with two passkeys there is no prompt", async ({
+  page,
+  admin,
+  browser,
+}) => {
+  expect(admin).toBeDefined();
+  await signIn(page);
+  const client = await registerApp(page.request);
+
+  const user = await freshContext(browser);
+  const userPage = await user.newPage();
+  await userPage.goto(createUser(uniqueName("nudge")));
+  await userPage.getByRole("button", { name: "Create a passkey" }).click();
+  await expect(userPage.getByRole("heading", { name: "Passkey registered" })).toBeVisible();
+  await user.clearCookies();
+
+  const first = pkce();
+  await userPage.goto(authorizeURL(client, first.challenge));
+  await userPage.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await expect(userPage.getByRole("heading", { name: "Add a second passkey" })).toBeVisible();
+  // Another device: the first passkey leaves the virtual authenticator, or
+  // excludeCredentials rightly refuses.
+  const [old] = await user.credentials.get();
+  await user.credentials.delete(old!.id);
+  let landed = await appRedirect(userPage, () => userPage.getByRole("button", { name: "Add a second passkey" }).click());
+  expect(`${landed.origin}${landed.pathname}`).toBe(callback);
+  await exchange(page.request, client, landed.searchParams.get("code")!, first.verifier);
+  expect(await user.credentials.get()).toHaveLength(1);
+
+  const second = pkce();
+  const tab = await user.newPage();
+  await tab.goto(authorizeURL(client, second.challenge, { prompt: "login" }));
+  await expect(tab).toHaveURL(/\/login\?request=[\w-]{43}$/);
+  landed = await appRedirect(tab, () => tab.getByRole("button", { name: "Sign in with a passkey" }).click());
+  expect(`${landed.origin}${landed.pathname}`).toBe(callback);
+  await exchange(page.request, client, landed.searchParams.get("code")!, second.verifier);
+  await user.close();
 });

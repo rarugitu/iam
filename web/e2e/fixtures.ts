@@ -216,6 +216,19 @@ export async function appRedirect(page: Page, navigate: () => Promise<unknown>):
   return new URL(page.url());
 }
 
+// appSignIn signs in on the login page iam opened for an app
+// (/login?request=<id>). The E2E admins have one passkey, so iam first
+// asks them to add a second one (PRD §5.2); "Continue to app" goes on to
+// the app. Requests with max_age skip that prompt (nudge: false). Use it
+// inside appRedirect.
+export async function appSignIn(page: Page, { nudge = true }: { nudge?: boolean } = {}): Promise<void> {
+  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+  if (nudge) {
+    await expect(page.getByRole("heading", { name: "Add a second passkey" })).toBeVisible();
+    await page.getByRole("button", { name: "Continue to app" }).click();
+  }
+}
+
 // pkce returns a fresh RFC 7636 S256 verifier and its challenge.
 export function pkce(): { verifier: string; challenge: string } {
   const verifier = randomBytes(32).toString("base64url");
@@ -317,7 +330,7 @@ export async function codeFlow(
   if (login) {
     await tab.goto(url);
     await expect(tab).toHaveURL(/\/login\?request=[\w-]{43}$/);
-    landed = await appRedirect(tab, () => tab.getByRole("button", { name: "Sign in with a passkey" }).click());
+    landed = await appRedirect(tab, () => appSignIn(tab, { nudge: extra.max_age === undefined }));
   } else {
     landed = await appRedirect(tab, () => tab.goto(url));
   }

@@ -37,7 +37,6 @@ import (
 // started lands on the error page, not on a code for the attacker's PKCE
 // challenge.
 func (o *OIDC) Resume(r *http.Request, id, sub string, authTime time.Time) (string, error) {
-	ctx := r.Context()
 	browser, ok := browserKey(r)
 	if !ok {
 		return errorPageURL(reasonExpired), nil
@@ -46,6 +45,49 @@ func (o *OIDC) Resume(r *http.Request, id, sub string, authTime time.Time) (stri
 	if !ok {
 		return errorPageURL(reasonExpired), nil
 	}
+	return o.finish(r, req, sub, authTime)
+}
+
+// Hold is Resume for a login whose user has a single passkey (PRD §5.2,
+// §12): instead of issuing a code at once, it records that sub signed in
+// at authTime for the request and leaves it pending for another
+// PendingTTL, so the login page can offer to add a second passkey first.
+// It returns "" when it held the request, and otherwise what Resume
+// returns: a request with max_age is resumed at once, since the time spent
+// on the nudge would age its auth_time, and a gone request gives the
+// expired-request page. Continue then issues the code.
+func (o *OIDC) Hold(r *http.Request, id, sub string, authTime time.Time) (string, error) {
+	browser, ok := browserKey(r)
+	if ok && o.pending.hold(id, browser, sub, authTime) {
+		return "", nil
+	}
+	return o.Resume(r, id, sub, authTime)
+}
+
+// Continue finishes a request that Hold kept pending, once the user leaves
+// the single-passkey nudge. sub is the user of the browser's current
+// session; the code carries the auth_time of the ceremony Hold recorded.
+// A request Hold didn't record a login for, or recorded another user's
+// login for, gives the expired-request page and stays pending: a session
+// alone must never satisfy a request that /authorize sent to the login
+// page, or it would bypass prompt=login, max_age and id_token_hint.
+func (o *OIDC) Continue(r *http.Request, id, sub string) (string, error) {
+	browser, ok := browserKey(r)
+	if !ok {
+		return errorPageURL(reasonExpired), nil
+	}
+	req, authTime, ok := o.pending.takeHeld(id, browser, sub)
+	if !ok {
+		return errorPageURL(reasonExpired), nil
+	}
+	return o.finish(r, req, sub, authTime)
+}
+
+// finish checks that req's client and redirect URI are still registered
+// and returns the app's redirect URI with a new code for sub, or iam's
+// error page when an admin removed either.
+func (o *OIDC) finish(r *http.Request, req authRequest, sub string, authTime time.Time) (string, error) {
+	ctx := r.Context()
 	var known, allowed bool
 	err := o.store.Read(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM clients WHERE client_id = ?)`, req.ClientID).Scan(&known)
