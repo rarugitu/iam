@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M5.R5 Master-key fingerprint on witness lines (ce09c36)
+- Done: `audit.Log.Fingerprint()` = hex(HKDF(master key, info "iam master-key fingerprint v1")[:16]); `emit` adds `master_key_fingerprint` to every witness line (the emitting process's key: `iam serve` catch-up lines for CLI entries show the server's). `--emergency`'s anchor message is now three `audit log:` lines: anchor; "this master key's fingerprint is <fp>; find entry N's witness line … if its master_key_fingerprint is also <fp>, the master key was not replaced … restore a backup instead"; hash/last_hash + "trust only after comparing" (M5.R2 limit kept). Runbook step 3: fingerprint check, then hash check; intro paragraph points at it.
+- Tests: `TestFingerprint` (audit; label pinned), `TestFingerprintIsNotKEK` (keys), witness_test `seen()` asserts the field on every server line, `TestKeysWrongMasterKey` checks old/new fingerprints on witness lines and the printed one. Four mutations each caught.
+- Checks: go vet/test, web build (login 87.19 KB gz). No E2E (no UI/HTTP change). Clean start: tree was clean, nothing reset.
+- Next: M5.R6 CLI writers refuse when the signing keys don't decrypt (`backup`, `admin create/reenroll` run `keys.Check` first; its test changes `TestKeysEmergencyAfterCommandUnderNewKey`'s premise — that backup under a new key now fails — so the M5.R1 "newest entry verifies" message/runbook case may need rewording).
+
 ### 2026-12-04 M5.R4 Future-dated backups don't crowd out real copies (16614da)
 - Done: `pruneBackups` (cmd/iam/backup.go) now returns `(removed, future, err)`; names dated after the run's UTC date are neither counted toward `backupsKept` nor deleted, and are reported as stdout `kept future-dated backup <path> (not counted or deleted; check the node clock)` lines and `future=<names>` in `backup.written` details (after `removed=`). Runbook Backups section says to delete them by hand once the clock is right (they still use volume space).
 - Tests: new `TestBackupDirFutureDated` (13 × `iam-2099-01-DD.db` + 12 real, 3 runs → 14 real, 2099 files untouched); `TestBackupDirKeepsLiveAndNew` reworked (it used to expect future copies to be pruned). Two mutations each fail both tests.
