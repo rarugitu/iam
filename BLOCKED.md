@@ -24,7 +24,7 @@ Things only the owner can settle. Each entry:
   - B. Change the claims: send `preferred_username` only with `profile`, add `acr`, `name` and the other profile claims. That contradicts §5.4/§5.5 and YAGNI, adds data iam doesn't have, and still leaves warning 1 for `roles`, so it can't reach zero warnings without also dropping `roles` from the ID token (§3 "roles claim" is a core feature).
   - C. Keep §11 strict and run the plan without these modules. The runner has no clean way to exclude modules, and it hides real results; not recommended.
 - Recommendation: A. The warnings show deliberate PRD design choices, not protocol bugs. After the PRD change, add the four entries and M2.12b is a single rerun.
-- Tasks skipped because of it: M2.12b. M4.05 (conformance in CI) can be built, but its "same command passes locally" check needs this decision.
+- Tasks skipped because of it: M2.12b and M4.05b. The conformance workflow (M4.05a, `.github/workflows/conformance.yml`, on `workflow_dispatch` and `v*` tags) is built and will fail on these four warnings until this is decided; after A it needs no change.
 
 ## M2.R1: loopback redirect URIs get codes silently through SSO (needs a PRD §5.4 change)
 - Date: 2026-12-04
