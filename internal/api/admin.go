@@ -43,21 +43,14 @@ type AdminHandler func(w http.ResponseWriter, r *http.Request, by audit.Actor)
 func (a *API) Admin(h AdminHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		sess, err := session.Get(ctx, a.store, a.now(), r)
-		if errors.Is(err, session.ErrNoSession) {
-			if _, err := r.Cookie(session.CookieName); err == nil {
-				http.SetCookie(w, session.ClearCookie())
-			}
-			writeError(w, http.StatusUnauthorized, msgSignIn)
-			return
-		}
-		if err != nil {
-			a.internalError(w, r, err)
+		sub, ok := a.signedIn(w, r)
+		if !ok {
 			return
 		}
 		var admin bool
 		if err := a.store.Read(ctx, func(tx *sql.Tx) error {
-			admin, err = rbac.IsAdmin(ctx, tx, sess.UserSub)
+			var err error
+			admin, err = rbac.IsAdmin(ctx, tx, sub)
 			return err
 		}); err != nil {
 			a.internalError(w, r, err)
@@ -67,8 +60,27 @@ func (a *API) Admin(h AdminHandler) http.HandlerFunc {
 			writeError(w, http.StatusForbidden, msgNotAdmin)
 			return
 		}
-		h(w, r, audit.Actor{ID: sess.UserSub, ClientIP: r.RemoteAddr})
+		h(w, r, audit.Actor{ID: sub, ClientIP: r.RemoteAddr})
 	}
+}
+
+// signedIn returns the user of r's live session (an active user; the
+// request counts as activity, PRD §5.3). Otherwise it answers 401, clearing
+// a dead cookie, or 500, and returns false.
+func (a *API) signedIn(w http.ResponseWriter, r *http.Request) (string, bool) {
+	sess, err := session.Get(r.Context(), a.store, a.now(), r)
+	if errors.Is(err, session.ErrNoSession) {
+		if _, err := r.Cookie(session.CookieName); err == nil {
+			http.SetCookie(w, session.ClearCookie())
+		}
+		writeError(w, http.StatusUnauthorized, msgSignIn)
+		return "", false
+	}
+	if err != nil {
+		a.internalError(w, r, err)
+		return "", false
+	}
+	return sess.UserSub, true
 }
 
 // adminError maps an error from rbac, authn or session to a response.

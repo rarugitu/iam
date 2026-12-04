@@ -14,17 +14,17 @@ export class ApiError extends Error {
 
 const fallbackMessage = "Something went wrong. Please try again.";
 
-// post sends body as JSON and returns the decoded JSON response, or
-// undefined for 204. Errors carry the server's {"error": "..."} message,
-// which is written for users. A 401 means the session ended: the browser
-// goes to the login page.
-export async function post<T>(path: string, body: unknown): Promise<T> {
+// request sends a same-origin request, with body as JSON when given, and
+// returns the decoded JSON response, or undefined for 204. Errors carry
+// the server's {"error": "..."} message, which is written for users. A 401
+// means the session ended: the browser goes to the login page.
+export async function request<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      method,
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
       credentials: "same-origin",
     });
   } catch {
@@ -41,6 +41,22 @@ export async function post<T>(path: string, body: unknown): Promise<T> {
     return undefined as T;
   }
   return (await res.json()) as T;
+}
+
+export function get<T>(path: string): Promise<T> {
+  return request<T>("GET", path);
+}
+
+export function post<T>(path: string, body: unknown): Promise<T> {
+  return request<T>("POST", path, body);
+}
+
+export function put<T>(path: string, body: unknown): Promise<T> {
+  return request<T>("PUT", path, body);
+}
+
+export function del<T>(path: string): Promise<T> {
+  return request<T>("DELETE", path);
 }
 
 async function errorMessage(res: Response): Promise<string> {

@@ -96,7 +96,7 @@ func Enroll(ctx context.Context, tx *audit.Tx, clientIP string, now time.Time, t
 			return Link{}, err
 		}
 	}
-	if err := storePasskey(ctx, tx, now, sub, cred, DefaultPasskeyName); err != nil {
+	if _, err := storePasskey(ctx, tx, now, sub, cred, DefaultPasskeyName); err != nil {
 		return Link{}, err
 	}
 	// ConsumeLink refuses disabled users, so this is invited → active
@@ -112,25 +112,27 @@ func Enroll(ctx context.Context, tx *audit.Tx, clientIP string, now time.Time, t
 	return l, nil
 }
 
-// storePasskey inserts a verified credential for sub. It stores what login
-// needs: the COSE public key, the sign counter and the backup-eligible
-// flag (go-webauthn refuses an assertion whose BE flag differs).
-func storePasskey(ctx context.Context, tx *audit.Tx, now time.Time, sub string, cred *webauthn.Credential, name string) error {
+// storePasskey inserts a verified credential for sub and returns its row
+// ID. It stores what login needs: the COSE public key, the sign counter
+// and the backup-eligible flag (go-webauthn refuses an assertion whose BE
+// flag differs).
+func storePasskey(ctx context.Context, tx *audit.Tx, now time.Time, sub string, cred *webauthn.Credential, name string) (int64, error) {
 	// Inside BEGIN IMMEDIATE nobody can insert between check and insert.
 	var taken bool
 	if err := tx.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM passkeys WHERE credential_id = ?)`, cred.ID).Scan(&taken); err != nil {
-		return fmt.Errorf("authn: store passkey: %w", err)
+		return 0, fmt.Errorf("authn: store passkey: %w", err)
 	}
 	if taken {
-		return ErrPasskeyRegistered
+		return 0, ErrPasskeyRegistered
 	}
-	if _, err := tx.ExecContext(ctx, `
+	var id int64
+	if err := tx.QueryRowContext(ctx, `
 		INSERT INTO passkeys (credential_id, user_sub, public_key, sign_count, backup_eligible, name, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
 		cred.ID, sub, cred.PublicKey, int64(cred.Authenticator.SignCount),
-		cred.Flags.BackupEligible, name, now.Unix()); err != nil {
-		return fmt.Errorf("authn: store passkey: %w", err)
+		cred.Flags.BackupEligible, name, now.Unix()).Scan(&id); err != nil {
+		return 0, fmt.Errorf("authn: store passkey: %w", err)
 	}
-	return nil
+	return id, nil
 }

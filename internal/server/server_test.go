@@ -243,6 +243,34 @@ func TestAdminRoutes(t *testing.T) {
 	}
 }
 
+// Every My passkeys route (PRD §5.2, §5.7) is registered, needs a session
+// (401 with the guard's JSON error, not a mux 404/405), is no-store and
+// refuses cross-site requests.
+func TestMyPasskeysRoutes(t *testing.T) {
+	h := testHandler(t)
+	for _, route := range []string{
+		"GET /api/passkeys",
+		"POST /api/passkeys/begin",
+		"POST /api/passkeys/finish",
+		"PUT /api/passkeys/1",
+		"DELETE /api/passkeys/1",
+	} {
+		t.Run(route, func(t *testing.T) {
+			method, path, _ := strings.Cut(route, " ")
+			w := do(h, method, "https://example.com"+path, map[string]string{"Sec-Fetch-Site": "same-origin"})
+			if w.Code != http.StatusUnauthorized || w.Header().Get("Cache-Control") != "no-store" ||
+				!strings.Contains(w.Body.String(), `"error"`) {
+				t.Errorf("without a session: %d %q, Cache-Control %q", w.Code, w.Body, w.Header().Get("Cache-Control"))
+			}
+			if method != "GET" {
+				if w := do(h, method, "https://example.com"+path, map[string]string{"Sec-Fetch-Site": "cross-site"}); w.Code != http.StatusForbidden {
+					t.Errorf("cross-site: %d, want 403", w.Code)
+				}
+			}
+		})
+	}
+}
+
 // The client and role routes pass the right path values ({sub}, {client},
 // {role}) and query (uri) to their handlers: a full round trip through the
 // mux as a signed-in admin.

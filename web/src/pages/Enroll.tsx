@@ -3,6 +3,7 @@
 // the page sends it only in API request bodies. It shows the username
 // being enrolled and ends signed in.
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router";
 import { ApiError, post } from "../api";
 import { createPasskey, passkeyError, type CreationOptionsJSON } from "../webauthn";
 import { Page } from "./Page";
@@ -74,6 +75,10 @@ export function Enroll() {
       <Page title="Passkey registered">
         <p>
           Your passkey for <strong>{link?.username}</strong> is registered and you are signed in.
+        </p>
+        <p>
+          <Link to="/passkeys">Add a second passkey</Link> on another device or a security key, so you can still
+          sign in if you lose this one.
         </p>
       </Page>
     );

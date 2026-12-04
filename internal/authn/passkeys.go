@@ -3,11 +3,36 @@ package authn
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/rbac"
+)
+
+// MaxPasskeys is the most passkeys a user can have (PRD §5.1): a constant,
+// not a setting.
+const MaxPasskeys = 10
+
+// MaxPasskeyNameLen is the longest passkey name, in characters. The PRD
+// sets no limit; this is input validation that keeps names readable in a
+// list, not a setting.
+const MaxPasskeyNameLen = 64
+
+var (
+	// ErrTooManyPasskeys: the user already has MaxPasskeys passkeys.
+	ErrTooManyPasskeys = errors.New("authn: the user already has the maximum number of passkeys")
+	// ErrLastPasskey: users can't remove their own last passkey (PRD §5.2).
+	ErrLastPasskey = errors.New("authn: the last passkey can't be removed")
+	// ErrInvalidPasskeyName: empty after trimming, longer than
+	// MaxPasskeyNameLen, not UTF-8 or with control or format characters.
+	ErrInvalidPasskeyName = errors.New("authn: invalid passkey name")
 )
 
 // Passkey is what the UI shows of a stored passkey. It names the passkey by
@@ -53,8 +78,8 @@ func ListPasskeys(ctx context.Context, tx *sql.Tx, sub string) ([]Passkey, error
 // compromised device (PRD §5.2), and the user then needs a re-enroll link.
 // The one exception is the last admin's last passkey (rbac.ErrLastAdmin):
 // without it nobody could sign in to administer iam (PRD §5.1).
-// Self-service removal (My passkeys, M3.01) must refuse every last passkey
-// itself.
+// Self-service removal goes through RemoveOwnPasskey, which refuses every
+// last passkey.
 func RemovePasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, sub string, id int64) error {
 	var owned bool
 	var count int
@@ -76,4 +101,125 @@ func RemovePasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, sub string
 		return fmt.Errorf("authn: remove passkey: %w", err)
 	}
 	return tx.Record(ctx, by, "passkey.removed", sub, fmt.Sprintf("passkey=%d", id))
+}
+
+// Registrant returns active user sub with every stored passkey, to start
+// a registration ceremony that adds one: the stored passkeys go out as
+// excludeCredentials (PRD §5.2), so an authenticator that already holds
+// one refuses to make another.
+//
+// Errors: rbac.ErrNotFound, ErrUserNotActive.
+func Registrant(ctx context.Context, tx *sql.Tx, sub string) (*User, error) {
+	u := &User{Sub: sub}
+	var status string
+	err := tx.QueryRowContext(ctx, `SELECT username, status FROM users WHERE sub = ?`, sub).Scan(&u.Username, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, rbac.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("authn: registrant: %w", err)
+	}
+	if status != rbac.StatusActive {
+		return nil, ErrUserNotActive
+	}
+	if u.Credentials, err = credentials(ctx, tx, sub); err != nil {
+		return nil, fmt.Errorf("authn: registrant: %w", err)
+	}
+	return u, nil
+}
+
+// AddPasskey stores cred, verified by a registration ceremony started for
+// by.ID, as another passkey of that user and audits passkey.added (PRD
+// §5.2, §5.8). It is named DefaultPasskeyName; the user renames it.
+//
+// Errors: rbac.ErrNotFound, ErrUserNotActive, ErrTooManyPasskeys (PRD
+// §5.1: at most MaxPasskeys), ErrPasskeyRegistered.
+func AddPasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, now time.Time, cred *webauthn.Credential) (Passkey, error) {
+	sub := by.ID
+	var status string
+	var count int
+	err := tx.QueryRowContext(ctx, `
+		SELECT status, (SELECT count(*) FROM passkeys WHERE user_sub = ?1) FROM users WHERE sub = ?1`,
+		sub).Scan(&status, &count)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Passkey{}, rbac.ErrNotFound
+	}
+	if err != nil {
+		return Passkey{}, fmt.Errorf("authn: add passkey: %w", err)
+	}
+	if status != rbac.StatusActive {
+		return Passkey{}, ErrUserNotActive
+	}
+	if count >= MaxPasskeys {
+		return Passkey{}, ErrTooManyPasskeys
+	}
+	id, err := storePasskey(ctx, tx, now, sub, cred, DefaultPasskeyName)
+	if err != nil {
+		return Passkey{}, err
+	}
+	if err := tx.Record(ctx, by, "passkey.added", sub, fmt.Sprintf("passkey=%d", id)); err != nil {
+		return Passkey{}, err
+	}
+	return Passkey{ID: id, Name: DefaultPasskeyName, CreatedAt: time.Unix(now.Unix(), 0)}, nil
+}
+
+// RenamePasskey sets the name of sub's passkey id, trimmed of surrounding
+// space, and audits passkey.renamed (PRD §5.2, §5.8). The name isn't in the
+// audit details: it is free text the user chose.
+//
+// Errors: ErrInvalidPasskeyName, rbac.ErrNotFound unless the passkey is
+// sub's.
+func RenamePasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, sub string, id int64, name string) error {
+	name, ok := passkeyName(name)
+	if !ok {
+		return ErrInvalidPasskeyName
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE passkeys SET name = ? WHERE id = ? AND user_sub = ?`, name, id, sub)
+	if err != nil {
+		return fmt.Errorf("authn: rename passkey: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("authn: rename passkey: %w", err)
+	} else if n == 0 {
+		return rbac.ErrNotFound
+	}
+	return tx.Record(ctx, by, "passkey.renamed", sub, fmt.Sprintf("passkey=%d", id))
+}
+
+// RemoveOwnPasskey is My passkeys' remove: by.ID removes their own passkey
+// id, but never their last one (PRD §5.2: the last remaining passkey
+// cannot be removed). Audited as passkey.removed.
+//
+// Errors: rbac.ErrNotFound unless the passkey is by.ID's, ErrLastPasskey.
+func RemoveOwnPasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, id int64) error {
+	var owned bool
+	var count int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM passkeys WHERE id = ?1 AND user_sub = ?2),
+		       (SELECT count(*) FROM passkeys WHERE user_sub = ?2)`, id, by.ID).Scan(&owned, &count); err != nil {
+		return fmt.Errorf("authn: remove own passkey: %w", err)
+	}
+	if !owned {
+		return rbac.ErrNotFound
+	}
+	if count <= 1 {
+		return ErrLastPasskey
+	}
+	return RemovePasskey(ctx, tx, by, by.ID, id)
+}
+
+// passkeyName returns name without surrounding white space, and whether
+// that is a valid passkey name: 1 to MaxPasskeyNameLen characters of
+// UTF-8 without control or format characters.
+func passkeyName(name string) (string, bool) {
+	name = strings.TrimSpace(name)
+	if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > MaxPasskeyNameLen {
+		return "", false
+	}
+	// Control and format characters (zero-width, bidi overrides) could
+	// make a name look blank or read differently in an admin's list.
+	if strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
+		return "", false
+	}
+	return name, true
 }

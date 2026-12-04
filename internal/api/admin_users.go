@@ -3,7 +3,6 @@ package api
 import (
 	"database/sql"
 	"net/http"
-	"strconv"
 
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/authn"
@@ -31,6 +30,10 @@ type passkeyJSON struct {
 	ID        int64  `json:"id"`
 	Name      string `json:"name"`
 	CreatedAt int64  `json:"created_at"` // unix seconds
+}
+
+func toPasskeyJSON(k authn.Passkey) passkeyJSON {
+	return passkeyJSON{ID: k.ID, Name: k.Name, CreatedAt: k.CreatedAt.Unix()}
 }
 
 // linkJSON is a freshly issued enrollment or re-enroll link. URL holds the
@@ -95,7 +98,7 @@ func (a *API) GetUser(w http.ResponseWriter, r *http.Request, _ audit.Actor) {
 		Roles    []assignmentJSON `json:"roles"`
 	}{User: toUserJSON(u), Passkeys: make([]passkeyJSON, len(keys)), Roles: make([]assignmentJSON, len(roles))}
 	for i, k := range keys {
-		resp.Passkeys[i] = passkeyJSON{ID: k.ID, Name: k.Name, CreatedAt: k.CreatedAt.Unix()}
+		resp.Passkeys[i] = toPasskeyJSON(k)
 	}
 	for i, ro := range roles {
 		resp.Roles[i] = assignmentJSON{ClientID: ro.ClientID, Role: ro.Role}
@@ -201,9 +204,8 @@ func (a *API) IssueLink(w http.ResponseWriter, r *http.Request, by audit.Actor) 
 // §5.2, §5.7). An admin may remove a user's last passkey (the user then
 // needs a re-enroll link), except the last admin's: 409.
 func (a *API) RemovePasskey(w http.ResponseWriter, r *http.Request, by audit.Actor) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeError(w, http.StatusNotFound, msgNotFound)
+	id, ok := passkeyID(w, r)
+	if !ok {
 		return
 	}
 	a.change(w, r, func(tx *audit.Tx) error {

@@ -180,6 +180,14 @@ func routes(s *store.Store, k *keys.Keys, logger *slog.Logger, ui *api.API, op *
 	apiMux.HandleFunc("POST /api/login/finish", ui.LoginFinish)
 	// The logout confirmation page's "Sign out" (PRD §5.3, §5.7).
 	apiMux.HandleFunc("POST /api/logout", ui.Logout)
+	// My passkeys (PRD §5.2, §5.7): every handler is an api.SelfHandler,
+	// registered only through ui.SignedIn, which requires a live session.
+	self := func(pattern string, h api.SelfHandler) { apiMux.HandleFunc(pattern, ui.SignedIn(h)) }
+	self("GET /api/passkeys", ui.MyPasskeys)
+	self("POST /api/passkeys/begin", ui.AddPasskeyBegin)
+	self("POST /api/passkeys/finish", ui.AddPasskeyFinish)
+	self("PUT /api/passkeys/{id}", ui.RenamePasskey)
+	self("DELETE /api/passkeys/{id}", ui.RemoveMyPasskey)
 	// Admin API (PRD §5.6, §5.7): every handler is an api.AdminHandler, so
 	// it can only be registered through ui.Admin, which checks admin on
 	// iam on every request.

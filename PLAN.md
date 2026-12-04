@@ -58,7 +58,7 @@ Ordered tasks for PRD §10 milestones M1–M4. 1.0 (external review, restore dri
 
 ## M3: admin UI, My passkeys, audit viewer and pruning
 
-- [ ] **M3.01 My passkeys.** API + page: list, add (`excludeCredentials`, max 10), rename, remove (not the last); single-passkey nudge; audited. deps: M2.99. PRD §5.2, §5.7. Check: Go tests + `passkeys.spec.ts`.
+- [x] **M3.01 My passkeys.** API + page: list, add (`excludeCredentials`, max 10), rename, remove (not the last); single-passkey nudge; audited. deps: M2.99. PRD §5.2, §5.7. Check: Go tests + `passkeys.spec.ts`.
 - [ ] **M3.02 Admin users UI.** Create, edit description, disable, re-enable, delete, issue link with copy + QR (pick one zero-dependency QR encoder; record the choice and why in the PR), list/remove passkeys, end sessions; admin routes `React.lazy`, QR only in the admin chunk. deps: M2.99. PRD §5.7, §7. Check: `npm run build`; login bundle gate still passes.
 - [ ] **M3.03 Admin clients and roles UI.** Clients with redirect and post-logout URIs; roles per client; assignments. deps: M3.02. PRD §5.6, §5.7. Check: build + `admin.spec.ts`.
 - [ ] **M3.04 Audit viewer.** Paginated API + page with chain-verification status and the "cannot detect" notes from §5.8. deps: M3.02. PRD §5.7, §5.8. Check: tests + E2E.

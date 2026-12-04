@@ -1,10 +1,15 @@
 package authn
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
+
+	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/rbac"
@@ -111,4 +116,267 @@ func TestRemovePasskey(t *testing.T) {
 		t.Errorf("admin's last passkey beside another admin: %v", err)
 	}
 	e.verify()
+}
+
+func (e *env) add(sub string, cred *webauthn.Credential) (Passkey, error) {
+	var k Passkey
+	err := e.write(func(ctx context.Context, tx *audit.Tx) error {
+		var err error
+		k, err = AddPasskey(ctx, tx, audit.Actor{ID: sub, ClientIP: "10.0.0.2:443"}, t0, cred)
+		return err
+	})
+	return k, err
+}
+
+func (e *env) passkeyName(id int64) string {
+	e.t.Helper()
+	var name string
+	if err := e.store.Read(e.t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(e.t.Context(), `SELECT name FROM passkeys WHERE id = ?`, id).Scan(&name)
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+	return name
+}
+
+func TestRegistrant(t *testing.T) {
+	e := newEnv(t)
+	alice := e.user("alice", rbac.StatusActive)
+	e.passkey(alice, 1)
+	e.passkey(alice, 2)
+	bob := e.user("bob", rbac.StatusActive)
+	e.passkey(bob, 3)
+	err := e.store.Read(t.Context(), func(tx *sql.Tx) error {
+		u, err := Registrant(t.Context(), tx, alice)
+		if err != nil {
+			return err
+		}
+		// Every passkey of alice's, none of bob's, goes into
+		// excludeCredentials (PRD §5.2).
+		if u.Sub != alice || u.Username != "alice" || len(u.Credentials) != 2 ||
+			!bytes.Equal(u.Credentials[0].ID, []byte{1}) || !bytes.Equal(u.Credentials[1].ID, []byte{2}) {
+			t.Errorf("registrant = %+v", u)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		status string
+		want   error
+	}{{rbac.StatusInvited, ErrUserNotActive}, {rbac.StatusDisabled, ErrUserNotActive}} {
+		sub := e.user("u-"+tc.status, tc.status)
+		err := e.store.Read(t.Context(), func(tx *sql.Tx) error {
+			_, err := Registrant(t.Context(), tx, sub)
+			return err
+		})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s user: %v, want %v", tc.status, err, tc.want)
+		}
+	}
+	err = e.store.Read(t.Context(), func(tx *sql.Tx) error {
+		_, err := Registrant(t.Context(), tx, "nobody")
+		return err
+	})
+	if !errors.Is(err, rbac.ErrNotFound) {
+		t.Errorf("unknown user: %v, want ErrNotFound", err)
+	}
+}
+
+func TestAddPasskey(t *testing.T) {
+	e := newEnv(t)
+	alice := e.user("alice", rbac.StatusActive)
+	e.passkey(alice, 1)
+
+	k, err := e.add(alice, credential([]byte{2}, []byte{0xa2}, 7, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k.Name != DefaultPasskeyName || !k.CreatedAt.Equal(t0) || k.ID == 0 {
+		t.Errorf("added %+v", k)
+	}
+	var sub string
+	var pub []byte
+	var count, be int
+	if err := e.store.Read(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), `SELECT user_sub, public_key, sign_count, backup_eligible FROM passkeys WHERE id = ?`, k.ID).
+			Scan(&sub, &pub, &count, &be)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if sub != alice || !bytes.Equal(pub, []byte{0xa2}) || count != 7 || be != 1 {
+		t.Errorf("stored %s %x %d %d", sub, pub, count, be)
+	}
+	if n := e.count(`SELECT count(*) FROM audit_log WHERE actor = ? AND action = 'passkey.added' AND target = ?
+		AND details = ? AND client_ip = '10.0.0.2:443'`, alice, alice, fmt.Sprintf("passkey=%d", k.ID)); n != 1 {
+		t.Errorf("%d passkey.added entries, want 1", n)
+	}
+	e.verify()
+}
+
+// PRD §5.1: at most 10 passkeys per user.
+func TestAddPasskeyMax(t *testing.T) {
+	e := newEnv(t)
+	alice := e.user("alice", rbac.StatusActive)
+	for i := 1; i < MaxPasskeys; i++ {
+		e.passkey(alice, byte(i))
+	}
+	if _, err := e.add(alice, credential([]byte{10}, []byte{1}, 0, false)); err != nil {
+		t.Fatalf("10th passkey: %v", err)
+	}
+	audited := e.count(`SELECT count(*) FROM audit_log`)
+	if _, err := e.add(alice, credential([]byte{11}, []byte{1}, 0, false)); !errors.Is(err, ErrTooManyPasskeys) {
+		t.Fatalf("11th passkey: %v, want ErrTooManyPasskeys", err)
+	}
+	if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, alice); n != MaxPasskeys {
+		t.Errorf("alice has %d passkeys", n)
+	}
+	if n := e.count(`SELECT count(*) FROM audit_log`); n != audited {
+		t.Errorf("a refused add was audited")
+	}
+	// Other users' passkeys don't count.
+	bob := e.user("bob", rbac.StatusActive)
+	if _, err := e.add(bob, credential([]byte{12}, []byte{1}, 0, false)); err != nil {
+		t.Errorf("bob's first: %v", err)
+	}
+}
+
+func TestAddPasskeyRefused(t *testing.T) {
+	e := newEnv(t)
+	alice := e.user("alice", rbac.StatusActive)
+	bob := e.user("bob", rbac.StatusActive)
+	e.passkey(alice, 1)
+	e.passkey(bob, 2)
+	invited := e.user("carol", rbac.StatusInvited)
+	disabled := e.user("dave", rbac.StatusDisabled)
+	for _, tc := range []struct {
+		name string
+		sub  string
+		id   byte
+		want error
+	}{
+		{"own credential ID again", alice, 1, ErrPasskeyRegistered},
+		{"another user's credential ID", alice, 2, ErrPasskeyRegistered},
+		{"invited user", invited, 9, ErrUserNotActive},
+		{"disabled user", disabled, 9, ErrUserNotActive},
+		{"unknown user", "nobody", 9, rbac.ErrNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := e.add(tc.sub, credential([]byte{tc.id}, []byte{1}, 0, false)); !errors.Is(err, tc.want) {
+				t.Errorf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+	if n := e.count(`SELECT count(*) FROM passkeys`); n != 2 {
+		t.Errorf("%d passkeys, want 2", n)
+	}
+	if n := e.count(`SELECT count(*) FROM audit_log`); n != 0 {
+		t.Errorf("refused adds wrote %d audit entries", n)
+	}
+}
+
+func TestRenamePasskey(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.user("alice", rbac.StatusActive), e.user("bob", rbac.StatusActive)
+	a1 := e.passkey(alice, 1)
+	b1 := e.passkey(bob, 2)
+	rename := func(sub string, id int64, name string) error {
+		return e.write(func(ctx context.Context, tx *audit.Tx) error {
+			return RenamePasskey(ctx, tx, audit.Actor{ID: sub}, sub, id, name)
+		})
+	}
+
+	for _, tc := range []struct{ in, want string }{
+		{"Laptop", "Laptop"},
+		{"  YubiKey 5C\t", "YubiKey 5C"},
+		{"Téléphone 📱", "Téléphone 📱"},
+		{strings.Repeat("é", MaxPasskeyNameLen), strings.Repeat("é", MaxPasskeyNameLen)},
+	} {
+		if err := rename(alice, a1, tc.in); err != nil {
+			t.Errorf("rename to %q: %v", tc.in, err)
+		} else if got := e.passkeyName(a1); got != tc.want {
+			t.Errorf("rename to %q stored %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	audited := e.count(`SELECT count(*) FROM audit_log WHERE actor = ? AND action = 'passkey.renamed' AND target = ? AND details = ?`,
+		alice, alice, fmt.Sprintf("passkey=%d", a1))
+	if audited != 4 {
+		t.Errorf("%d passkey.renamed entries, want 4", audited)
+	}
+	// The name is free text the user chose: it stays out of the audit log.
+	if n := e.count(`SELECT count(*) FROM audit_log WHERE details LIKE '%Laptop%'`); n != 0 {
+		t.Error("the passkey name is in the audit details")
+	}
+
+	before := e.count(`SELECT count(*) FROM audit_log`)
+	for _, name := range []string{"", "   ", strings.Repeat("a", MaxPasskeyNameLen+1), "a\nb", "a\x00b", "a\u0085b", "\xff", "\u200b", "a\u202eb", "\ufeffkey"} {
+		if err := rename(alice, a1, name); !errors.Is(err, ErrInvalidPasskeyName) {
+			t.Errorf("rename to %q: %v, want ErrInvalidPasskeyName", name, err)
+		}
+	}
+	// Someone else's passkey or an unknown one: not found.
+	if err := rename(alice, b1, "mine"); !errors.Is(err, rbac.ErrNotFound) {
+		t.Errorf("bob's passkey: %v, want ErrNotFound", err)
+	}
+	if err := rename(alice, 999, "mine"); !errors.Is(err, rbac.ErrNotFound) {
+		t.Errorf("unknown passkey: %v, want ErrNotFound", err)
+	}
+	if got := e.passkeyName(b1); got != "key" {
+		t.Errorf("bob's passkey is now %q", got)
+	}
+	if n := e.count(`SELECT count(*) FROM audit_log`); n != before {
+		t.Errorf("refused renames wrote %d audit entries", n-before)
+	}
+	e.verify()
+}
+
+// PRD §5.2: a user can't remove their own last passkey.
+func TestRemoveOwnPasskey(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.user("alice", rbac.StatusActive), e.user("bob", rbac.StatusActive)
+	a1, a2 := e.passkey(alice, 1), e.passkey(alice, 2)
+	b1 := e.passkey(bob, 3)
+	e.passkey(bob, 4)
+	remove := func(sub string, id int64) error {
+		return e.write(func(ctx context.Context, tx *audit.Tx) error {
+			return RemoveOwnPasskey(ctx, tx, audit.Actor{ID: sub}, id)
+		})
+	}
+
+	if err := remove(alice, b1); !errors.Is(err, rbac.ErrNotFound) {
+		t.Errorf("bob's passkey: %v, want ErrNotFound", err)
+	}
+	if err := remove(alice, 999); !errors.Is(err, rbac.ErrNotFound) {
+		t.Errorf("unknown passkey: %v, want ErrNotFound", err)
+	}
+	if err := remove(alice, a1); err != nil {
+		t.Fatal(err)
+	}
+	if err := remove(alice, a2); !errors.Is(err, ErrLastPasskey) {
+		t.Errorf("last passkey: %v, want ErrLastPasskey", err)
+	}
+	// Removing the last one is refused even when it isn't the last admin's.
+	if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, alice); n != 1 {
+		t.Errorf("alice has %d passkeys, want 1", n)
+	}
+	if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, bob); n != 2 {
+		t.Errorf("bob has %d passkeys, want 2", n)
+	}
+	if n := e.count(`SELECT count(*) FROM audit_log WHERE actor = ? AND action = 'passkey.removed' AND target = ? AND details = ?`,
+		alice, alice, fmt.Sprintf("passkey=%d", a1)); n != 1 {
+		t.Errorf("%d passkey.removed entries, want 1", n)
+	}
+	if n := e.count(`SELECT count(*) FROM audit_log`); n != 1 {
+		t.Errorf("%d audit entries, want 1", n)
+	}
+	e.verify()
+}
+
+// credential is a verified credential with the given ID and key bytes.
+func credential(id, pub []byte, signCount uint32, backupEligible bool) *webauthn.Credential {
+	c := &webauthn.Credential{ID: id, PublicKey: pub}
+	c.Authenticator.SignCount = signCount
+	c.Flags.BackupEligible = backupEligible
+	return c
 }

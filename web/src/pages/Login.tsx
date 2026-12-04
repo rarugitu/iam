@@ -6,7 +6,7 @@
 // the redirect the server returns: back to the app with a code, or to the
 // error page (PRD §5.4).
 import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { post } from "../api";
 import { getPasskey, passkeyError, type RequestOptionsJSON } from "../webauthn";
 import { Page } from "./Page";
@@ -56,6 +56,9 @@ export function Login() {
     return (
       <Page title="Signed in">
         <p>You are signed in to iam.</p>
+        <p>
+          <Link to="/passkeys">Manage your passkeys</Link>
+        </p>
       </Page>
     );
   }

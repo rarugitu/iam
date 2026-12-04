@@ -46,26 +46,34 @@ func PasskeyOwner(ctx context.Context, tx *sql.Tx, id, userHandle []byte) (*User
 	if !bytes.Equal(userHandle, u.WebAuthnID()) {
 		return nil, ErrUnknownPasskey
 	}
-	rows, err := tx.QueryContext(ctx, `
-		SELECT credential_id, public_key, sign_count, backup_eligible
-		FROM passkeys WHERE user_sub = ? ORDER BY id`, u.Sub)
-	if err != nil {
+	if u.Credentials, err = credentials(ctx, tx, u.Sub); err != nil {
 		return nil, fmt.Errorf("authn: passkey owner: %w", err)
 	}
+	return u, nil
+}
+
+// credentials returns what WebAuthn needs of sub's stored passkeys, oldest
+// first: the credential ID, public key, sign counter and backup-eligible
+// flag.
+func credentials(ctx context.Context, tx *sql.Tx, sub string) ([]webauthn.Credential, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT credential_id, public_key, sign_count, backup_eligible
+		FROM passkeys WHERE user_sub = ? ORDER BY id`, sub)
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
+	var creds []webauthn.Credential
 	for rows.Next() {
 		var c webauthn.Credential
 		var count int64
 		if err := rows.Scan(&c.ID, &c.PublicKey, &count, &c.Flags.BackupEligible); err != nil {
-			return nil, fmt.Errorf("authn: passkey owner: %w", err)
+			return nil, err
 		}
 		c.Authenticator.SignCount = uint32(count)
-		u.Credentials = append(u.Credentials, c)
+		creds = append(creds, c)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("authn: passkey owner: %w", err)
-	}
-	return u, nil
+	return creds, rows.Err()
 }
 
 // Login records a verified login with passkey cred by sub in tx (PRD §5.2,
