@@ -8,6 +8,11 @@ STATUS: BLOCKED
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 Sandbox ready for milestone N (no code change); STATUS: BLOCKED on N.00
+- Fresh sandbox: Go 1.27.4, Node 24.23 and npm 11.21 from the DHI apt repo, Playwright 1.65.2 browsers with their deps. After apt installs, run `sudo /sbin/ldconfig`: apt here leaves `/etc/ld.so.cache` stale, and WebKit then refuses to launch ("missing libGLESv2.so.2, libx264.so").
+- Network: every host the build, gates, conformance and CI checks use answers. Conformance images and distroless are pulled and cached.
+- Baseline on 54bd791: go vet/test green, web build (login 87.19 KB gz), govulncheck: nothing reachable (it notes vulnerabilities in required modules that the code never calls), 3 Go modules, release binary 14.3 MB, E2E login+passkeys 55 passed on chromium/firefox/webkit.
+
 ### 2026-12-04 Navigation PRD Draft v2 (owner feedback); STATUS: BLOCKED on N.00
 - Owner feedback applied (NAV §10): "Home" link label; `/signed-out` only "Sign in again"; NAV §5.8 colour schemes (live system theme, QR stays dark on white); NAV §5.9 session end on My passkeys (`session_ends_at` in `/api/me`); NAV §6 revoked admin refused at the next request, tested without reload.
 - PLAN.md: N.02/N.04/N.05 updated, new N.07 (colour-scheme E2E). Still waiting for approval (N.00).
