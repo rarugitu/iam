@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M3.03 Admin clients and roles UI (46771ba)
+- Done (UI only over the M2 admin API): `web/src/pages/admin/Clients.tsx` (`/admin/clients`: list + create), `Client.tsx` (`/admin/clients/:client`: `UriList` for redirect/post-logout URIs, roles create/rename/delete, delete client; iam read-only, no buttons), `AdminNav.tsx` (Users / Clients and roles, on both list pages). User page: Roles section (grouped `<select>` "Role to grant", Revoke per role); its `change()` now takes `{ syncDescription, keepLink }`, and role changes keep an issued link. The clients list is fetched with the user but its failure only hides the grant form. Removals focus the section's `h2` (`tabIndex={-1}`).
+- Go: `rbac.ValidClientID`/`ValidRoleName` now reject `.` and `..` (dot segments can't be addressed in a URL path, so such a client/role was unmanageable); API messages say so; negative tests in rbac + api (fail on the old code).
+- E2E: admin.spec.ts +7 tests (helpers `createClient`, `addRole`, `section(page, heading)`, `items(list)` = list paragraphs without hidden button text). **Use `exact: true` for heading names**: unique usernames like `adm-roles-…` match "Roles". 155/155 all projects; login bundle 86,030 B gz. Independent review fixed 5 findings; left: focus falls to body when Add/Create/Grant buttons go disabled during a request (same as every existing page; candidate for M3.06/M3.99).
+- Clean start: tree was clean, nothing reset. Next: M3.04 Audit viewer (paginated API + page, chain-verification status, §5.8 "cannot detect" notes).
+
 ### 2026-12-04 M2.R7 Honest /token p95 benchmark (9e87f93)
 - Done: `BenchmarkTokenExchange` moved to `internal/oidc/tokenbench_test.go`: `httptest` TLS server (`POST /token` on a mux), 8 clients on kept-alive connections (`MaxConnsPerHost` = `MaxIdleConnsPerHost` = 8, handshakes in a GET→405 warm-up before the timer), client-side latency to end of body; reports `p50-ms`/`p95-ms`, `b.Fatalf` when p95 ≥ 50 ms over ≥ 20 exchanges (the b.N=1 probe only reports). New CI step "p95 /token gate (PRD §9)" runs it with `GOMAXPROCS=2 -benchtime 2000x` after `go test -race`.
 - Numbers (GOMAXPROCS=2, 2000 exchanges, 10-core arm64 sandbox, empty DB): **p95 16.3–17.7 ms, p50 ~5.6 ms** over 5 runs; under `-race` p95 31 ms. Mutation: a 60 ms sleep in `Token` → p95 ~81 ms, benchmark FAILs (sleep reverted, not committed). M4.04 reruns it on the seeded DB.
