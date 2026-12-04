@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M5.01 Loopback redirect URIs always need a passkey (e283a2f)
+- Done: `needsLogin` adds `rbac.IsLoopback(req.RedirectURI)` (loopback + session → login page; `prompt=none` → `login_required`; https keeps SSO). Login page notice names client_id and host:port via new `GET /api/login/request?request=<id>` (browser-bound, `{}` otherwise; `api.Pending.Loopback`); sign-in waits for it and fails closed. docs/integration.md and the admin redirect-URI hint updated.
+- E2E fake RP moved from `http://127.0.0.1:<port>` (a loopback URI!) to `https://127.0.0.1:<port>` with iam's test cert; `loopbackApp` (http) serves `loopback.spec.ts`. Near-miss loopback cases are now Go-only coverage (rbac/oidc tests). Full E2E 243 passed; conformance exit 0 (37 modules, 1534 successes, 0 failures, 7 expected warnings) after the final UI change; login 87.19 KB gz.
+- Owner note (not blocking, PRD wording followed): `https://127.0.0.1`/`https://localhost` redirect URIs are not "loopback" under §5.4, so they keep SSO and silent renewal although the same "which local program?" concern applies (e.g. a mkcert dev cert).
+- Clean start: tree was clean, nothing reset. Next: M5.02 `iam backup <dir>` keeps 14 dated copies (PRD §8).
+
 ### 2026-12-04 M4.05b Conformance in CI passes (27ad1b1)
 - Done: no code change. The workflow's command `test/conformance/run.sh` **exit 0** in 1m32s: Config plan passed; oidcc-test-plan 37 modules, 1534 successes, 0 failures, 7 warnings (all covered by the five accepted entries), 7 expected skips. GitHub workflow not triggered (per the task).
 - Checks: go vet/test, web build green (login 86.99 KB gz); actionlint v1.7.12 (installed with `go install` into ~/go/bin) clean on all three workflows.
