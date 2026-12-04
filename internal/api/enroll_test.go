@@ -18,6 +18,7 @@ import (
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/authn"
 	"github.com/rarugitu/iam/internal/authn/authntest"
+	"github.com/rarugitu/iam/internal/keys"
 	"github.com/rarugitu/iam/internal/oidc"
 	"github.com/rarugitu/iam/internal/rbac"
 	"github.com/rarugitu/iam/internal/session"
@@ -63,7 +64,11 @@ func newTestEnv(t *testing.T) *testEnv {
 		t.Fatal(err)
 	}
 	// A real OIDC, so logins resume real pending authorization requests.
-	e.op, err = oidc.New(testIssuer, s, logger, now)
+	k, err := keys.New(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.op, err = oidc.New(testIssuer, s, k, logger, now)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -67,7 +67,7 @@ func testRoutes(t *testing.T, s *store.Store) http.Handler {
 	if err := log.Write(t.Context(), s, func(tx *audit.Tx) error { return k.Maintain(t.Context(), tx, time.Now()) }); err != nil {
 		t.Fatal(err)
 	}
-	op, err := oidc.New("https://iam.example.com", s, logger, time.Now)
+	op, err := oidc.New("https://iam.example.com", s, k, logger, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,6 +337,38 @@ func TestAdminClientRoutesWiring(t *testing.T) {
 	if w := send("GET", "/api/admin/clients", ""); !strings.Contains(w.Body.String(),
 		`{"client_id":"app","redirect_uris":[],"post_logout_redirect_uris":[],"roles":["viewer"]}`) {
 		t.Errorf("client list: %d %s", w.Code, w.Body)
+	}
+}
+
+// TestTokenRoute: POST /token is wired, answers any origin without
+// credentials (PRD §5.4 CORS), is no-store (PRD §6) and answers RFC 6749
+// JSON errors; other methods never reach the SPA's HTML.
+func TestTokenRoute(t *testing.T) {
+	h := testHandler(t)
+	r := httptest.NewRequest("POST", "/token", strings.NewReader("grant_type=authorization_code&code=x"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Origin", "https://app.example.com")
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"error":"invalid_request"`) {
+		t.Errorf("POST /token: %d %s", w.Code, w.Body)
+	}
+	for name, want := range map[string]string{
+		"Access-Control-Allow-Origin":      "*",
+		"Access-Control-Allow-Credentials": "",
+		"Cache-Control":                    "no-store",
+		"Content-Type":                     "application/json",
+		"X-Content-Type-Options":           "nosniff",
+	} {
+		if got := w.Header().Get(name); got != want {
+			t.Errorf("POST /token: %s = %q, want %q", name, got, want)
+		}
+	}
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		if w := do(h, method, "/token", nil); w.Code == http.StatusOK || strings.Contains(w.Body.String(), "<html") {
+			t.Errorf("%s /token: %d %s", method, w.Code, w.Body)
+		}
 	}
 }
 
@@ -656,7 +688,7 @@ func TestGracefulShutdown(t *testing.T) {
 }
 
 // TestOIDCMetadataRoutes: discovery and JWKS are wired, readable from any
-// origin without credentials, and the only routes so far with CORS (PRD
+// origin without credentials, and with /token the only routes with CORS (PRD
 // §5.4); a wrong method never falls through to the SPA's HTML.
 func TestOIDCMetadataRoutes(t *testing.T) {
 	h := testHandler(t)

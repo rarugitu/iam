@@ -28,7 +28,7 @@ var t0 = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 
 // env is an OIDC over a temp database with a settable clock.
 type env struct {
-	t    *testing.T
+	t    testing.TB
 	path string
 	s    *store.Store
 	log  *audit.Log
@@ -38,7 +38,7 @@ type env struct {
 	logs *bytes.Buffer
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t testing.TB) *env {
 	t.Helper()
 	e := &env{t: t, path: filepath.Join(t.TempDir(), "iam.db"), now: t0, logs: new(bytes.Buffer)}
 	e.s = openStore(t, e.path)
@@ -50,14 +50,14 @@ func newEnv(t *testing.T) *env {
 	if e.k, err = keys.New(make([]byte, 32)); err != nil {
 		t.Fatal(err)
 	}
-	if e.op, err = New(issuer, e.s, logger, func() time.Time { return e.now }); err != nil {
+	if e.op, err = New(issuer, e.s, e.k, logger, func() time.Time { return e.now }); err != nil {
 		t.Fatal(err)
 	}
 	e.maintain()
 	return e
 }
 
-func openStore(t *testing.T, path string) *store.Store {
+func openStore(t testing.TB, path string) *store.Store {
 	t.Helper()
 	s, err := store.Open(t.Context(), path)
 	if err != nil {

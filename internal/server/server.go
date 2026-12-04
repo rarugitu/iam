@@ -88,7 +88,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	stopKeys := maintainKeys(ctx, cfg.Keys, cfg.Audit, cfg.Store, keys.MaintainInterval, time.Now, cfg.Logger)
 	defer stopKeys()
-	op, err := oidc.New(cfg.Issuer, cfg.Store, cfg.Logger, time.Now)
+	op, err := oidc.New(cfg.Issuer, cfg.Store, cfg.Keys, cfg.Logger, time.Now)
 	if err != nil {
 		return err
 	}
@@ -159,6 +159,8 @@ func routes(s *store.Store, k *keys.Keys, logger *slog.Logger, ui *api.API, op *
 	// Cross-origin by design: no CORS, no CrossOriginProtection (PRD §6).
 	mux.HandleFunc("GET /authorize", op.Authorize)
 	mux.HandleFunc("POST /authorize", op.Authorize)
+	// Public clients call it from the browser (PRD §5.4 CORS).
+	mux.Handle("POST /token", cors(op.Token))
 
 	apiMux := http.NewServeMux()
 	// Enrollment and re-enroll links (PRD §5.2).

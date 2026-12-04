@@ -34,7 +34,7 @@ const (
 )
 
 // challenge is a valid S256 code challenge (RFC 7636 appendix B).
-const challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGcSjtSFWh"
+const challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 
 // authEnv adds clients, users and sessions to env.
 type authEnv struct {
@@ -42,7 +42,7 @@ type authEnv struct {
 	sessions map[string]string // sub → session ID
 }
 
-func newAuthEnv(t *testing.T) *authEnv {
+func newAuthEnv(t testing.TB) *authEnv {
 	t.Helper()
 	e := &authEnv{env: newEnv(t), sessions: map[string]string{}}
 	by := audit.Actor{ID: audit.ActorCLI}
@@ -144,7 +144,7 @@ func (e *authEnv) authorize(method string, p url.Values, sub string) *httptest.R
 
 // checkBare checks that w is a bare, uncached redirect (PRD §5.4: never
 // HTML, so prompt=none works in a hidden iframe).
-func checkBare(t *testing.T, method string, w *httptest.ResponseRecorder) {
+func checkBare(t testing.TB, method string, w *httptest.ResponseRecorder) {
 	t.Helper()
 	want := http.StatusFound
 	if method == http.MethodPost {
@@ -164,13 +164,13 @@ func checkBare(t *testing.T, method string, w *httptest.ResponseRecorder) {
 // appResponse splits a redirect to the app into the URI without the
 // response parameters and the response parameters. It fails unless the
 // redirect goes to base.
-func appResponse(t *testing.T, w *httptest.ResponseRecorder, base string) url.Values {
+func appResponse(t testing.TB, w *httptest.ResponseRecorder, base string) url.Values {
 	t.Helper()
 	return appLocation(t, w.Header().Get("Location"), base)
 }
 
 // appLocation is appResponse for a Location value.
-func appLocation(t *testing.T, loc, base string) url.Values {
+func appLocation(t testing.TB, loc, base string) url.Values {
 	t.Helper()
 	sep := "?"
 	if strings.Contains(base, "?") {
