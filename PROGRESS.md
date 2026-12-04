@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M5.R3 Prune by a trustworthy time below a rekeyed anchor (7d87c2b)
+- Done: `pruneBatchTx` (internal/audit/prune.go) reads the anchor first; when it is an `audit.rekeyed` one whose own (verified) `time` is older than the cutoff, entries up to its `last_seq` count as old whatever their stored time (age = earlier of stored and anchor time). `anchor.at` holds the anchor entry's time. A young anchor changes nothing.
+- Test: `TestPruneAfterRekeyFutureTime` (entry 2 dated 2100 below the anchor: kept while the anchor is young, deleted a year after it, chain clean). Two mutations each caught. This resolves the M5.04 "far-future time stalls pruning" note listed for M5.99/R99's PR body.
+- Checks: go vet/test, web build (login 87.19 KB gz). No E2E (no UI/HTTP change). Clean start: tree was clean, nothing reset.
+- Next: M5.R4 future-dated backups don't crowd out real copies (`cmd/iam/backup.go`, PRD §8).
+
 ### 2026-12-04 M5.R2 Honest witness check in the lost-key runbook (a52569d)
 - Done: `--emergency`'s anchor message (cmd/iam/keys.go) and runbook "Lost master key" step 3 + "Afterwards" now say a matching `last_hash` (and no witness entry after N) only shows nothing was removed from the end; a DB writer without the key can change entries 1..N and keep their hashes, so trust one only after comparing it with its witness line (seq, time, actor, action, target, client_ip, details).
 - Tests: new `TestRekeyHidesChangedContents` (internal/audit) documents the limit (anchor last_hash = entry 5's original hash after every entry's details got ' forged'); `TestKeysWrongMasterKey` asserts the four new phrases and fails against the old keys.go. No code behaviour change, no E2E.
