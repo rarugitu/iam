@@ -536,8 +536,9 @@ func TestWrongMasterKey(t *testing.T) {
 	b := openEnv(t, a.path, masterB)
 	before, entries := a.dump(), a.auditCount()
 
-	if err := b.check(); !errors.Is(err, ErrUndecryptable) || !strings.Contains(err.Error(), "iam keys rotate --emergency") {
-		t.Fatalf("Check with another master key = %v, want ErrUndecryptable naming --emergency", err)
+	if err := b.check(); !errors.Is(err, ErrUndecryptable) || !strings.Contains(err.Error(), "iam keys rotate --emergency") ||
+		!strings.Contains(err.Error(), "if it wasn't, the database was changed outside iam: restore a backup instead") {
+		t.Fatalf("Check with another master key = %v, want ErrUndecryptable naming --emergency and, for an unchanged key, a restore", err)
 	}
 	if _, err := b.active(t0); !errors.Is(err, ErrUndecryptable) {
 		t.Fatalf("Active with another master key = %v, want ErrUndecryptable", err)

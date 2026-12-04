@@ -152,6 +152,12 @@ func TestKeysWrongMasterKey(t *testing.T) {
 	if !strings.Contains(r.stderr, wantMsg) {
 		t.Fatalf("stderr %q, want %q", r.stderr, wantMsg)
 	}
+	// The database alone can't tell a replaced key from a log whose every
+	// entry and signing key were changed, so the operator is told how to
+	// check the anchor against the witness (M5.99 security review).
+	if wantHint := fmt.Sprintf("its last_hash must equal the hash of entry %d in the log pipeline's witness copy", before); !strings.Contains(r.stderr, wantHint) {
+		t.Fatalf("stderr %q, want %q", r.stderr, wantHint)
+	}
 	if got := e.actions()[before:]; !slices.Equal(got, []string{"cli audit.rekeyed", "cli key.deleted", "cli key.created"}) {
 		t.Fatalf("audit after --emergency: %v", got)
 	}

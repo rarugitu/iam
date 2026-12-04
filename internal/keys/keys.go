@@ -65,7 +65,8 @@ const (
 var (
 	// ErrUndecryptable means the master key can't open a stored key: it was
 	// lost or replaced. `iam keys rotate --emergency` is the fix (PRD §5.5).
-	ErrUndecryptable = errors.New("signing keys can't be decrypted with this master key; if the master key was lost or replaced, run `iam keys rotate --emergency`")
+	ErrUndecryptable = errors.New("signing keys can't be decrypted with this master key; if the master key was lost or replaced, run `iam keys rotate --emergency`; " +
+		"if it wasn't, the database was changed outside iam: restore a backup instead, since --emergency would mark the audit log as re-keyed")
 	// ErrNoActiveKey means no stored key signs now.
 	ErrNoActiveKey = errors.New("keys: no active signing key")
 	// ErrRotationPending means a next key exists already.

@@ -361,7 +361,9 @@ Sessions and passkeys survive: they are in the database. Sign-ins and authorizat
 
 ## Lost master key
 
-Use this when the master key is lost, or when it leaked: anyone holding it can open the signing keys and forge audit entries (§5.8, §6). If the key is lost, iam refuses to start: the pod restarts again and again, and its log says "signing keys can't be decrypted with this master key; if the master key was lost or replaced, run `iam keys rotate --emergency`". If the Secret itself is gone, the pod stays in `ContainerCreating`.
+Use this when the master key is lost, or when it leaked: anyone holding it can open the signing keys and forge audit entries (§5.8, §6). If the key is lost, iam refuses to start: the pod restarts again and again, and its log says "signing keys can't be decrypted with this master key; if the master key was lost or replaced, run `iam keys rotate --emergency`; …". If the Secret itself is gone, the pod stays in `ContainerCreating`.
+
+**Only when you lost or replaced the key yourself.** If iam refuses to start with that message although nobody changed Secret `iam-master-key`, someone changed the database: treat it as an incident and [restore](#restore) a backup that opens with the current key; don't follow this procedure. From the database alone, iam can't tell a replaced key from stored signing keys and audit entries that were all changed, so `--emergency` would mark such a changed audit log as re-keyed and hide the change.
 
 What is lost (§8): the signing keys, so tokens in flight stop verifying, and verification of the audit entries written so far. Users, passkeys, sessions, clients and roles are not encrypted, and they stay. Entries written after the rotation verify as before (§5.8).
 
@@ -427,6 +429,8 @@ What is lost (§8): the signing keys, so tokens in flight stop verifying, and ve
    ```
 
    The log shows "removed N signing keys…", "audit log: no entry verifies under this master key; appended audit.rekeyed: entries up to N were written under a replaced master key…" and "signing key <kid> published, signs from <time>", plus the audit JSON (`audit.rekeyed` with `last_seq=N last_hash=<hex>`, `key.deleted` for each old key, then `key.created` with `reason=emergency removed=N`). If the pod ends `Failed`, read its log before you retry.
+
+   Then find entry N in the cluster log pipeline's witness copy (the slog JSON from before the key was lost) and compare its hash with `last_hash` in the `audit.rekeyed` entry. They must be equal. If they differ, or the witness holds entries after N, the log was changed before this rotation: keep the witness copy as the record and treat it as an incident.
 
    If instead the log says "the newest entry doesn't verify under this master key but entry N does", some entries do verify under the new key, so iam appends no `audit.rekeyed` entry, and the Audit log page keeps reporting the failure. Either the log was changed outside iam, or another command wrote entries with the new key before this step. Keep the cluster log pipeline's witness copy as the record, and treat it as an incident if nobody ran such a command. If it says "no entry verifies under this master key, but the signing keys open with it", the master key wasn't replaced and every audit entry was changed: treat it as an incident.
 

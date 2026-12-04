@@ -69,8 +69,9 @@ func keysRotate(ctx context.Context, cmd command, env env) error {
 		switch {
 		case rk.Last > 0:
 			fmt.Fprintf(env.stderr, "audit log: no entry verifies under this master key; appended %s: "+
-				"entries up to %d were written under a replaced master key and can't be verified, verification starts after them\n",
-				audit.ActionRekeyed, rk.Last)
+				"entries up to %d were written under a replaced master key and can't be verified, verification starts after them; "+
+				"its last_hash must equal the hash of entry %d in the log pipeline's witness copy, or the log was changed before this rotation\n",
+				audit.ActionRekeyed, rk.Last, rk.Last)
 		case rk.NotReplaced:
 			fmt.Fprintf(env.stderr, "audit log: no entry verifies under this master key, but the signing keys open with it, so it wasn't replaced: "+
 				"the log was changed outside iam; no %s entry appended\n", audit.ActionRekeyed)
