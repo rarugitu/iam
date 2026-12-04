@@ -12,11 +12,12 @@ import (
 	"github.com/rarugitu/iam/internal/session"
 )
 
-// maxEchoed caps state and nonce. /authorize keeps both in the pending
-// store while the user signs in and stores the nonce with the code, and
-// PRD §6 caps the in-memory stores instead of limiting requests; 512 bytes
-// is far more than the random values apps send.
-const maxEchoed = 512
+// maxEchoed caps state and nonce (also on /logout). Some app libraries
+// encode data in state (ASP.NET Core's OpenIdConnect handler sends about
+// 1-2 KB), so the cap is generous; RFC 6749 §4.1.1 sets none. /authorize
+// keeps both in the pending store while the user signs in, which PRD §6
+// bounds by MaxPendingBytes, and stores the nonce with the code.
+const maxEchoed = 4096
 
 // Reasons for iam's error page (web/src/pages/ErrorPage.tsx). An invalid
 // client_id or redirect_uri, or a request too broken to read, shows that
@@ -120,7 +121,7 @@ func (o *OIDC) Authorize(w http.ResponseWriter, r *http.Request) {
 	state, okState := single(params, "state")
 	if !okState || len(state) > maxEchoed {
 		// Not echoed: it is repeated or too long.
-		o.redirectError(w, r, redirectURI, "", authError{"invalid_request", "state must be sent at most once and be at most 512 bytes"})
+		o.redirectError(w, r, redirectURI, "", authError{"invalid_request", "state must be sent at most once and be at most " + strconv.Itoa(maxEchoed) + " bytes"})
 		return
 	}
 	req, aerr := o.parseAuthRequest(r, params)
@@ -234,7 +235,7 @@ func (o *OIDC) parseAuthRequest(r *http.Request, params url.Values) (authRequest
 	}
 	req.Nonce = params.Get("nonce")
 	if len(req.Nonce) > maxEchoed {
-		return authRequest{}, &authError{"invalid_request", "nonce must be at most 512 bytes"}
+		return authRequest{}, &authError{"invalid_request", "nonce must be at most " + strconv.Itoa(maxEchoed) + " bytes"}
 	}
 	for p := range strings.SplitSeq(params.Get("prompt"), " ") {
 		// Other values (consent, select_account, ...) are ignored.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -34,6 +35,7 @@ func (b *browser) confirmLogout(body any) *httptest.ResponseRecorder {
 // session, audited, and returns to the app only through a registered
 // post-logout URI.
 func TestLogoutConfirm(t *testing.T) {
+	long := strings.Repeat("CfDJ8-x%&=", 200) // 2,000 bytes, as some app libraries send (PRD §5.3)
 	cases := []struct {
 		name string
 		body map[string]string
@@ -41,6 +43,7 @@ func TestLogoutConfirm(t *testing.T) {
 	}{
 		{"to the app", map[string]string{"client_id": "app", "post_logout_redirect_uri": appBye, "state": "s 1"}, appBye + "?state=s+1"},
 		{"no state", map[string]string{"client_id": "app", "post_logout_redirect_uri": appBye}, appBye},
+		{"long state", map[string]string{"client_id": "app", "post_logout_redirect_uri": appBye, "state": long}, appBye + "?" + url.Values{"state": {long}}.Encode()},
 		{"nothing carried", map[string]string{}, "/signed-out"},
 		{"unregistered URI", map[string]string{"client_id": "app", "post_logout_redirect_uri": "https://evil.example.com/"}, "/signed-out"},
 		{"near-miss URI", map[string]string{"client_id": "app", "post_logout_redirect_uri": appBye + "/"}, "/signed-out"},

@@ -276,7 +276,7 @@ func TestAuthorizeErrorPage(t *testing.T) {
 func TestAuthorizeErrorRedirect(t *testing.T) {
 	e := newAuthEnv(t)
 	e.signIn(aliceSub)
-	long := strings.Repeat("a", 513)
+	long := strings.Repeat("a", maxEchoed+1)
 	cases := []struct {
 		name      string
 		edit      func(url.Values)
