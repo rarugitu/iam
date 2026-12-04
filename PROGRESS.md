@@ -1,12 +1,18 @@
 # Progress
 
-STATUS: RUNNING
+STATUS: DONE
 
 `STATUS` is `RUNNING`, `DONE` (every PLAN.md task is `[x]` or `[!]` and nothing more can be built) or `BLOCKED` (every remaining `[ ]` task depends on a `[!]` one). The loop script stops on `DONE` or `BLOCKED`.
 
 ## Handoff notes
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
+
+### 2026-12-04 M4.R99 Close the M4 review fixes (e16e584); STATUS: DONE
+- Done: `/security-review` on `82f94ad..131d37e` (M4.R1–R5) through a sub-agent: **no findings** at confidence ≥ 7. Only change: the admin post-logout URI hint in `web/src/pages/admin/Client.tsx` now says exact match with the port included (deferred from M4.R2). PR #6 body has a new "M4 review fixes" subsection with the checked areas and three accepted-by-design notes: the credential-ID 409 oracle, a millisecond race on resent finishes, and the release "on main" check living in the tagged commit's workflow (a `v*` tag ruleset closes it).
+- Not addressed (test-only, from M4.R4): conformance mongo data persists in `$run/mongo/data` across runs.
+- Every PLAN.md task is `[x]` or `[!]` → `STATUS: DONE`. Owner items are unchanged in BLOCKED.md: M2.12b/M4.05b, M2.R1, M3.R2-followup, M4.02, M4.03-followup, Deploy downtime, M3.R2-wording.
+- Checks: go vet/test and web build green (login 86.99 KB gz). No E2E rerun (only hint text changed; no test asserts it). Clean start: tree was clean, nothing reset.
 
 ### 2026-12-04 M4.R5 Drop orphan passkeys after a refused add (5e4fa31)
 - Done: `registerPasskey` in `web/src/webauthn.ts` (enroll page, My passkeys, second-passkey prompt) calls `PublicKeyCredential.signalUnknownCredential({rpId, credentialId})`, feature-detected, only when finish answers 400/401/404; never on 409, 5xx or network errors.
