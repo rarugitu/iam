@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M2.R6 Cross-site POST /authorize keeps SSO (c5372f9)
+- Done: `Authorize` answers a POST without the session cookie with 303 to `GET /authorize?<form params>` (step 2 in its doc comment), placed **after** the client_id/redirect_uri check, so bad clients still get the error page directly. Nothing issued, parked or set on the POST. Closes the M2.R3 note about cross-site POSTs replacing `__Host-iam_authorize`.
+- Tests: new `internal/oidc/crosssite_test.go` (`e.crossSitePost(p)` sends no cookies; `TestAuthorizePostBounce`, `TestAuthorizePostKeepsOtherTabs`). The `e.authorize` helper now asserts and follows the bounce (`bounced(t, w, p)`); `e.authorizeOnce` doesn't follow. E2E `oidc.spec.ts` "cross-site POST /authorize" (2 tests; `crossSitePost(tab, fields)` asserts no session cookie on the POST and a 303). Both Go and E2E tests fail on a binary without the fix.
+- Numbers: E2E 136/136 (all projects); login bundle 85.68 KB gz; conformance rerun 0 failures, same 4 M2.12b modules + codereuse. Review (subagent): no security findings; noted that a POST body of 8–64 KB becomes a URL a proxy may reject (state ≤ 4 KB, so unlikely; not changed).
+- Pre-existing, not fixed: two iam login pages open in one browser share one WebAuthn challenge cookie (each page begins on load), so the older page's first click fails with "Error validating challenge" until it re-begins. The new E2E reloads before signing in. Candidate for a review task if the owner wants multi-tab logins smooth. Next: M2.R7 honest `/token` p95 benchmark.
+
 ### 2026-12-04 M2.R5 id_token_hint must not fail open (155152e)
 - Done: hint verification moved from `parseAuthRequest` (no longer takes `r`) into `Authorize`; only `errors.Is(err, errBadIDToken)` means "no hint", any other error → `internalError` (500, no code, nothing parked). `/logout` got the same switch (500, session kept); it was fail-safe there (no hint → confirmation page) but the same pattern.
 - Tests: new `internal/oidc/hintstore_test.go` — `e.breakKeys()` renames `signing_keys` (sessions/clients still work), `e.send(h, method, path, p, sub)` sends without `checkBare`. Both tests fail without the fix (302/303 with a code). Go-only change; E2E and conformance not rerun (no behaviour change on the happy path).
