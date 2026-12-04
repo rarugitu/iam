@@ -1,0 +1,16 @@
+{{- $fullname := include "iam.fullname" . -}}
+iam is starting at https://{{ include "iam.issuerHost" . }} (one replica, StatefulSet {{ $fullname }}).
+
+The issuer host is permanent: it is the passkey RP ID, so changing it forces
+every user to re-enroll. Serve nothing else on it.
+
+Create the first admin and open the printed enrollment link within 24 h:
+
+  kubectl -n {{ .Release.Namespace }} exec {{ $fullname }}-0 -- /iam admin create <username>
+
+Root of trust: anyone with pods/exec in namespace {{ .Release.Namespace }}, or with
+access to its PVCs or the master-key Secret, can become admin or read the
+database. Restrict these with namespace RBAC.
+
+Back up the master-key Secret separately from the database. Daily database
+copies go to PVC backup-{{ $fullname }}-0 ({{ .Values.backup.schedule }}).

@@ -135,6 +135,26 @@ jobs:
       - name: govulncheck (PRD §6)
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
+      # PRD §8: the chart renders, validates (cert-manager and Traefik CRD
+      # schemas from the datreeio catalog, pinned by commit) and keeps exactly
+      # one replica. The chart targets Helm 4 (iam-release §1);
+      # ci/lint-values.yaml fills the required values.
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+          checksum-policy: required
+
+      - name: Helm chart (PRD §8)
+        run: |
+          helm version
+          helm lint deploy/helm/iam -f deploy/helm/iam/ci/lint-values.yaml
+          helm template iam deploy/helm/iam -f deploy/helm/iam/ci/lint-values.yaml > "$RUNNER_TEMP/iam-chart.yaml"
+          grep -q '^  replicas: 1$' "$RUNNER_TEMP/iam-chart.yaml"
+          go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/a156431e79b70bc42c4a280a90abc1d5f1045e69/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            "$RUNNER_TEMP/iam-chart.yaml"
+
       - name: Static build
         env:
           CGO_ENABLED: "0"

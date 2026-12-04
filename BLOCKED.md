@@ -35,3 +35,13 @@ Things only the owner can settle. Each entry:
   - C. Drop the loopback rule from §5.4 (exact match only). Breaks native and local-dev clients that pick random ports.
 - Recommendation: A (the reviewer's suggestion), plus B's guidance in the developer docs.
 - Tasks skipped because of it: none yet. Implement as `M2.R1` once §5.4 is amended.
+
+## M4.02: backup file naming and keeping 14 copies (owner decision, deferred)
+- Date: 2026-12-04
+- What blocks it: spec gap. §8 says the daily CronJob runs `iam backup <file>` and "14 copies are kept" (§12.1: "daily backups kept 14 days"). The image is distroless with no shell, so the CronJob can't date-stamp the file name or delete old copies, and `iam backup <file>` writes one named file. The chart (M4.02) ships the narrow form: the CronJob writes the fixed file `/backup/iam.db` on the StatefulSet's `backup-<sts>-0` claim, replacing it each day (the replace is atomic, so a failed run keeps yesterday's copy). Today there is **one** copy, not 14.
+- Options:
+  - A. `iam backup` also accepts a directory: it writes `iam-<UTC date>.db` there and deletes the oldest `iam-*.db` beyond 14 (constant, like the other §8 limits). ~40 lines of Go plus tests, no new image; needs §8's CLI line amended (`iam backup <file|dir>`).
+  - B. Keep `iam backup <file>` and add a second, shell-capable container to the CronJob (e.g. busybox, pinned by digest) that renames the copy with the date and prunes to 14 after `iam backup` runs (shared `emptyDir` or the backup volume). No PRD change, but a second image in the supply chain and the chart, and shell scripting in the chart.
+  - C. Keep one fixed file and get the 14 days from the cluster's volume snapshots (e.g. a daily `VolumeSnapshot` schedule on the backup claim with 14 retained). No code change, but depends on a CSI snapshot controller and tooling outside the chart, and §8 assigns only the off-cluster copy to cluster tooling.
+- Recommendation: A. It keeps one image and no shell, and the retention rule lives in code next to the other constants.
+- Tasks skipped because of it: none. M4.02 is done in the narrow form; after the decision, add a task (e.g. `M4.R1`) for A or B and update the chart's CronJob command.

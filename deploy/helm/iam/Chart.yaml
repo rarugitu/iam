@@ -1,0 +1,10 @@
+# iam Helm chart (PRD §8): one StatefulSet replica, a cert-manager
+# Certificate, a ClusterIP Service, a Traefik IngressRouteTCP with TLS
+# passthrough and a daily backup CronJob. Targets Helm 4; needs the
+# cert-manager and Traefik CRDs (traefik.io/v1alpha1) in the cluster.
+apiVersion: v2
+name: iam
+description: Passkey-only OAuth2/OIDC provider (one Go binary, one SQLite file)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
