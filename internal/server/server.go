@@ -65,8 +65,19 @@ type Config struct {
 
 // Run serves HTTPS on cfg.Listen until ctx is cancelled (SIGTERM), then
 // stops accepting connections and drains in-flight requests (PRD §8). It
-// returns nil after a clean shutdown.
+// returns nil after a clean shutdown, including one that ctx asks for
+// while Run is still starting: a startup step that fails only because ctx
+// is done is a shutdown, not a failed start.
 func Run(ctx context.Context, cfg Config) error {
+	err := run(ctx, cfg)
+	if err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		cfg.Logger.Info("stopped during startup")
+		return nil
+	}
+	return err
+}
+
+func run(ctx context.Context, cfg Config) error {
 	certs, err := loadCerts(cfg.TLSCert, cfg.TLSKey, cfg.Logger)
 	if err != nil {
 		return err

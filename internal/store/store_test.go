@@ -263,6 +263,44 @@ func TestWriteRollsBackOnError(t *testing.T) {
 	}
 }
 
+// A write whose ctx is cancelled before Commit commits nothing, and its
+// error names the cancellation even when database/sql has already rolled
+// the transaction back and Commit reports only sql.ErrTxDone (PRD §8: a
+// shutdown during startup is not a failed start).
+func TestWriteCancelledBeforeCommit(t *testing.T) {
+	s := openTest(t, filepath.Join(t.TempDir(), "iam.db"), twoMigrations)
+	ctx, cancel := context.WithCancel(t.Context())
+	err := s.Write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO parent (id) VALUES (1)"); err != nil {
+			return err
+		}
+		cancel()
+		// Wait for database/sql's own rollback, so Commit sees a done
+		// transaction: the case that used to lose the cause.
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			_, err := tx.ExecContext(context.Background(), "SELECT 1")
+			if errors.Is(err, sql.ErrTxDone) {
+				return nil
+			}
+			if time.Now().After(deadline) {
+				return errors.New("transaction not rolled back within 5 s")
+			}
+			time.Sleep(time.Millisecond)
+		}
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Write err = %v, want context.Canceled", err)
+	}
+	var n int
+	if err := s.db.QueryRowContext(t.Context(), "SELECT count(*) FROM parent").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("rows after cancelled write = %d, want 0", n)
+	}
+}
+
 // A second process's write (the CLI while the server runs, PRD §7) waits
 // for the first to commit instead of failing with SQLITE_BUSY.
 func TestSecondConnectionWriteWaits(t *testing.T) {

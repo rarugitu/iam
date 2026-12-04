@@ -104,6 +104,13 @@ func (s *Store) Write(ctx context.Context, fn func(tx *sql.Tx) error) error {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
+		// When ctx is done, database/sql rolls the transaction back on its
+		// own and Commit may report only sql.ErrTxDone. Name the cause, so
+		// callers can tell a cancelled write from a failed one (a shutdown
+		// during startup, PRD §8).
+		if errors.Is(err, sql.ErrTxDone) && ctx.Err() != nil {
+			return fmt.Errorf("store: commit: %w: %w", err, ctx.Err())
+		}
 		return fmt.Errorf("store: commit: %w", err)
 	}
 	return nil

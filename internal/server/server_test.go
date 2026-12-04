@@ -794,6 +794,44 @@ func TestGracefulShutdown(t *testing.T) {
 	}
 }
 
+// SIGTERM while Run is still starting is a normal shutdown, not a failed
+// start (PRD §8): Run returns nil and serves nothing. A startup error that
+// isn't the cancellation is still returned when ctx is done.
+func TestRunCancelledDuringStartup(t *testing.T) {
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
+	writeCert(t, certFile, keyFile)
+	s := openStore(t, filepath.Join(dir, "iam.db"))
+	cfg := func(cert string, out *syncBuffer) Config {
+		logger := slog.New(slog.NewJSONHandler(out, nil))
+		return Config{
+			Listen: "127.0.0.1:0", TLSCert: cert, TLSKey: keyFile,
+			Issuer: "https://localhost", Store: s,
+			Audit: mustLog(t, 1, logger), Keys: mustKeys(t, 1), Logger: logger,
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	var out syncBuffer
+	if err := Run(ctx, cfg(certFile, &out)); err != nil {
+		t.Fatalf("cancelled start: Run = %v, want nil", err)
+	}
+	for _, msg := range []string{`"msg":"listening"`, `"msg":"audit"`} {
+		if strings.Contains(out.String(), msg) {
+			t.Errorf("cancelled start logged %s:\n%s", msg, out.String())
+		}
+	}
+	if n := keyCount(t, s); n != 0 {
+		t.Errorf("cancelled start created %d keys", n)
+	}
+
+	var bad syncBuffer
+	if err := Run(ctx, cfg(filepath.Join(dir, "missing.crt"), &bad)); err == nil {
+		t.Fatal("missing certificate with ctx done: Run = nil, want the load error")
+	}
+}
+
 // TestOIDCMetadataRoutes: discovery and JWKS are wired, readable from any
 // origin without credentials, and with /token the only routes with CORS (PRD
 // §5.4); a wrong method never falls through to the SPA's HTML.
