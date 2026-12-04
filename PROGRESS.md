@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M3.R8 Idle RSS headroom (1a4de33)
+- Done: `cache_size(-1024)` (1 MiB page cache) in `store.dsnOptions` (TestPragmas asserts it) and `debug.FreeOSMemory()` after every `pruneAudit` run. Did **not** delay the first prune: the daily run would bring the same peak back.
+- Cause (diagnostic build with `-tags memory.counters` + runtime/metrics, not committed): reading 2 M entries fills SQLite's 2 MiB page cache, and modernc.org/memory keeps freed pages **resident** for reuse (≤ 4 MiB per size class); libc has no Trim, so `PRAGMA shrink_memory` changes nothing. Plus ~2.5 MiB Go heap garbage waiting for the scavenger. 12 MiB of RSS is the binary's own file pages.
+- Numbers (arm64, footprint.sh): **seeded idle RSS 22,724,608 B** (was 27.1 MB; 3 manual runs 21.9–22.4 MiB), empty DB 18.8 MB, seeded startup 155 ms, startup verify+prune 2.55 s (unchanged), p95 /token 16.5 ms, login bundle 87,237 B gz. A 512 KiB cache would save ~1 MiB more if M4.04 needs it. E2E chromium 73/73.
+- Note: the iam-conventions pragma list doesn't mention cache_size (not edited; store sets it). Clean start: tree was clean, nothing reset. Next: M4.03 Runbooks.
+
 ### 2026-12-04 M3.R7 Negative tests for concurrency rules (88c6552)
 - Done (tests only, no product code): audit `TestPruneWhileCLIAppends` (server Prune over `pruneBatch+5` old entries while a second store+Log appends; all appends land, 2 anchors, contiguous seqs, the entry before the first anchor is a CLI entry made during Prune, full check OK in pruning + new process); authn `TestRemoveLastTwoPasskeysConcurrent` (admin + self; second removal on a second store must still be waiting after 200 ms while the first is uncommitted, then `ErrLastPasskey`); api `TestRemoveLastTwoPasskeysAtOnce` (two concurrent DELETEs → one 204, one 409 with `msgOnlyPasskey`/`msgLastPasskey`).
 - Gotchas: an unthrottled appender on a second store **starves Prune for seconds** (SQLite busy wait is unfair; one run made 74k appends), so the test's CLI sleeps 1 ms between appends. An append landing *between* prune batches can't be forced without a hook (server re-begins at once). The api `testEnv` clock now has a mutex (`e.mu`): needed whenever handlers run concurrently. One store = one connection, so the api test checks the outcome only; the cross-process locking proof is the authn test.
