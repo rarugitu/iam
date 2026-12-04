@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M5.02 `iam backup <dir>` keeps 14 dated copies (4985e7b)
+- Done: an existing directory gets `iam-<UTC date>.db` (same-day rerun replaces it); after the copy is in place, the oldest dated copies beyond `backupsKept = 14` (new copy included) are deleted, only regular files named exactly `iam-<valid date>.db`, never the new copy or the live DB. `backup.written` details gain ` removed=<names>`; stdout prints `removed old backup <path>` lines. `run()` gained a `now` parameter (`env.now`) for injected dates in tests.
+- Chart CronJob now runs `/iam backup /backup`; runbooks (backups, upgrade, restore, copy-out), README CLI table, NOTES.txt, values comment, `test/image/smoke.sh` updated. The pre-v3.2 `/backup/iam.db` is left alone (runbook: delete by hand). 16Gi backup volume fits 15 copies of a DB up to ~1 GB (seeded year 411 MB).
+- Checks: go vet/test, web build (login 87.19 KB gz), helm lint + template + kubeconform -strict clean, image rebuilt + smoke passed, shellcheck clean; seven mutations each fail a test. No E2E (no UI/HTTP change). Clean start: tree was clean, nothing reset.
+- Next: M5.03 removing a passkey ends the user's other sessions (authn/session: security package, negative tests + E2E).
+
 ### 2026-12-04 M5.01 Loopback redirect URIs always need a passkey (e283a2f)
 - Done: `needsLogin` adds `rbac.IsLoopback(req.RedirectURI)` (loopback + session → login page; `prompt=none` → `login_required`; https keeps SSO). Login page notice names client_id and host:port via new `GET /api/login/request?request=<id>` (browser-bound, `{}` otherwise; `api.Pending.Loopback`); sign-in waits for it and fails closed. docs/integration.md and the admin redirect-URI hint updated.
 - E2E fake RP moved from `http://127.0.0.1:<port>` (a loopback URI!) to `https://127.0.0.1:<port>` with iam's test cert; `loopbackApp` (http) serves `loopback.spec.ts`. Near-miss loopback cases are now Go-only coverage (rbac/oidc tests). Full E2E 243 passed; conformance exit 0 (37 modules, 1534 successes, 0 failures, 7 expected warnings) after the final UI change; login 87.19 KB gz.
