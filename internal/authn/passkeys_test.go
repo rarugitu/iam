@@ -3,7 +3,9 @@ package authn
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/rbac"
+	"github.com/rarugitu/iam/internal/session"
 )
 
 // passkey inserts a passkey for sub (no audit entry) and returns its row ID.
@@ -31,7 +34,7 @@ func (e *env) makeAdmin(sub string) {
 
 func (e *env) remove(sub string, id int64) error {
 	return e.write(func(ctx context.Context, tx *audit.Tx) error {
-		return RemovePasskey(ctx, tx, admin, sub, id)
+		return RemovePasskey(ctx, tx, admin, sub, id, "")
 	})
 }
 
@@ -350,7 +353,7 @@ func TestRemoveOwnPasskey(t *testing.T) {
 	e.passkey(bob, 4)
 	remove := func(sub string, id int64) error {
 		return e.write(func(ctx context.Context, tx *audit.Tx) error {
-			return RemoveOwnPasskey(ctx, tx, audit.Actor{ID: sub}, id)
+			return RemoveOwnPasskey(ctx, tx, audit.Actor{ID: sub}, id, "")
 		})
 	}
 
@@ -381,6 +384,202 @@ func TestRemoveOwnPasskey(t *testing.T) {
 		t.Errorf("%d audit entries, want 1", n)
 	}
 	e.verify()
+}
+
+// live reports whether session id is still in the database.
+func (e *env) live(id string) bool {
+	e.t.Helper()
+	var found bool
+	err := e.store.Read(e.t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(e.t.Context(), `SELECT EXISTS (SELECT 1 FROM sessions WHERE id_hash = ?)`, sha(e.t, id)).Scan(&found)
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return found
+}
+
+// sha is the id_hash stored for session ID id.
+func sha(t *testing.T, id string) []byte {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := sha256.Sum256(raw)
+	return h[:]
+}
+
+// PRD §5.2, §5.3: removing a passkey, by the user or an admin, ends all of
+// that user's sessions except the one making the change, in the same
+// transaction, audited as session.ended.
+func TestRemovePasskeyEndsOtherSessions(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		self   bool // My passkeys (RemoveOwnPasskey) rather than admin
+		keepOf string
+	}{
+		{"self keeps the current session", true, "alice"},
+		{"own passkey through the admin path keeps the current session", false, "alice"},
+		{"admin removing another user's passkey ends all of them", false, "root"},
+		{"no session presented ends all of them", false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			alice, root, bob := e.user("alice", rbac.StatusActive), e.user("root", rbac.StatusActive), e.user("bob", rbac.StatusActive)
+			e.makeAdmin(root)
+			a1 := e.passkey(alice, 1)
+			e.passkey(alice, 2)
+			own, other1, other2 := e.session(alice, t0), e.session(alice, t0), e.session(alice, t0)
+			rootSess, bobSess := e.session(root, t0), e.session(bob, t0)
+			keep := map[string]string{"alice": own, "root": rootSess, "": ""}[tc.keepOf]
+			by := map[string]audit.Actor{"alice": {ID: alice}, "root": {ID: root}, "": admin}[tc.keepOf]
+			err := e.write(func(ctx context.Context, tx *audit.Tx) error {
+				if tc.self {
+					return RemoveOwnPasskey(ctx, tx, by, a1, keep)
+				}
+				return RemovePasskey(ctx, tx, by, alice, a1, keep)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if e.live(other1) || e.live(other2) {
+				t.Error("another session of alice survived the removal")
+			}
+			wantOwn, ended := tc.keepOf == "alice", 2
+			if !wantOwn {
+				ended = 3
+			}
+			if e.live(own) != wantOwn {
+				t.Errorf("the current session live = %v, want %v", !wantOwn, wantOwn)
+			}
+			if !e.live(rootSess) || !e.live(bobSess) {
+				t.Error("another user's session ended")
+			}
+			if n := e.count(`SELECT count(*) FROM audit_log WHERE actor = ? AND action = 'session.ended' AND target = ? AND details = ?`,
+				by.ID, alice, fmt.Sprintf("reason=passkey_removed count=%d", ended)); n != 1 {
+				t.Errorf("%d session.ended reason=passkey_removed count=%d entries, want 1", n, ended)
+			}
+			e.verify()
+		})
+	}
+}
+
+// A refused removal ends no session, and a removal whose transaction
+// fails later leaves every session in place.
+func TestRemovePasskeyRefusedKeepsSessions(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.user("alice", rbac.StatusActive), e.user("bob", rbac.StatusActive)
+	a1 := e.passkey(alice, 1)
+	b1 := e.passkey(bob, 2)
+	e.passkey(bob, 3)
+	aliceSess, bobSess := e.session(alice, t0), e.session(bob, t0)
+	boom := errors.New("boom")
+	for _, tc := range []struct {
+		name string
+		fn   func(ctx context.Context, tx *audit.Tx) error
+		want error
+	}{
+		{"active user's last passkey", func(ctx context.Context, tx *audit.Tx) error {
+			return RemovePasskey(ctx, tx, admin, alice, a1, "")
+		}, ErrLastPasskey},
+		{"own last passkey", func(ctx context.Context, tx *audit.Tx) error {
+			return RemoveOwnPasskey(ctx, tx, audit.Actor{ID: alice}, a1, "")
+		}, ErrLastPasskey},
+		{"another user's passkey", func(ctx context.Context, tx *audit.Tx) error {
+			return RemovePasskey(ctx, tx, admin, alice, b1, "")
+		}, rbac.ErrNotFound},
+		{"transaction fails after the removal", func(ctx context.Context, tx *audit.Tx) error {
+			if err := RemovePasskey(ctx, tx, admin, bob, b1, ""); err != nil {
+				return err
+			}
+			return boom
+		}, boom},
+	} {
+		if err := e.write(tc.fn); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.name, err, tc.want)
+		}
+		if !e.live(aliceSess) || !e.live(bobSess) {
+			t.Fatalf("%s: a session ended", tc.name)
+		}
+	}
+	if n := e.count(`SELECT count(*) FROM passkeys`); n != 3 {
+		t.Errorf("%d passkeys, want 3", n)
+	}
+	if n := e.count(`SELECT count(*) FROM audit_log`); n != 0 {
+		t.Errorf("%d audit entries, want 0", n)
+	}
+}
+
+// The session that passed the request's guard may end before the removal
+// runs (another browser's removal signed it out a moment earlier). Then
+// the removal is refused: a signed-out lost device must not remove a
+// passkey and sign out the real user (PRD §5.2). A keep that isn't by's
+// own session is refused too. Nothing changes either way.
+func TestRemovePasskeyNeedsLiveKeptSession(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.user("alice", rbac.StatusActive), e.user("bob", rbac.StatusActive)
+	a1 := e.passkey(alice, 1)
+	e.passkey(alice, 2)
+	e.passkey(alice, 3)
+	current, lost := e.session(alice, t0), e.session(alice, t0)
+	bobSess := e.session(bob, t0)
+	e.exec(`DELETE FROM sessions WHERE user_sub = ? AND id_hash = ?`, alice, sha(e.t, lost))
+	for _, tc := range []struct {
+		name string
+		fn   func(ctx context.Context, tx *audit.Tx) error
+	}{
+		{"own removal from an ended session", func(ctx context.Context, tx *audit.Tx) error {
+			return RemoveOwnPasskey(ctx, tx, audit.Actor{ID: alice}, a1, lost)
+		}},
+		{"admin path from an ended session", func(ctx context.Context, tx *audit.Tx) error {
+			return RemovePasskey(ctx, tx, audit.Actor{ID: alice}, alice, a1, lost)
+		}},
+		{"keeping another user's session", func(ctx context.Context, tx *audit.Tx) error {
+			return RemoveOwnPasskey(ctx, tx, audit.Actor{ID: alice}, a1, bobSess)
+		}},
+		{"malformed session", func(ctx context.Context, tx *audit.Tx) error {
+			return RemoveOwnPasskey(ctx, tx, audit.Actor{ID: alice}, a1, "x")
+		}},
+	} {
+		if err := e.write(tc.fn); !errors.Is(err, session.ErrNoSession) {
+			t.Errorf("%s: %v, want ErrNoSession", tc.name, err)
+		}
+		if !e.live(current) || !e.live(bobSess) {
+			t.Fatalf("%s: a session ended", tc.name)
+		}
+		if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, alice); n != 3 {
+			t.Fatalf("%s: alice has %d passkeys, want 3", tc.name, n)
+		}
+	}
+	if n := e.count(`SELECT count(*) FROM audit_log`); n != 0 {
+		t.Errorf("%d audit entries, want 0", n)
+	}
+}
+
+// A self-service removal naming another user's passkey is 404 and ends no
+// session.
+func TestRemoveOwnPasskeyNotFoundKeepsSessions(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.user("alice", rbac.StatusActive), e.user("bob", rbac.StatusActive)
+	e.passkey(alice, 1)
+	e.passkey(alice, 2)
+	b1 := e.passkey(bob, 3)
+	e.passkey(bob, 4)
+	current, other := e.session(alice, t0), e.session(alice, t0)
+	bobSess := e.session(bob, t0)
+	err := e.write(func(ctx context.Context, tx *audit.Tx) error {
+		return RemoveOwnPasskey(ctx, tx, audit.Actor{ID: alice}, b1, current)
+	})
+	if !errors.Is(err, rbac.ErrNotFound) {
+		t.Fatalf("%v, want ErrNotFound", err)
+	}
+	if !e.live(current) || !e.live(other) || !e.live(bobSess) {
+		t.Error("a session ended")
+	}
+	if n := e.count(`SELECT count(*) FROM audit_log`); n != 0 {
+		t.Errorf("%d audit entries, want 0", n)
+	}
 }
 
 // credential is a verified credential with the given ID and key bytes.

@@ -12,6 +12,7 @@ import (
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/authn"
 	"github.com/rarugitu/iam/internal/rbac"
+	"github.com/rarugitu/iam/internal/session"
 )
 
 // My passkeys (PRD §5.2, §5.7): a signed-in user lists, adds, renames and
@@ -165,15 +166,27 @@ func (a *API) RenamePasskey(w http.ResponseWriter, r *http.Request, by audit.Act
 }
 
 // RemoveMyPasskey handles DELETE /api/passkeys/{id} (PRD §5.2). 404 unless
-// the passkey is the user's, 409 for their last one.
+// the passkey is the user's, 409 for their last one. The user's other
+// sessions end with it; this browser's stays.
 func (a *API) RemoveMyPasskey(w http.ResponseWriter, r *http.Request, by audit.Actor) {
 	id, ok := passkeyID(w, r)
 	if !ok {
 		return
 	}
 	a.selfChange(w, r, func(tx *audit.Tx) error {
-		return authn.RemoveOwnPasskey(r.Context(), tx, by, id)
+		return authn.RemoveOwnPasskey(r.Context(), tx, by, id, presentedSession(r))
 	})
+}
+
+// presentedSession is the session ID r's cookie carries, "" without one:
+// the session making a change, which survives the change (PRD §5.2). The
+// guards (SignedIn, Admin) have already checked it is live. Never log it.
+func presentedSession(r *http.Request) string {
+	c, err := r.Cookie(session.CookieName)
+	if err != nil {
+		return ""
+	}
+	return c.Value
 }
 
 func (a *API) registrant(r *http.Request, sub string) (*authn.User, error) {
@@ -229,8 +242,8 @@ func (a *API) selfError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusBadRequest, msgPasskeyName)
 	case errors.Is(err, rbac.ErrNotFound):
 		writeError(w, http.StatusNotFound, msgNotFound)
-	case errors.Is(err, authn.ErrUserNotActive):
-		// Disabled since the session check: the session is gone too.
+	case errors.Is(err, authn.ErrUserNotActive), errors.Is(err, session.ErrNoSession):
+		// Disabled or signed out since the session check.
 		writeError(w, http.StatusUnauthorized, msgSignIn)
 	default:
 		a.internalError(w, r, err)

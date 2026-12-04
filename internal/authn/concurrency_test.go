@@ -25,10 +25,10 @@ func TestRemoveLastTwoPasskeysConcurrent(t *testing.T) {
 		remove func(ctx context.Context, tx *audit.Tx, sub string, id int64) error
 	}{
 		{"admin", func(ctx context.Context, tx *audit.Tx, sub string, id int64) error {
-			return RemovePasskey(ctx, tx, admin, sub, id)
+			return RemovePasskey(ctx, tx, admin, sub, id, "")
 		}},
 		{"self", func(ctx context.Context, tx *audit.Tx, sub string, id int64) error {
-			return RemoveOwnPasskey(ctx, tx, audit.Actor{ID: sub, ClientIP: "10.0.0.2:443"}, id)
+			return RemoveOwnPasskey(ctx, tx, audit.Actor{ID: sub, ClientIP: "10.0.0.2:443"}, id, "")
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

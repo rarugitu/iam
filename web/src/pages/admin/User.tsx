@@ -2,12 +2,13 @@
 // disable or re-enable, issue an enrollment or re-enroll link (copyable,
 // with QR), remove single passkeys (not an active user's only one: §5.1
 // has no active user without a passkey, so the page points to a re-enroll
-// link), end all sessions, grant and revoke roles, delete. Which actions
+// link; removing one signs the user out everywhere else, PRD §5.2), end all
+// sessions, grant and revoke roles, delete. Which actions
 // show depends on the status (§5.1 lifecycle); the server enforces every
 // rule, including the last-admin one, and its message is shown. The page
 // reloads the user after each change, so it shows what the server stored.
 // Loaded lazily (App.tsx).
-import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link as RouterLink, useNavigate, useParams } from "react-router";
 import { del, get, post, put } from "../../api";
 import { BusyButton } from "../BusyButton";
@@ -27,7 +28,7 @@ import {
   type Passkey,
   type User,
 } from "./admin";
-import { closeDialog, ConfirmDialog } from "../ConfirmDialog";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { LinkPanel } from "./LinkPanel";
 
 type UserResponse = { user: User; passkeys: Passkey[]; roles: Assignment[] };
@@ -172,14 +173,6 @@ function UserDetails({ sub }: { sub: string }) {
     setRemoving(undefined);
     await change(() => del(`${api}/passkeys/${k.id}`), `${k.name} removed.`);
     document.getElementById("passkeys-heading")?.focus();
-  }
-
-  // The dialog's "Cancel and go to End all sessions" link: no removal,
-  // focus on that button.
-  function toEndSessions(e: MouseEvent<HTMLAnchorElement>) {
-    e.preventDefault();
-    closeDialog(e.currentTarget);
-    document.getElementById("end-sessions")?.focus();
   }
 
   function grantRole(e: FormEvent) {
@@ -331,12 +324,8 @@ function UserDetails({ sub }: { sub: string }) {
             <p>{name} can no longer sign in with it.</p>
             {user.status === "active" ? (
               <p>
-                Browsers already signed in, including on the device that holds it, stay signed in until their sessions
-                end, which can take up to 7 days. Ending all of {name}'s sessions signs them out; apps notice within 10
-                minutes.{" "}
-                <a href="#end-sessions" onClick={toEndSessions}>
-                  Cancel and go to End all sessions
-                </a>
+                Every other browser signed in as {name}, including on the device that holds it, is signed out; apps
+                notice within 10 minutes.
               </p>
             ) : (
               passkeys.length === 1 && (
@@ -414,7 +403,7 @@ function UserDetails({ sub }: { sub: string }) {
         <h2 id="access-heading">Access</h2>
         <div className="actions">
           {user.status === "active" && (
-            <BusyButton type="button" id="end-sessions" className="secondary" onClick={endSessions} busy={busy}>
+            <BusyButton type="button" className="secondary" onClick={endSessions} busy={busy}>
               End all sessions
             </BusyButton>
           )}

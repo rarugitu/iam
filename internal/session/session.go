@@ -158,15 +158,60 @@ func EndAll(ctx context.Context, tx *audit.Tx, by audit.Actor, sub, reason strin
 	if err != nil {
 		return 0, fmt.Errorf("session: end all: %w", err)
 	}
+	return ended(ctx, tx, by, sub, reason, res)
+}
+
+// ended audits session.ended for sub with the reason and the number of
+// sessions res deleted, unless that is none, and returns the number.
+func ended(ctx context.Context, tx *audit.Tx, by audit.Actor, sub, reason string, res sql.Result) (int64, error) {
 	n, err := res.RowsAffected()
 	if err != nil {
-		return 0, fmt.Errorf("session: end all: %w", err)
+		return 0, fmt.Errorf("session: end: %w", err)
 	}
 	if n == 0 {
 		return 0, nil
 	}
 	details := fmt.Sprintf("reason=%s count=%d", reason, n)
 	return n, tx.Record(ctx, by, "session.ended", sub, details)
+}
+
+// Held returns ErrNoSession unless id is still a session of sub. A
+// change that keeps the session making it (EndOthers) calls it in its own
+// transaction: the guard checked the session in an earlier one, and the
+// session may have ended since (PRD §5.2: a signed-out lost device must
+// not remove a passkey and sign out the real user).
+func Held(ctx context.Context, tx *sql.Tx, sub, id string) error {
+	hash, ok := idHash(id)
+	if !ok {
+		return ErrNoSession
+	}
+	var held bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM sessions WHERE id_hash = ? AND user_sub = ?)`, hash, sub).Scan(&held); err != nil {
+		return fmt.Errorf("session: held: %w", err)
+	}
+	if !held {
+		return ErrNoSession
+	}
+	return nil
+}
+
+// EndOthers revokes every session of the user except keep, the session ID
+// the request making the change presented (PRD §5.2: removing a passkey
+// ends all of that user's sessions except the one making the change). A
+// keep that isn't one of sub's live sessions (another user's, "" or
+// malformed) keeps nothing, so every session of sub ends. Audited like
+// EndAll when at least one ended; it returns how many ended.
+func EndOthers(ctx context.Context, tx *audit.Tx, by audit.Actor, sub, keep, reason string) (int64, error) {
+	hash, ok := idHash(keep)
+	if !ok {
+		return EndAll(ctx, tx, by, sub, reason)
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_sub = ? AND id_hash IS NOT ?`, sub, hash)
+	if err != nil {
+		return 0, fmt.Errorf("session: end others: %w", err)
+	}
+	return ended(ctx, tx, by, sub, reason, res)
 }
 
 // Cookie is the Set-Cookie for a session created at now with the given ID

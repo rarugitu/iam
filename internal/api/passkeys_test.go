@@ -300,7 +300,7 @@ func TestRenameMyPasskey(t *testing.T) {
 func TestRemoveMyPasskey(t *testing.T) {
 	e := newTestEnv(t)
 	sub, k1, b := e.enrolled("alice")
-	_, bk, _ := e.enrolled("bob")
+	bob, bk, _ := e.enrolled("bob")
 	id1 := strconv.FormatInt(e.passkeyID(k1.ID), 10)
 
 	wantStatus(t, b.removeMine(id1), http.StatusConflict, msgLastPasskey)
@@ -309,26 +309,94 @@ func TestRemoveMyPasskey(t *testing.T) {
 	wantStatus(t, b.removeMine(strconv.FormatInt(e.passkeyID(bk.ID), 10)), http.StatusNotFound, msgNotFound)
 	wantStatus(t, b.removeMine("abc"), http.StatusNotFound, msgNotFound)
 
+	// Two more browsers signed in as alice (the lost device among them),
+	// and one as bob.
+	lost, other := e.browser(), e.browser()
+	for _, l := range []struct {
+		b *browser
+		k *authntest.SoftKey
+	}{{lost, k1}, {other, k2}} {
+		if w := l.b.login(l.k); w.Code != http.StatusNoContent {
+			t.Fatalf("login: %d %s", w.Code, w.Body)
+		}
+	}
+	bobB := e.browser()
+	if w := bobB.login(bk); w.Code != http.StatusNoContent {
+		t.Fatalf("bob's login: %d %s", w.Code, w.Body)
+	}
+
 	if w := b.removeMine(id1); w.Code != http.StatusNoContent {
 		t.Fatalf("remove: %d %s", w.Code, w.Body)
 	}
 	if n := e.audited(sub, "passkey.removed", sub, "passkey="+id1); n != 1 {
 		t.Errorf("%d passkey.removed entries, want 1", n)
 	}
+	// PRD §5.2: alice's other sessions ended with it, in the same
+	// transaction; the browser that removed it stays signed in.
+	if !b.signedIn(sub) {
+		t.Error("the browser that removed the passkey was signed out")
+	}
+	for _, o := range []*browser{lost, other} {
+		if w := o.self(e.api.MyPasskeys, "GET", "/api/passkeys", nil); w.Code != http.StatusUnauthorized {
+			t.Errorf("another browser of alice after the removal: %d, want 401", w.Code)
+		}
+	}
+	if !bobB.signedIn(bob) {
+		t.Error("bob's session ended")
+	}
+	if n := e.audited(sub, "session.ended", sub, "reason=passkey_removed count=2"); n != 1 {
+		t.Errorf("%d session.ended reason=passkey_removed count=2 entries, want 1", n)
+	}
 	// The removed passkey no longer signs in; the other one does.
 	if w := e.browser().login(k1); w.Code == http.StatusNoContent {
 		t.Error("the removed passkey still signs in")
 	}
-	if w := e.browser().login(k2); w.Code != http.StatusNoContent {
+	again := e.browser()
+	if w := again.login(k2); w.Code != http.StatusNoContent {
 		t.Errorf("the remaining passkey: %d %s", w.Code, w.Body)
 	}
-	// Now k2 is the last one.
+	// Now k2 is the last one, and the refusal ends no session.
 	wantStatus(t, b.removeMine(strconv.FormatInt(id2, 10)), http.StatusConflict, msgLastPasskey)
+	if !again.signedIn(sub) || !b.signedIn(sub) {
+		t.Error("a refused removal ended a session")
+	}
 	if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, sub); n != 1 {
 		t.Errorf("alice has %d passkeys, want 1", n)
 	}
 	if n := e.count(`SELECT count(*) FROM passkeys WHERE id = ?`, e.passkeyID(bk.ID)); n != 1 {
 		t.Error("bob's passkey is gone")
+	}
+}
+
+// A removal whose session ended after the guard checked it is 401 and
+// changes nothing (PRD §5.2): the lost device's request was already past
+// the guard when the user's removal of its passkey signed it out.
+func TestRemovePasskeyAfterSessionEnded(t *testing.T) {
+	e := newTestEnv(t)
+	sub, k1, b := e.enrolled("alice")
+	root, _, rb := e.enrolledAdmin("root")
+	k2, k3 := authntest.New(t, []byte(sub)), authntest.New(t, []byte(sub))
+	b.addPasskey(k2)
+	b.addPasskey(k3)
+	lost := e.browser()
+	if w := lost.login(k1); w.Code != http.StatusNoContent {
+		t.Fatalf("login: %d", w.Code)
+	}
+	if w := b.removeMine(itoa(e.passkeyID(k1.ID))); w.Code != http.StatusNoContent {
+		t.Fatalf("remove: %d %s", w.Code, w.Body)
+	}
+	id2 := itoa(e.passkeyID(k2.ID))
+	// The handlers as the guards would call them, with by already checked.
+	self := func(w http.ResponseWriter, r *http.Request) { e.api.RemoveMyPasskey(w, r, audit.Actor{ID: sub}) }
+	wantStatus(t, lost.send(self, "DELETE", "/api/passkeys/x", nil, "id", id2), http.StatusUnauthorized, msgSignIn)
+	asAdmin := func(w http.ResponseWriter, r *http.Request) { e.api.RemovePasskey(w, r, audit.Actor{ID: root}) }
+	e.exec(`DELETE FROM sessions WHERE user_sub = ?`, root) // the admin signed out meanwhile
+	wantStatus(t, rb.send(asAdmin, "DELETE", "/api/admin/users/x/passkeys/y", nil, "sub", sub, "id", id2), http.StatusUnauthorized, msgSignIn)
+	if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, sub); n != 2 {
+		t.Errorf("alice has %d passkeys, want 2", n)
+	}
+	if !b.signedIn(sub) {
+		t.Error("the real user was signed out")
 	}
 }
 

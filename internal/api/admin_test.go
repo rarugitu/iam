@@ -396,11 +396,26 @@ func TestAdminRemovePasskey(t *testing.T) {
 	// With a second passkey, either can go (lost device).
 	k2 := authntest.New(t, []byte(gus))
 	id2 := gb.addPasskey(k2)
+	gb2 := e.browser()
+	if w := gb2.login(k2); w.Code != http.StatusNoContent {
+		t.Fatalf("gus's second login: %d", w.Code)
+	}
 	if w := remove(gus, itoa(id)); w.Code != http.StatusNoContent {
 		t.Fatalf("remove: %d %s", w.Code, w.Body)
 	}
 	if e.audited(root, "passkey.removed", gus, "passkey="+itoa(id)) != 1 {
 		t.Error("removal not audited")
+	}
+	// PRD §5.2: every session of gus ended in the same transaction; the
+	// admin's own session isn't one of them and stays.
+	if gb.signedIn(gus) || gb2.signedIn(gus) {
+		t.Error("a session of gus survived the removal")
+	}
+	if e.audited(root, "session.ended", gus, "reason=passkey_removed count=2") != 1 {
+		t.Error("ending gus's sessions not audited")
+	}
+	if !b.signedIn(root) {
+		t.Error("the admin was signed out")
 	}
 	if w := e.browser().login(k); w.Code != http.StatusBadRequest {
 		t.Errorf("login with the removed passkey: %d, want 400", w.Code)
@@ -424,6 +439,32 @@ func TestAdminRemovePasskey(t *testing.T) {
 	}
 	if got := e.status(gus); got != rbac.StatusInvited {
 		t.Errorf("status after re-enabling = %q, want invited", got)
+	}
+}
+
+// PRD §5.2: an admin removing one of their own passkeys on the admin page
+// keeps the session making the change and ends their others.
+func TestAdminRemoveOwnPasskey(t *testing.T) {
+	e := newTestEnv(t)
+	root, k1, b := e.enrolledAdmin("root")
+	k2 := authntest.New(t, []byte(root))
+	b.addPasskey(k2)
+	other := e.browser()
+	if w := other.login(k2); w.Code != http.StatusNoContent {
+		t.Fatalf("second login: %d", w.Code)
+	}
+	id := itoa(e.passkeyID(k1.ID))
+	if w := b.admin(e.api.RemovePasskey, "DELETE", "/api/admin/users/x/passkeys/y", nil, "sub", root, "id", id); w.Code != http.StatusNoContent {
+		t.Fatalf("remove: %d %s", w.Code, w.Body)
+	}
+	if !b.signedIn(root) {
+		t.Error("the session making the change ended")
+	}
+	if other.signedIn(root) {
+		t.Error("the admin's other session survived")
+	}
+	if e.audited(root, "session.ended", root, "reason=passkey_removed count=1") != 1 {
+		t.Error("not audited")
 	}
 }
 

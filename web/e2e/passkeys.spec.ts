@@ -2,7 +2,7 @@
 // remove, not the last one; the single-passkey nudge; focus never falls to
 // the page body (WCAG 2.4.3). Each test enrolls its own user, since the
 // tests change passkeys.
-import { expect, hold, session, signIn, test, uniqueName, type Credential } from "./fixtures";
+import { expect, freshContext, hold, replay, session, signIn, test, uniqueName, type Credential } from "./fixtures";
 import type { BrowserContext, Page } from "@playwright/test";
 import { createUser } from "./iam";
 
@@ -176,10 +176,18 @@ test("rename a passkey; an empty or blank name is rejected", async ({ page }) =>
   await expect(names(page)).toHaveText(["Work laptop"]);
 });
 
-test("remove one of two passkeys; the removed one no longer signs in", async ({ page, context }) => {
+test("remove one of two passkeys; the removed one no longer signs in", async ({ page, context, browser }) => {
   const username = await enroll(page, "remove");
   await openMyPasskeys(page, username);
   const [first, second] = await addFromAnotherDevice(page, context);
+
+  // The lost device: another browser holding the first passkey, signed in.
+  const lost = await freshContext(browser);
+  await lost.credentials.create(first.rpId, first);
+  await signIn(await lost.newPage());
+  const lostCookie = (await session(lost))!;
+  expect(await replay(browser, lostCookie)).toBe(200);
+  await lost.close();
 
   // Tell them apart: the new one is the second row.
   await page.getByRole("button", { name: "Rename Passkey" }).nth(1).click();
@@ -188,15 +196,15 @@ test("remove one of two passkeys; the removed one no longer signs in", async ({ 
   await expect(page.getByRole("status")).toHaveText("Passkey renamed.");
   await expect(names(page)).toHaveText(["Passkey", "Security key"]);
 
-  // Removing asks first, and doesn't claim the device is signed out
-  // (PRD §5.3: sessions end only by sign-out, expiry or an admin).
+  // Removing asks first, and says it signs out every other browser
+  // (PRD §5.2).
   const dialog = page.getByRole("dialog", { name: "Remove Passkey?" });
   const remove = page.getByRole("button", { name: "Remove Passkey" });
   await remove.click();
   await expect(dialog).toContainText("You can no longer sign in with it.");
   await expect(dialog).toContainText(
-    "Browsers already signed in, including on the device that holds it, stay signed in until you sign out there " +
-      "or the session ends, which can take up to 7 days.",
+    "Every other browser where you are signed in, including on the device that holds it, is signed out; apps " +
+      "there notice within 10 minutes. This browser stays signed in.",
   );
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -222,6 +230,13 @@ test("remove one of two passkeys; the removed one no longer signs in", async ({ 
   await expect(page.getByRole("heading", { name: "Your passkeys" })).toBeFocused();
   await expect(page.getByText(nudge)).toBeVisible();
   await expect(page.getByRole("button", { name: "Remove Security key" })).toBeDisabled();
+
+  // PRD §5.2: the lost device's session ended with the removal; a copy of
+  // its cookie gets 401. This browser's session lives on.
+  expect(await replay(browser, lostCookie)).toBe(401);
+  expect(await replay(browser, (await session(context))!)).toBe(200);
+  await page.reload();
+  await expect(names(page)).toHaveText(["Security key"]);
 
   // The first passkey, back in the authenticator alone, is no longer
   // accepted.

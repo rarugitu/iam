@@ -443,6 +443,100 @@ func TestEndAllRollsBackWithCaller(t *testing.T) {
 	}
 }
 
+// PRD §5.2: removing a passkey ends the user's sessions except the one
+// making the change. EndOthers keeps that one only if it is the user's.
+func TestEndOthers(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		keep  func(own, other string) string
+		kept  bool // alice's own session survives
+		count int
+	}{
+		{"own session kept", func(own, _ string) string { return own }, true, 2},
+		{"another user's session keeps nothing", func(_, other string) string { return other }, false, 3},
+		{"no session keeps nothing", func(string, string) string { return "" }, false, 3},
+		{"malformed keeps nothing", func(string, string) string { return "not-a-session" }, false, 3},
+		{"unknown keeps nothing", func(own, _ string) string { return strings.Repeat("A", len(own)) }, false, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			alice, bob := e.user("alice", "active"), e.user("bob", "active")
+			own, a2, a3 := e.create(alice, t0), e.create(alice, t0), e.create(alice, t0)
+			b := e.create(bob, t0)
+			var n int64
+			err := e.write(func(ctx context.Context, tx *audit.Tx) error {
+				var err error
+				n, err = EndOthers(ctx, tx, admin, alice, tc.keep(own, b), "passkey_removed")
+				return err
+			})
+			if err != nil || n != int64(tc.count) {
+				t.Fatalf("EndOthers: %d, %v; want %d", n, err, tc.count)
+			}
+			for _, id := range []string{a2, a3} {
+				if _, err := e.get(id, t0); !errors.Is(err, ErrNoSession) {
+					t.Error("another session of alice survived")
+				}
+			}
+			if _, err := e.get(own, t0); (err == nil) != tc.kept {
+				t.Errorf("own session: %v, kept want %v", err, tc.kept)
+			}
+			if _, err := e.get(b, t0); err != nil {
+				t.Errorf("bob's session ended: %v", err)
+			}
+			want := []string{fmt.Sprintf("session.ended %s reason=passkey_removed count=%d", alice, tc.count)}
+			if got := e.actions(); fmt.Sprint(got) != fmt.Sprint(want) {
+				t.Errorf("audit:\n got %v\nwant %v", got, want)
+			}
+		})
+	}
+}
+
+// Held: only a live session of that very user counts.
+func TestHeld(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.user("alice", "active"), e.user("bob", "active")
+	a, ended, b := e.create(alice, t0), e.create(alice, t0), e.create(bob, t0)
+	e.exec(`DELETE FROM sessions WHERE id_hash = ?`, mustHash(t, ended))
+	for _, tc := range []struct {
+		name, id string
+		want     error
+	}{
+		{"own", a, nil},
+		{"ended", ended, ErrNoSession},
+		{"another user's", b, ErrNoSession},
+		{"empty", "", ErrNoSession},
+		{"malformed", "not-a-session", ErrNoSession},
+	} {
+		err := e.store.Read(t.Context(), func(tx *sql.Tx) error { return Held(t.Context(), tx, alice, tc.id) })
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.name, err, tc.want)
+		}
+	}
+}
+
+// Only the kept session left: nothing ends, nothing is audited.
+func TestEndOthersNoneLeft(t *testing.T) {
+	e := newEnv(t)
+	alice := e.user("alice", "active")
+	own := e.create(alice, t0)
+	err := e.write(func(ctx context.Context, tx *audit.Tx) error {
+		n, err := EndOthers(ctx, tx, admin, alice, own, "passkey_removed")
+		if n != 0 {
+			t.Errorf("%d ended, want 0", n)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.actions(); len(got) != 0 {
+		t.Errorf("audited %v", got)
+	}
+	if _, err := e.get(own, t0); err != nil {
+		t.Errorf("own session: %v", err)
+	}
+}
+
 func TestCookie(t *testing.T) {
 	id := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32))
 	tests := []struct {

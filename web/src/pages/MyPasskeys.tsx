@@ -2,7 +2,7 @@
 // removes their own passkeys. With only one passkey the page urges adding
 // a second on another device or a security key, the primary recovery path;
 // that last passkey can't be removed (the API refuses too). Removing one
-// asks first, and says that browsers already signed in stay signed in. The add
+// asks first, and says that it signs out every other browser (PRD §5.2). The add
 // ceremony is fetched before the click, so navigator.credentials.create
 // runs inside the user gesture (Safari requires it), kept fresh while the
 // page waits (ceremony.ts), and fetched again after every attempt, since
@@ -219,8 +219,8 @@ export function MyPasskeys() {
         >
           <p>You can no longer sign in with it.</p>
           <p>
-            Browsers already signed in, including on the device that holds it, stay signed in until you sign out there
-            or the session ends, which can take up to 7 days.
+            Every other browser where you are signed in, including on the device that holds it, is signed out; apps
+            there notice within 10 minutes. This browser stays signed in.
           </p>
         </ConfirmDialog>
       )}

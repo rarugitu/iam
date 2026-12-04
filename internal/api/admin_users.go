@@ -203,13 +203,15 @@ func (a *API) IssueLink(w http.ResponseWriter, r *http.Request, by audit.Actor) 
 // RemovePasskey handles DELETE /api/admin/users/{sub}/passkeys/{id} (PRD
 // §5.2, §5.7). An active user's last passkey can't go (409): the admin
 // issues a re-enroll link instead (§5.1, §5.2). A disabled user's can.
+// Every session of the user ends with it, except the admin's own when the
+// admin removes one of their own passkeys here.
 func (a *API) RemovePasskey(w http.ResponseWriter, r *http.Request, by audit.Actor) {
 	id, ok := passkeyID(w, r)
 	if !ok {
 		return
 	}
 	a.change(w, r, func(tx *audit.Tx) error {
-		return authn.RemovePasskey(r.Context(), tx, by, r.PathValue("sub"), id)
+		return authn.RemovePasskey(r.Context(), tx, by, r.PathValue("sub"), id, presentedSession(r))
 	})
 }
 

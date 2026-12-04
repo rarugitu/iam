@@ -14,6 +14,7 @@ import (
 
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/rbac"
+	"github.com/rarugitu/iam/internal/session"
 )
 
 // MaxPasskeys is the most passkeys a user can have (PRD §5.1): a constant,
@@ -75,6 +76,17 @@ func ListPasskeys(ctx context.Context, tx *sql.Tx, sub string) ([]Passkey, error
 // passkey.removed (PRD §5.2, §5.8). It returns rbac.ErrNotFound unless that
 // passkey belongs to sub.
 //
+// In the same transaction it ends every session of sub except keep, the
+// session ID the request making the change presented, audited as
+// session.ended reason=passkey_removed (PRD §5.2, §5.3): a lost device that
+// is still signed in loses access. keep is the user's own session when they
+// (or an admin who is that user) remove their passkey; for an admin
+// removing another user's passkey it is not sub's, so all of sub's
+// sessions end. A refused removal ends nothing. A non-empty keep must
+// still be a session of by.ID (session.ErrNoSession otherwise): the
+// session that passed the request's guard may have ended since, e.g. a
+// lost device signed out by a removal a moment earlier.
+//
 // It refuses an active user's last passkey (ErrLastPasskey): an active
 // user without a passkey is not a state of the §5.1 lifecycle, and the way
 // to replace a lost device's only passkey is a re-enroll link (§5.2). That
@@ -82,7 +94,12 @@ func ListPasskeys(ctx context.Context, tx *sql.Tx, sub string) ([]Passkey, error
 // passkey may go: re-enabling such a user makes them invited (§5.1).
 // Self-service removal goes through RemoveOwnPasskey, which refuses every
 // last passkey.
-func RemovePasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, sub string, id int64) error {
+func RemovePasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, sub string, id int64, keep string) error {
+	if keep != "" {
+		if err := session.Held(ctx, tx.Tx, by.ID, keep); err != nil {
+			return err
+		}
+	}
 	var owned bool
 	var count int
 	var status sql.NullString
@@ -102,7 +119,11 @@ func RemovePasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, sub string
 		`DELETE FROM passkeys WHERE id = ? AND user_sub = ?`, id, sub); err != nil {
 		return fmt.Errorf("authn: remove passkey: %w", err)
 	}
-	return tx.Record(ctx, by, "passkey.removed", sub, fmt.Sprintf("passkey=%d", id))
+	if err := tx.Record(ctx, by, "passkey.removed", sub, fmt.Sprintf("passkey=%d", id)); err != nil {
+		return err
+	}
+	_, err := session.EndOthers(ctx, tx, by, sub, keep, "passkey_removed")
+	return err
 }
 
 // Registrant returns active user sub with every stored passkey, to start
@@ -190,10 +211,11 @@ func RenamePasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, sub string
 
 // RemoveOwnPasskey is My passkeys' remove: by.ID removes their own passkey
 // id, but never their last one (PRD §5.2: the last remaining passkey
-// cannot be removed). Audited as passkey.removed.
+// cannot be removed). Audited as passkey.removed; ends by.ID's sessions
+// except keep, the one making the request (see RemovePasskey).
 //
 // Errors: rbac.ErrNotFound unless the passkey is by.ID's, ErrLastPasskey.
-func RemoveOwnPasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, id int64) error {
+func RemoveOwnPasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, id int64, keep string) error {
 	var owned bool
 	var count int
 	if err := tx.QueryRowContext(ctx, `
@@ -207,7 +229,7 @@ func RemoveOwnPasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, id int6
 	if count <= 1 {
 		return ErrLastPasskey
 	}
-	return RemovePasskey(ctx, tx, by, by.ID, id)
+	return RemovePasskey(ctx, tx, by, by.ID, id, keep)
 }
 
 // passkeyName returns name without surrounding white space, and whether

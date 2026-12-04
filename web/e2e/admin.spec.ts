@@ -15,6 +15,7 @@ import {
   expect,
   freshContext,
   hold,
+  replay,
   session,
   sessionCookie,
   signIn,
@@ -238,7 +239,7 @@ test("a re-enroll link, then deleting the user", async ({ page, browser }) => {
   await other.close();
 });
 
-test("removing a passkey asks first and says signed-in browsers stay signed in", async ({ page, browser }) => {
+test("removing a passkey asks first and signs the user out everywhere", async ({ page, browser }) => {
   const username = uniqueName("adm-rmkey");
   const link = await createUser(page, username);
   const other = await freshContext(browser);
@@ -261,8 +262,8 @@ test("removing a passkey asks first and says signed-in browsers stay signed in",
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText(`${username} can no longer sign in with it.`);
   await expect(dialog).toContainText(
-    "Browsers already signed in, including on the device that holds it, stay signed in until their sessions end, " +
-      `which can take up to 7 days. Ending all of ${username}'s sessions signs them out; apps notice within 10 minutes.`,
+    `Every other browser signed in as ${username}, including on the device that holds it, is signed out; apps ` +
+      "notice within 10 minutes.",
   );
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -277,13 +278,8 @@ test("removing a passkey asks first and says signed-in browsers stay signed in",
   await expect(dialog).toBeHidden();
   await expect(removeButtons).toHaveCount(2);
 
-  // The link removes nothing and leads to the End all sessions button.
-  await removeButtons.first().click();
-  await dialog.getByRole("link", { name: "Cancel and go to End all sessions" }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByRole("button", { name: "End all sessions" })).toBeFocused();
-  await expect(removeButtons).toHaveCount(2);
-
+  const userCookie = (await session(other))!;
+  expect(await replay(browser, userCookie)).toBe(200);
   await removeButtons.first().click();
   await dialog.getByRole("button", { name: "Remove passkey" }).click();
   await expect(page.getByRole("status").first()).toHaveText("Passkey removed.");
@@ -292,9 +288,10 @@ test("removing a passkey asks first and says signed-in browsers stay signed in",
   await expect(removeButtons).toHaveCount(0);
   await expect(page.getByText(`This is ${username}'s only passkey, so it can't be removed.`)).toBeVisible();
 
-  // As the dialog says, the user's browser is still signed in.
-  await userPage.goto("/passkeys");
-  await expect(userPage.getByText(`Signed in as ${username}`)).toBeVisible();
+  // PRD §5.2: the user's browser was signed out with the removal; a copy
+  // of its cookie gets 401. The admin's session lives on.
+  expect(await replay(browser, userCookie)).toBe(401);
+  expect(await replay(browser, (await session(page.context()))!)).toBe(200);
 
   // The removed passkey (the first in the list: the enrolled one) no
   // longer signs in anywhere (PRD §5.2); the other one still does.
@@ -327,7 +324,7 @@ test("a disabled user's only passkey can be removed; re-enabling makes them invi
   await expect(dialog).toContainText(
     `It is their only passkey: re-enabling ${username} then makes them invited, with a new enrollment link.`,
   );
-  await expect(dialog).not.toContainText("stay signed in");
+  await expect(dialog).not.toContainText("is signed out");
   await dialog.getByRole("button", { name: "Remove passkey" }).click();
   await expect(page.getByText("No passkeys.")).toBeVisible();
 

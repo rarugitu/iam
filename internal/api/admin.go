@@ -88,6 +88,9 @@ func (a *API) signedIn(w http.ResponseWriter, r *http.Request) (string, bool) {
 // Anything unexpected is a logged 500.
 func (a *API) adminError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, session.ErrNoSession):
+		// The admin's session ended since the guard checked it.
+		writeError(w, http.StatusUnauthorized, msgSignIn)
 	case errors.Is(err, rbac.ErrNotFound):
 		writeError(w, http.StatusNotFound, msgNotFound)
 	case errors.Is(err, rbac.ErrInvalidUsername):
