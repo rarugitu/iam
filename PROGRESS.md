@@ -8,6 +8,11 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M4.05b Conformance in CI passes (27ad1b1)
+- Done: no code change. The workflow's command `test/conformance/run.sh` **exit 0** in 1m32s: Config plan passed; oidcc-test-plan 37 modules, 1534 successes, 0 failures, 7 warnings (all covered by the five accepted entries), 7 expected skips. GitHub workflow not triggered (per the task).
+- Checks: go vet/test, web build green (login 86.99 KB gz); actionlint v1.7.12 (installed with `go install` into ~/go/bin) clean on all three workflows.
+- Clean start: tree was clean, nothing reset. Next: M5.01 loopback redirect URIs always need a passkey (PRD §5.4; touches internal/oidc, so rerun `run.sh` afterwards to be sure).
+
 ### 2026-12-04 M2.12b Conformance: no unexpected warnings (e012456)
 - Done: the four PRD v3.2 §9 claim-design warnings added to `test/conformance/expected-failures.json` (now exactly the five accepted results). Three of them (`oidcc-server`, `oidcc-claims-essential`, `oidcc-scope-profile`) are logged outside any block, so `current-block` is `""`; the runner matches it exactly. One `oidcc-server` entry covers all three of that module's warnings.
 - Check: `test/conformance/run.sh` **exit 0** (~2.5 min): Config plan passed; oidcc-test-plan 37 modules, 1534 successes, 0 failures, 7 warnings, all expected. go vet/test and web build green (login 86.99 KB gz). Skill text already matched v3.2; not edited.
