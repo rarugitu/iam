@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M3.99 Close M3 (369d9c5)
+- Done: `/security-review` on the M3 diff (`a50e68b..f82f7aa`: M3.01–M3.06 plus M2.R2–M2.R7) found nothing at confidence ≥ 7, so no code changed. PR #6 body has a new `### M3` subsection (areas checked + accepted-by-design items), **M3 is ticked**, and the M2 "no browser binding" item is struck through as fixed by M2.R3.
+- The review ran as one subagent over the non-test code (~70 s); with no findings, the false-positive step had nothing to verify. `go vet`, `go test ./...` and `npm run build` green (login bundle 85.87 KB gz); E2E not rerun (no code change).
+- Still open, not security: focus falls to `body` when buttons go disabled during a request (listed in the PR body as a follow-up candidate).
+- Clean start: tree was clean, nothing reset. Next: M4.01 Backup CLI (`iam backup <file>` with `VACUUM INTO`, test during concurrent writes; copy must open and verify the audit chain).
+
 ### 2026-12-04 M3.06 Remaining E2E (e594ad3)
 - Done: `web/e2e/security.spec.ts` covers CSRF (no-cors fetch + form POST to `/api/admin/users/{sub}/disable` from a same-site sibling `https://localhost:<random>` served by node with the run's cert, and from the cross-site `rp`, both 403; a same-origin control gets 204) and CSP on every page incl. QR (headers + h1 rendered). **`fixtures.ts` now has an auto `csp` fixture**: every context (fixture `context` and `freshContext`) reports `securitypolicyviolation` events via `exposeBinding` + init script, and any violation fails the test; a test that triggers one on purpose must empty the `csp` list. The old console-based `cspErrors` helpers are gone.
 - Last-admin rule E2E needs exactly one admin, so there is a **third iam** (`soloEnv`, `https://localhost:8445`, `solo.db`, log `playwright/iam-solo.log`) and a `solo` project (`@solo` tag, Chromium); other projects `grepInvert` both tags. Cookies ignore ports, so solo tests must never visit 8443. firefox/webkit projects already existed.
