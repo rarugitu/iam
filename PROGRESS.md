@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M2.R7 Honest /token p95 benchmark (9e87f93)
+- Done: `BenchmarkTokenExchange` moved to `internal/oidc/tokenbench_test.go`: `httptest` TLS server (`POST /token` on a mux), 8 clients on kept-alive connections (`MaxConnsPerHost` = `MaxIdleConnsPerHost` = 8, handshakes in a GET→405 warm-up before the timer), client-side latency to end of body; reports `p50-ms`/`p95-ms`, `b.Fatalf` when p95 ≥ 50 ms over ≥ 20 exchanges (the b.N=1 probe only reports). New CI step "p95 /token gate (PRD §9)" runs it with `GOMAXPROCS=2 -benchtime 2000x` after `go test -race`.
+- Numbers (GOMAXPROCS=2, 2000 exchanges, 10-core arm64 sandbox, empty DB): **p95 16.3–17.7 ms, p50 ~5.6 ms** over 5 runs; under `-race` p95 31 ms. Mutation: a 60 ms sleep in `Token` → p95 ~81 ms, benchmark FAILs (sleep reverted, not committed). M4.04 reruns it on the seeded DB.
+- Gotcha: at `srv.Close` the server may log "TLS handshake error … use of closed network connection" for an idle conn whose client Finished it hadn't read yet (instrumented: exactly 8 conns, nothing extra). Server `ErrorLog` now goes to `b.Output()` (visible with `-v` or on failure).
+- Clean start: tree was clean, nothing reset. Next: M3.03 Admin clients and roles UI (extend `web/e2e/admin.spec.ts`; rebuild `bin/iam` after `npm run build`).
+
 ### 2026-12-04 M2.R6 Cross-site POST /authorize keeps SSO (c5372f9)
 - Done: `Authorize` answers a POST without the session cookie with 303 to `GET /authorize?<form params>` (step 2 in its doc comment), placed **after** the client_id/redirect_uri check, so bad clients still get the error page directly. Nothing issued, parked or set on the POST. Closes the M2.R3 note about cross-site POSTs replacing `__Host-iam_authorize`.
 - Tests: new `internal/oidc/crosssite_test.go` (`e.crossSitePost(p)` sends no cookies; `TestAuthorizePostBounce`, `TestAuthorizePostKeepsOtherTabs`). The `e.authorize` helper now asserts and follows the bounce (`bounced(t, w, p)`); `e.authorizeOnce` doesn't follow. E2E `oidc.spec.ts` "cross-site POST /authorize" (2 tests; `crossSitePost(tab, fields)` asserts no session cookie on the POST and a 303). Both Go and E2E tests fail on a binary without the fix.
