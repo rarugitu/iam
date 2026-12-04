@@ -40,6 +40,7 @@ const challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 type authEnv struct {
 	*env
 	sessions map[string]string // sub → session ID
+	browser  string            // the test browser's BrowserCookieName value; "" until /authorize sets it
 }
 
 func newAuthEnv(t testing.TB) *authEnv {
@@ -136,9 +137,17 @@ func (e *authEnv) authorize(method string, p url.Values, sub string) *httptest.R
 	if sub != "" {
 		r.AddCookie(&http.Cookie{Name: session.CookieName, Value: e.sessions[sub]})
 	}
+	if e.browser != "" {
+		r.AddCookie(&http.Cookie{Name: BrowserCookieName, Value: e.browser})
+	}
 	w := httptest.NewRecorder()
 	e.op.Authorize(w, r)
 	checkBare(e.t, method, w)
+	for _, c := range w.Result().Cookies() {
+		if c.Name == BrowserCookieName {
+			e.browser = c.Value
+		}
+	}
 	return w
 }
 
@@ -657,46 +666,46 @@ func TestAuthorizeKeepsSessionAlive(t *testing.T) {
 func TestPendingStore(t *testing.T) {
 	now := t0
 	p := newPendingStore(func() time.Time { return now })
-	first := p.add(authRequest{ClientID: "first"})
-	second := p.add(authRequest{ClientID: "second"})
-	if req, ok := p.take(second); !ok || req.ClientID != "second" {
+	first := p.add(authRequest{ClientID: "first"}, anyBrowser)
+	second := p.add(authRequest{ClientID: "second"}, anyBrowser)
+	if req, ok := p.take(second, anyBrowser); !ok || req.ClientID != "second" {
 		t.Fatalf("take = %v %v", req, ok)
 	}
-	if _, ok := p.take(second); ok {
+	if _, ok := p.take(second, anyBrowser); ok {
 		t.Errorf("taken twice")
 	}
-	if _, ok := p.take("nope"); ok {
+	if _, ok := p.take("nope", anyBrowser); ok {
 		t.Errorf("unknown ID taken")
 	}
 	// A flood stays within the cap and evicts the oldest.
 	var last string
 	for range MaxPending + 50 {
-		last = p.add(authRequest{})
+		last = p.add(authRequest{}, anyBrowser)
 	}
 	if n := p.len(); n != MaxPending {
 		t.Errorf("len = %d, want %d", n, MaxPending)
 	}
-	if _, ok := p.take(first); ok {
+	if _, ok := p.take(first, anyBrowser); ok {
 		t.Errorf("oldest entry not evicted")
 	}
-	if _, ok := p.take(last); !ok {
+	if _, ok := p.take(last, anyBrowser); !ok {
 		t.Errorf("newest entry missing")
 	}
 	// Expiry.
 	p = newPendingStore(func() time.Time { return now })
-	a := p.add(authRequest{})
+	a := p.add(authRequest{}, anyBrowser)
 	now = now.Add(PendingTTL - time.Second)
-	b := p.add(authRequest{})
+	b := p.add(authRequest{}, anyBrowser)
 	now = now.Add(time.Second)
-	if _, ok := p.take(a); ok {
+	if _, ok := p.take(a, anyBrowser); ok {
 		t.Errorf("expired entry taken")
 	}
-	if _, ok := p.take(b); !ok {
+	if _, ok := p.take(b, anyBrowser); !ok {
 		t.Errorf("live entry missing")
 	}
-	p.add(authRequest{})
+	p.add(authRequest{}, anyBrowser)
 	now = now.Add(PendingTTL)
-	p.add(authRequest{})
+	p.add(authRequest{}, anyBrowser)
 	if n := p.len(); n != 1 {
 		t.Errorf("expired entries kept: len = %d", n)
 	}
@@ -740,7 +749,7 @@ func TestPendingCopiesStrings(t *testing.T) {
 		t.Skip("url.ParseQuery copies values now; nothing to check")
 	}
 	p := newPendingStore(func() time.Time { return t0 })
-	got, _ := p.take(p.add(req))
+	got, _ := p.take(p.add(req, anyBrowser), anyBrowser)
 	for name, s := range map[string]string{
 		"client_id": got.ClientID, "redirect_uri": got.RedirectURI, "state": got.State,
 		"nonce": got.Nonce, "code_challenge": got.CodeChallenge, "hint sub": got.HintSub,

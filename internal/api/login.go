@@ -62,7 +62,9 @@ func (a *API) LoginBegin(w http.ResponseWriter, r *http.Request) {
 // Answers 204 with the session cookie. With a request ID it then resumes
 // that authorization request (PRD §5.4, §7) and answers 200 with
 // loginFinishResponse; a failed login leaves the request pending, so the
-// user can try again.
+// user can try again. Only the browser that sent the request to
+// /authorize can resume it (oidc.BrowserCookieName); any other gets the
+// expired-request error page after signing in.
 //
 // Failures: 400 when the ceremony is missing or expired (msgStartAgain) or
 // the passkey is unknown, fails verification or is refused
@@ -174,7 +176,7 @@ func (a *API) LoginFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The session's auth_time, to the second (session.Create).
-	loc, err := a.resume(ctx, req.Request, owner.Sub, time.Unix(now.Unix(), 0))
+	loc, err := a.resume(r, req.Request, owner.Sub, time.Unix(now.Unix(), 0))
 	if err != nil {
 		// Signed in, but no code: the app can start again.
 		a.internalError(w, r, err)

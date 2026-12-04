@@ -1,6 +1,21 @@
 // Usernameless passkey login (PRD §5.2) and the session cookie (PRD §5.3).
-import { codeFlow, expect, registerApp, session, sessionCookie, signIn, test, uniqueName } from "./fixtures";
-import { createUser, rpId } from "./iam";
+import {
+  appRedirect,
+  authorizeURL,
+  callback,
+  codeFlow,
+  exchange,
+  expect,
+  freshContext,
+  pkce,
+  registerApp,
+  session,
+  sessionCookie,
+  signIn,
+  test,
+  uniqueName,
+} from "./fixtures";
+import { createUser, issuer, rpId } from "./iam";
 
 test("usernameless login with a registered passkey", async ({ page, context, admin }) => {
   expect(admin.rpId).toBe(rpId);
@@ -81,4 +96,52 @@ test("the login page resumes the authorization request", async ({ page, context,
   expect(await session(context)).toBeDefined();
   await codeFlow(page, client, { login: true, extra: { prompt: "login" } });
   expect(await session(context)).toBeDefined();
+});
+
+// PRD §5.2, §5.4; RFC 9700 §4.7: /authorize binds the pending request to the
+// browser with a __Host- cookie. A login page URL that leaks to another
+// browser signs that browser in but ends on the error page, with no code;
+// the request stays pending and finishes in its own browser.
+test("a leaked login page URL can't finish the request in another browser", async ({
+  page,
+  context,
+  admin,
+  browser,
+}) => {
+  expect(admin).toBeDefined();
+  await signIn(page);
+  const client = await registerApp(page.request);
+
+  // Someone else, with a passkey of their own in their own browser.
+  const username = uniqueName("other");
+  const link = createUser(username);
+  const other = await freshContext(browser);
+  const otherPage = await other.newPage();
+  await otherPage.goto(link);
+  await otherPage.getByRole("button", { name: "Create a passkey" }).click();
+  await expect(otherPage.getByRole("heading", { name: "Passkey registered" })).toBeVisible();
+
+  // This browser starts an authorization request and must sign in.
+  await context.clearCookies();
+  const { verifier, challenge } = pkce();
+  const tab = await context.newPage();
+  await tab.goto(authorizeURL(client, challenge));
+  await expect(tab).toHaveURL(/\/login\?request=[\w-]{43}$/);
+  const binding = (await context.cookies(issuer)).find((c) => c.name === "__Host-iam_authorize");
+  expect(binding).toMatchObject({ httpOnly: true, secure: true, sameSite: "Lax", path: "/", domain: "localhost" });
+
+  // The URL leaks to the other browser, which signs in on it.
+  await otherPage.goto(tab.url());
+  await otherPage.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await expect(otherPage).toHaveURL(/\/error\?reason=expired$/);
+  await expect(otherPage.getByText("was started in another browser")).toBeVisible();
+  await other.close();
+
+  // The request is still pending here.
+  const landed = await appRedirect(tab, () => tab.getByRole("button", { name: "Sign in with a passkey" }).click());
+  expect(`${landed.origin}${landed.pathname}`).toBe(callback);
+  expect(landed.searchParams.get("state")).toBe("st-e2e");
+  await tab.close();
+  const tokens = await exchange(page.request, client, landed.searchParams.get("code")!, verifier);
+  expect(tokens.token_type).toBe("Bearer");
 });

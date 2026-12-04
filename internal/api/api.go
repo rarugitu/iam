@@ -26,9 +26,9 @@ type API struct {
 }
 
 // Resume finishes the pending authorization request id for sub, signed in
-// by a passkey ceremony at authTime, and returns where the browser goes
-// next (oidc.OIDC.Resume).
-type Resume func(ctx context.Context, id, sub string, authTime time.Time) (string, error)
+// by a passkey ceremony at authTime, if r comes from the browser that sent
+// it, and returns where the browser goes next (oidc.OIDC.Resume).
+type Resume func(r *http.Request, id, sub string, authTime time.Time) (string, error)
 
 // LogoutRedirect returns where the browser goes after a confirmed logout:
 // the app's registered post-logout redirect URI with state, or iam's

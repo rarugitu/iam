@@ -15,6 +15,7 @@ import (
 
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/authn/authntest"
+	"github.com/rarugitu/iam/internal/oidc"
 	"github.com/rarugitu/iam/internal/rbac"
 )
 
@@ -172,7 +173,11 @@ func TestLoginResumeFailures(t *testing.T) {
 
 	for name, id := range map[string]string{
 		"unknown": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-		"expired": func() string { id := e.browser().authorize(nil); e.clock = e.clock.Add(10 * time.Minute); return id }(),
+		"expired": func() string {
+			id := b.authorize(url.Values{"prompt": {"login"}})
+			e.clock = e.clock.Add(10 * time.Minute)
+			return id
+		}(),
 	} {
 		if loc := redirectOf(t, b.loginFor(k, id)); loc != "/error?reason=expired" || !b.signedIn(alice) {
 			t.Errorf("%s ID: %q, signed in %v", name, loc, b.signedIn(alice))
@@ -181,5 +186,40 @@ func TestLoginResumeFailures(t *testing.T) {
 	// Without an ID the login API answers as before.
 	if w := b.login(k); w.Code != http.StatusNoContent {
 		t.Errorf("plain login: %d %s", w.Code, w.Body)
+	}
+}
+
+// PRD §5.2, §5.4; RFC 9700 §4.7: a login page URL that leaks to another
+// browser is useless there. Signing in with it signs that browser in and
+// ends on the expired-request page with no code; the request stays pending,
+// and the browser that sent it to /authorize still gets its code.
+func TestLoginResumeOtherBrowser(t *testing.T) {
+	e := newTestEnv(t)
+	e.registerApp()
+	alice, kAlice, _ := e.enrolled("alice")
+	bob, kBob, attacker := e.enrolled("bob")
+	victim := e.browser()
+	id := victim.authorize(nil)
+	if _, ok := victim.cookies[oidc.BrowserCookieName]; !ok {
+		t.Fatal("/authorize set no browser cookie")
+	}
+
+	if loc := redirectOf(t, attacker.loginFor(kBob, id)); loc != "/error?reason=expired" {
+		t.Errorf("other browser: %q, want the expired-request page", loc)
+	}
+	if !attacker.signedIn(bob) {
+		t.Error("the other browser's own login failed")
+	}
+	// A browser that has a cookie of its own, from its own request.
+	attacker.authorize(url.Values{"prompt": {"login"}})
+	if loc := redirectOf(t, attacker.loginFor(kBob, id)); loc != "/error?reason=expired" {
+		t.Errorf("other browser with its own request: %q", loc)
+	}
+	if n := e.count(`SELECT count(*) FROM auth_codes`); n != 0 {
+		t.Fatalf("%d codes issued to the other browser", n)
+	}
+
+	if sub, _ := e.codeFor(redirectOf(t, victim.loginFor(kAlice, id))); sub != alice {
+		t.Errorf("code for %s, want alice", sub)
 	}
 }

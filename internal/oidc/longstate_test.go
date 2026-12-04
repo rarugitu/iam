@@ -135,14 +135,14 @@ func bigRequest() authRequest {
 func TestPendingStoreBytes(t *testing.T) {
 	p := newPendingStore(func() time.Time { return t0 })
 	big := bigRequest()
-	first := p.add(big)
+	first := p.add(big, anyBrowser)
 	size := p.size()
 	if size < 10_000 {
 		t.Fatalf("entry size %d, want at least the strings' 10 KB", size)
 	}
 	var last string
 	for range MaxPending {
-		last = p.add(big)
+		last = p.add(big, anyBrowser)
 	}
 	if got := p.size(); got > MaxPendingBytes || got <= MaxPendingBytes-size {
 		t.Errorf("size = %d, want within one entry below %d", got, MaxPendingBytes)
@@ -150,11 +150,11 @@ func TestPendingStoreBytes(t *testing.T) {
 	if n := p.len(); n != MaxPendingBytes/size || n*size != p.size() {
 		t.Errorf("len = %d, size = %d, entry = %d", n, p.size(), size)
 	}
-	if _, ok := p.take(first); ok {
+	if _, ok := p.take(first, anyBrowser); ok {
 		t.Error("oldest entry not evicted")
 	}
 	before := p.size()
-	if req, ok := p.take(last); !ok || req.State != big.State || req.Nonce != big.Nonce {
+	if req, ok := p.take(last, anyBrowser); !ok || req.State != big.State || req.Nonce != big.Nonce {
 		t.Error("newest entry missing or changed")
 	}
 	if got := p.size(); got != before-size {
@@ -162,7 +162,7 @@ func TestPendingStoreBytes(t *testing.T) {
 	}
 	// Small entries make room by evicting large ones, oldest first.
 	for range MaxPending {
-		p.add(authRequest{})
+		p.add(authRequest{}, anyBrowser)
 	}
 	if n := p.len(); n != MaxPending {
 		t.Errorf("len = %d, want %d", n, MaxPending)

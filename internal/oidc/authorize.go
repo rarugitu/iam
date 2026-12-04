@@ -68,8 +68,9 @@ type authError struct {
 //     belong to an active user, and a new passkey ceremony is needed for
 //     prompt=login, for a session at least max_age seconds old, and for an
 //     id_token_hint naming someone else. Then prompt=none answers
-//     login_required; otherwise the request waits in the pending store
-//     while the login page runs the ceremony.
+//     login_required; otherwise the request waits in the pending store,
+//     bound to this browser by BrowserCookieName, while the login page
+//     runs the ceremony.
 //  4. Otherwise iam issues a code and redirects with code, state and iss
 //     (RFC 9207).
 //
@@ -147,7 +148,7 @@ func (o *OIDC) Authorize(w http.ResponseWriter, r *http.Request) {
 			o.redirectError(w, r, redirectURI, state, authError{"login_required", "the user must sign in"})
 			return
 		}
-		id := o.pending.add(req)
+		id := o.pending.add(req, bindBrowser(w, r))
 		redirect(w, r, "/login?"+url.Values{"request": {id}}.Encode())
 		return
 	}

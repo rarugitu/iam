@@ -3,7 +3,10 @@ package oidc
 import (
 	"container/list"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -25,15 +28,36 @@ const (
 )
 
 // pendingOverhead approximates what an entry costs besides its strings:
-// the map slot, the list element and the entry itself.
-const pendingOverhead = 256
+// the map slot, the list element and the entry itself, browser hash
+// included.
+const pendingOverhead = 288
 
 // pendingIDSize is the number of random bytes in a pending request ID.
 const pendingIDSize = 32
 
+// BrowserCookieName binds pending authorization requests to the browser
+// that sent them to /authorize (PRD §5.2's ceremony binding, applied to
+// §5.4's login page; RFC 9700 §4.7). Without it, whoever learns a
+// /login?request=<id> URL could sign in with their own passkey on someone
+// else's request and get a code for that request's PKCE challenge and
+// state (login CSRF). The value is per browser, not per request, so
+// several tabs or apps can wait on the login page at once. The __Host-
+// prefix makes browsers refuse it unless it is Secure, has Path=/ and no
+// Domain. SameSite=Lax lets top-level GET navigations to /authorize carry
+// it, so tabs keep sharing one value. A cross-site POST to /authorize
+// carries no Lax cookie, so it gets a new value that replaces the old one,
+// and requests other tabs left pending then end on the expired-request
+// page (PLAN M2.R6 turns such POSTs into GETs).
+const BrowserCookieName = "__Host-iam_authorize"
+
+// browserIDSize is the number of random bytes in a BrowserCookieName value
+// (iam-conventions: bearer secrets are 32 random bytes, base64url).
+const browserIDSize = 32
+
 type pendingEntry struct {
 	id      string
 	req     authRequest
+	browser [sha256.Size]byte // SHA-256 of the browser cookie's value
 	created time.Time
 	size    int // entrySize, counted in pendingStore.bytes
 }
@@ -62,10 +86,10 @@ func newPendingStore(now func() time.Time) *pendingStore {
 	return &pendingStore{now: now, byID: make(map[string]*list.Element), order: list.New()}
 }
 
-// add stores req and returns its ID, which the login page carries in its
-// URL. Expired entries are dropped first, then the oldest until the new
-// entry fits both caps.
-func (p *pendingStore) add(req authRequest) string {
+// add stores req for the browser whose cookie hashes to browser and
+// returns its ID, which the login page carries in its URL. Expired entries
+// are dropped first, then the oldest until the new entry fits both caps.
+func (p *pendingStore) add(req authRequest, browser [sha256.Size]byte) string {
 	raw := make([]byte, pendingIDSize)
 	rand.Read(raw) // crypto/rand.Read never fails (Go ≥ 1.24)
 	id := base64.RawURLEncoding.EncodeToString(raw)
@@ -90,18 +114,23 @@ func (p *pendingStore) add(req authRequest) string {
 		}
 		p.remove(e)
 	}
-	p.byID[id] = p.order.PushBack(&pendingEntry{id: id, req: req, created: now, size: size})
+	p.byID[id] = p.order.PushBack(&pendingEntry{id: id, req: req, browser: browser, created: now, size: size})
 	p.bytes += size
 	return id
 }
 
-// take removes the request with the given ID and returns it. It reports
-// false for an unknown, used, evicted or expired ID.
-func (p *pendingStore) take(id string) (authRequest, bool) {
+// take removes the request with the given ID and returns it, if it was
+// stored for the browser whose cookie hashes to browser. It reports false
+// for an unknown, used, evicted or expired ID, and for another browser's
+// request, which stays pending so its own browser can still finish it.
+func (p *pendingStore) take(id string, browser [sha256.Size]byte) (authRequest, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	e, ok := p.byID[id]
 	if !ok {
+		return authRequest{}, false
+	}
+	if subtle.ConstantTimeCompare(e.Value.(*pendingEntry).browser[:], browser[:]) != 1 {
 		return authRequest{}, false
 	}
 	pe := p.remove(e)
@@ -131,4 +160,45 @@ func (p *pendingStore) len() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return len(p.byID)
+}
+
+// browserKey returns the hash of r's browser cookie, and false when r has
+// none. Only the canonical encoding of exactly browserIDSize bytes counts.
+func browserKey(r *http.Request) ([sha256.Size]byte, bool) {
+	c, err := r.Cookie(BrowserCookieName)
+	if err != nil {
+		return [sha256.Size]byte{}, false
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(c.Value)
+	if err != nil || len(raw) != browserIDSize {
+		return [sha256.Size]byte{}, false
+	}
+	return sha256.Sum256(raw), true
+}
+
+// bindBrowser returns the hash of r's browser cookie, creating a new value
+// when r has no valid one, and sets the cookie on w so that it lives
+// PendingTTL from now, as long as the request about to be stored.
+func bindBrowser(w http.ResponseWriter, r *http.Request) [sha256.Size]byte {
+	value := ""
+	if c, err := r.Cookie(BrowserCookieName); err == nil {
+		value = c.Value
+	}
+	key, ok := browserKey(r)
+	if !ok {
+		raw := make([]byte, browserIDSize)
+		rand.Read(raw) // crypto/rand.Read never fails (Go ≥ 1.24)
+		value = base64.RawURLEncoding.EncodeToString(raw)
+		key = sha256.Sum256(raw)
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     BrowserCookieName,
+		Value:    value,
+		Path:     "/",
+		MaxAge:   int(PendingTTL / time.Second),
+		Secure:   true,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+	return key
 }
