@@ -59,7 +59,9 @@ func TestSPA(t *testing.T) {
 		{"GET", "/.gitkeep", 200, "no-cache", "text/html", testIndex},
 		// Server paths never fall through to the SPA, registered or not.
 		{"GET", "/token", 404, "", "text/plain", ""},
-		{"GET", "/userinfo", 404, "", "text/plain", ""},
+		// /userinfo without a token is an RFC 6750 challenge (PRD §5.5).
+		{"GET", "/userinfo", 401, "no-store", "", ""},
+		{"PUT", "/userinfo", 405, "", "text/plain", ""},
 		// /authorize without a client goes to iam's error page (PRD §5.4).
 		{"GET", "/authorize", 302, "no-store", "", ""},
 		{"POST", "/authorize", 303, "no-store", "", ""},

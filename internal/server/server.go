@@ -161,6 +161,10 @@ func routes(s *store.Store, k *keys.Keys, logger *slog.Logger, ui *api.API, op *
 	mux.HandleFunc("POST /authorize", op.Authorize)
 	// Public clients call it from the browser (PRD §5.4 CORS).
 	mux.Handle("POST /token", cors(op.Token))
+	// An Authorization header makes browsers send a CORS preflight first.
+	mux.Handle("GET /userinfo", cors(op.UserInfo))
+	mux.Handle("POST /userinfo", cors(op.UserInfo))
+	mux.Handle("OPTIONS /userinfo", cors(userinfoPreflight))
 
 	apiMux := http.NewServeMux()
 	// Enrollment and re-enroll links (PRD §5.2).
@@ -248,6 +252,16 @@ func cors(h http.HandlerFunc) http.Handler {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		h(w, r)
 	})
+}
+
+// userinfoPreflight answers the CORS preflight that a browser app sends
+// before calling /userinfo with its access token in the Authorization
+// header (PRD §5.4 CORS, §5.5 Userinfo). Credentials stay disallowed.
+func userinfoPreflight(w http.ResponseWriter, _ *http.Request) {
+	h := w.Header()
+	h.Set("Access-Control-Allow-Methods", "GET, POST")
+	h.Set("Access-Control-Allow-Headers", "Authorization")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // healthz reports that the process is up (PRD §8 liveness probe).

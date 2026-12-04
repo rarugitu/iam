@@ -203,24 +203,8 @@ func (o *OIDC) consumeCode(ctx context.Context, code string, now time.Time) (gra
 			Scan(&g.username, &g.status); err != nil {
 			return fmt.Errorf("oidc: code user: %w", err)
 		}
-		// PRD §5.5: only the requesting client's roles.
-		g.roles = []string{}
-		rows, err := tx.QueryContext(ctx, `
-			SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-			WHERE ur.user_sub = ? AND r.client_id = ? ORDER BY r.name`, g.sub, g.clientID)
-		if err != nil {
-			return fmt.Errorf("oidc: roles: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var role string
-			if err := rows.Scan(&role); err != nil {
-				return fmt.Errorf("oidc: roles: %w", err)
-			}
-			g.roles = append(g.roles, role)
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("oidc: roles: %w", err)
+		if g.roles, err = clientRoles(ctx, tx, g.sub, g.clientID); err != nil {
+			return err
 		}
 		// The key is read per token, so a CLI rotation applies at once.
 		s, err := o.keys.Active(ctx, tx, now)
@@ -231,6 +215,30 @@ func (o *OIDC) consumeCode(ctx context.Context, code string, now time.Time) (gra
 		return nil
 	})
 	return g, err
+}
+
+// clientRoles returns sub's roles on clientID, sorted and never nil: only
+// the requesting client's roles go into tokens and userinfo (PRD §5.5).
+func clientRoles(ctx context.Context, tx *sql.Tx, sub, clientID string) ([]string, error) {
+	roles := []string{}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+		WHERE ur.user_sub = ? AND r.client_id = ? ORDER BY r.name`, sub, clientID)
+	if err != nil {
+		return nil, fmt.Errorf("oidc: roles: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var role string
+		if err := rows.Scan(&role); err != nil {
+			return nil, fmt.Errorf("oidc: roles: %w", err)
+		}
+		roles = append(roles, role)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("oidc: roles: %w", err)
+	}
+	return roles, nil
 }
 
 // sign issues the ID token and the access token for g at now.

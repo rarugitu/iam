@@ -372,6 +372,62 @@ func TestTokenRoute(t *testing.T) {
 	}
 }
 
+// TestUserInfoRoute: GET and POST /userinfo are wired, answer any origin
+// without credentials (PRD §5.4 CORS), are no-store (PRD §6) and refuse
+// a missing token with an RFC 6750 challenge; the preflight a browser
+// sends for the Authorization header is answered; other methods never
+// reach the SPA's HTML.
+func TestUserInfoRoute(t *testing.T) {
+	h := testHandler(t)
+	cross := map[string]string{"Origin": "https://app.example.com", "Sec-Fetch-Site": "cross-site"}
+	for _, method := range []string{"GET", "POST"} {
+		w := do(h, method, "/userinfo", cross)
+		if w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") != "Bearer" {
+			t.Errorf("%s /userinfo: %d, WWW-Authenticate %q", method, w.Code, w.Header().Get("WWW-Authenticate"))
+		}
+		for name, want := range map[string]string{
+			"Access-Control-Allow-Origin":      "*",
+			"Access-Control-Allow-Credentials": "",
+			"Cache-Control":                    "no-store",
+			"X-Content-Type-Options":           "nosniff",
+		} {
+			if got := w.Header().Get(name); got != want {
+				t.Errorf("%s /userinfo: %s = %q, want %q", method, name, got, want)
+			}
+		}
+	}
+
+	pre := map[string]string{
+		"Origin":                         "https://app.example.com",
+		"Access-Control-Request-Method":  "GET",
+		"Access-Control-Request-Headers": "authorization",
+	}
+	w := do(h, "OPTIONS", "/userinfo", pre)
+	if w.Code != http.StatusNoContent || w.Body.Len() != 0 {
+		t.Errorf("OPTIONS /userinfo: %d %q", w.Code, w.Body)
+	}
+	for name, want := range map[string]string{
+		"Access-Control-Allow-Origin":      "*",
+		"Access-Control-Allow-Methods":     "GET, POST",
+		"Access-Control-Allow-Headers":     "Authorization",
+		"Access-Control-Allow-Credentials": "",
+	} {
+		if got := w.Header().Get(name); got != want {
+			t.Errorf("OPTIONS /userinfo: %s = %q, want %q", name, got, want)
+		}
+	}
+	// No other endpoint gets a preflight answer.
+	if w := do(h, "OPTIONS", "/token", pre); w.Header().Get("Access-Control-Allow-Headers") != "" {
+		t.Errorf("OPTIONS /token allows headers: %v", w.Header())
+	}
+
+	for _, method := range []string{"PUT", "DELETE"} {
+		if w := do(h, method, "/userinfo", nil); w.Code != http.StatusMethodNotAllowed || strings.Contains(w.Body.String(), "<html") {
+			t.Errorf("%s /userinfo: %d %s", method, w.Code, w.Body)
+		}
+	}
+}
+
 // OIDC endpoints are cross-origin by design, so CrossOriginProtection
 // covers /api/* only.
 func TestCrossOriginProtectionOnlyOnAPI(t *testing.T) {

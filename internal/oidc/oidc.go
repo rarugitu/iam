@@ -1,6 +1,6 @@
 // Package oidc holds iam's OAuth2/OIDC endpoints (PRD §5.4, §5.5):
-// discovery, JWKS, /authorize and /token so far; /userinfo and /logout
-// come in later tasks. internal/server registers the handler methods.
+// discovery, JWKS, /authorize, /token and /userinfo so far; /logout comes
+// in a later task. internal/server registers the handler methods.
 package oidc
 
 import (
