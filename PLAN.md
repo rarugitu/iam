@@ -93,7 +93,7 @@ Ordered tasks for PRD §10 milestones M1–M4. 1.0 (external review, restore dri
 - [x] **M4.03 Runbooks.** `docs/runbooks.md`: restore, node failure, lost master key, root of trust; install notes. deps: M4.02. PRD §5.2, §8. Check: every command in it matches the CLI and chart.
 - [x] **M4.04 Seeded footprint and perf.** Seed 3,000 users and a year of audit entries (test helper, not in the binary); rerun startup, RSS and `/token` p95. deps: M3.99. PRD §9. Check: gates pass; numbers in PROGRESS.md.
 - [x] **M4.05a Conformance workflow.** `.github/workflows/conformance.yml`: a `workflow_dispatch` and `v*` tag job running `test/conformance/run.sh` (the M2.12 command), uploading `test/conformance/out/`. deps: M2.12a. PRD §9, §10 M4. Check: YAML parses (actionlint clean); the same command runs locally to the end with no results beyond the M2.12b ones.
-- [ ] **M4.05b Conformance in CI passes.** The workflow and `run.sh` exit 0 (M2.12b unblocked by PRD v3.2). Don't trigger the GitHub workflow; the local run of the workflow's command is the check. deps: M2.12b, M4.05a. PRD §9, §11. Check: same command passes locally.
+- [x] **M4.05b Conformance in CI passes.** The workflow and `run.sh` exit 0 (M2.12b unblocked by PRD v3.2). Don't trigger the GitHub workflow; the local run of the workflow's command is the check. deps: M2.12b, M4.05a. PRD §9, §11. Check: same command passes locally.
 - [x] **M4.99 Close M4.** `/security-review`, fix, list the rest in the PR body; set `STATUS: DONE` when nothing else is open. deps: all M4 tasks done or blocked.
 
 ## M4 review fixes (independent review of M4 at 7b4763f)
