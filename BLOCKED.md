@@ -25,3 +25,13 @@ Things only the owner can settle. Each entry:
   - C. Keep §11 strict and run the plan without these modules. The runner has no clean way to exclude modules, and it hides real results; not recommended.
 - Recommendation: A. The warnings show deliberate PRD design choices, not protocol bugs. After the PRD change, add the four entries and M2.12b is a single rerun.
 - Tasks skipped because of it: M2.12b. M4.05 (conformance in CI) can be built, but its "same command passes locally" check needs this decision.
+
+## M2.R1: loopback redirect URIs get codes silently through SSO (needs a PRD §5.4 change)
+- Date: 2026-12-04
+- What blocks it: spec gap, found by the independent M2 review. §5.4 allows loopback redirect URIs on any port and auto-approves every request. With a live iam session, any local process (or another app on the same device) can listen on a loopback port and open `/authorize?client_id=<app>&redirect_uri=http://localhost:<port>/cb&prompt=none` with its own PKCE challenge. iam redirects a code to it with no user interaction, and the process redeems it for an access token with the user's roles that the app's API accepts. "One client per app" (§5.6) makes it likely that production clients also carry a dev loopback URI. RFC 8252 §8.6 and RFC 9700 §4.1 say servers should not auto-approve native clients whose identity they can't verify.
+- Options:
+  - A. For loopback redirect URIs, always run a passkey ceremony (as with `prompt=login`) and show the `client_id` and redirect host on the login page; `prompt=none` gives `login_required`. Small code change; native apps lose silent renewal.
+  - B. Keep any-port loopback but document that clients with loopback URIs must be separate dev-only clients (e.g. `<app>-dev`) with no production roles. No code change; relies on admin discipline.
+  - C. Drop the loopback rule from §5.4 (exact match only). Breaks native and local-dev clients that pick random ports.
+- Recommendation: A (the reviewer's suggestion), plus B's guidance in the developer docs.
+- Tasks skipped because of it: none yet. Implement as `M2.R1` once §5.4 is amended.
