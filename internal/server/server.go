@@ -71,6 +71,12 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
+	// The container log witnesses CLI-written entries too (PRD §5.8).
+	stopWitness, err := cfg.Audit.Witness(ctx, cfg.Store, audit.WitnessPoll)
+	if err != nil {
+		return err
+	}
+	defer stopWitness()
 	ui := api.New(cfg.Issuer, cfg.Store, cfg.Audit, ceremonies, cfg.Logger, time.Now)
 	dist, err := fs.Sub(web.Dist, "dist")
 	if err != nil {

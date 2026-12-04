@@ -3,7 +3,8 @@
 // over the entry and the previous entry's hash. Entries are appended inside
 // the caller's write transaction (BEGIN IMMEDIATE, so the server and a CLI
 // command can't fork the chain) and, once that transaction commits, emitted
-// to slog as the independent witness copy.
+// to slog as the independent witness copy. `iam serve` also witnesses the
+// entries other processes append (see Witness).
 package audit
 
 import (
@@ -82,6 +83,7 @@ type Log struct {
 	key    []byte
 	logger *slog.Logger
 	now    func() time.Time
+	w      *cursor // set by Witness in `iam serve`; nil in the CLI
 }
 
 // New derives the HMAC key from the 32-byte master key. logger receives the
@@ -125,6 +127,13 @@ func (l *Log) Write(ctx context.Context, s *store.Store, fn func(tx *Tx) error) 
 	})
 	if err != nil {
 		return err
+	}
+	if l.w != nil && l.w.s == s {
+		// Emits the committed entries together with any another process
+		// appended before them, in sequence order. The commit already
+		// happened, so a cancelled request must not skip it.
+		l.catchUp(context.WithoutCancel(ctx))
+		return nil
 	}
 	for _, e := range committed {
 		l.emit(ctx, e)
@@ -256,17 +265,15 @@ func (l *Log) Verify(ctx context.Context, s *store.Store, from, to int64) error 
 			}
 		}
 		rows, err := tx.QueryContext(ctx,
-			`SELECT seq, time, actor, action, target, client_ip, details, prev_hash, hash
-			 FROM audit_log WHERE seq BETWEEN ? AND ? ORDER BY seq`, from, to)
+			`SELECT `+entryColumns+` FROM audit_log WHERE seq BETWEEN ? AND ? ORDER BY seq`, from, to)
 		if err != nil {
 			return fmt.Errorf("audit: verify: %w", err)
 		}
 		defer rows.Close()
 		want := from
 		for rows.Next() {
-			var e Entry
-			if err := rows.Scan(&e.Seq, &e.Time, &e.Actor, &e.Action, &e.Target,
-				&e.ClientIP, &e.Details, &e.PrevHash, &e.Hash); err != nil {
+			e, err := scanEntry(rows)
+			if err != nil {
 				return fmt.Errorf("audit: verify: %w", err)
 			}
 			if e.Seq != want {
@@ -289,4 +296,14 @@ func (l *Log) Verify(ctx context.Context, s *store.Store, from, to int64) error 
 		}
 		return nil
 	})
+}
+
+const entryColumns = `seq, time, actor, action, target, client_ip, details, prev_hash, hash`
+
+// scanEntry reads one row selected with entryColumns.
+func scanEntry(rows *sql.Rows) (Entry, error) {
+	var e Entry
+	err := rows.Scan(&e.Seq, &e.Time, &e.Actor, &e.Action, &e.Target,
+		&e.ClientIP, &e.Details, &e.PrevHash, &e.Hash)
+	return e, err
 }

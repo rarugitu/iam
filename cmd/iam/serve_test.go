@@ -21,6 +21,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/rarugitu/iam/internal/audit"
 )
 
 // writeTestCert writes a self-signed certificate for 127.0.0.1 and returns
@@ -146,8 +148,16 @@ func TestServe(t *testing.T) {
 		t.Fatalf("missing security headers: %v", resp.Header)
 	}
 
-	// The CLI writes to the live database while the server runs (PRD §7).
+	// The CLI writes to the live database while the server runs (PRD §7),
+	// and the server's log witnesses the CLI's audit entries (PRD §5.8).
 	e.token(e.run("admin", "create", "alice"))
+	deadline = time.Now().Add(audit.WitnessPoll + 3*time.Second)
+	for !strings.Contains(stderr.String(), `"actor":"cli","action":"user.created"`) {
+		if time.Now().After(deadline) {
+			t.Fatalf("CLI audit entry not in the server log within one poll: %s", stderr)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 
 	cancel()
 	select {
