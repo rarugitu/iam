@@ -36,8 +36,8 @@ const (
 	// stays under Kubernetes' default 30 s termination grace period.
 	shutdownTimeout = 25 * time.Second
 
-	// readyTimeout bounds /readyz while another process holds the write
-	// lock.
+	// readyTimeout bounds the /readyz check while another process holds
+	// the write lock.
 	readyTimeout = 2 * time.Second
 
 	// HTTP timeouts: there is no rate limiting (PRD §6), so slow clients
@@ -136,7 +136,7 @@ func serve(ctx context.Context, ln net.Listener, h http.Handler, certs *certRelo
 func routes(s *store.Store, logger *slog.Logger, ui *api.API, dist fs.FS) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz)
-	mux.HandleFunc("GET /readyz", readyz(s, logger))
+	mux.Handle("GET /readyz", newReadiness(s.CheckWritable, time.Now, logger))
 
 	apiMux := http.NewServeMux()
 	// Enrollment and re-enroll links (PRD §5.2).
@@ -208,22 +208,4 @@ func apiMiddleware(next http.Handler) http.Handler {
 func healthz(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Write([]byte("ok\n"))
-}
-
-// readyz reports whether the database is writable now (PRD §8). M2.03
-// adds the active signing key check.
-func readyz(s *store.Store, logger *slog.Logger) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
-		defer cancel()
-		if err := s.CheckWritable(ctx); err != nil {
-			logger.Warn("not ready", "err", err)
-			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte("database not writable\n"))
-			return
-		}
-		w.Write([]byte("ok\n"))
-	}
 }
