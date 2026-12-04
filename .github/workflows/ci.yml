@@ -34,13 +34,11 @@ jobs:
         run: go mod verify
 
       # PRD §7: exactly three direct Go modules. A module outside the allowlist
-      # fails. Until the task that imports go-jose lands (M2.04 JWKS or M2.06
-      # token signing; M2.03 keys use only the stdlib), an allowlisted module
-      # that is not required yet is only a warning; set EXACT to true once all
-      # three are in go.mod.
+      # fails, and so does a missing one (EXACT; all three are required since
+      # M2.04 imported go-jose for /jwks.json).
       - name: Direct Go modules (PRD §7)
         env:
-          EXACT: "false"
+          EXACT: "true"
         run: |
           allowed="github.com/go-jose/go-jose/v4
           github.com/go-webauthn/webauthn

@@ -27,6 +27,7 @@ import (
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/authn"
 	"github.com/rarugitu/iam/internal/keys"
+	"github.com/rarugitu/iam/internal/oidc"
 	"github.com/rarugitu/iam/internal/session"
 	"github.com/rarugitu/iam/internal/store"
 )
@@ -66,7 +67,11 @@ func testRoutes(t *testing.T, s *store.Store) http.Handler {
 	if err := log.Write(t.Context(), s, func(tx *audit.Tx) error { return k.Maintain(t.Context(), tx, time.Now()) }); err != nil {
 		t.Fatal(err)
 	}
-	return routes(s, k, logger, api.New("https://iam.example.com", s, log, c, logger, time.Now), testDist)
+	op, err := oidc.New("https://iam.example.com", s, logger, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return routes(s, k, logger, api.New("https://iam.example.com", s, log, c, logger, time.Now), op, testDist)
 }
 
 func testHandler(t *testing.T) http.Handler {
@@ -647,5 +652,46 @@ func TestGracefulShutdown(t *testing.T) {
 	}
 	if err := <-stopped; err != nil {
 		t.Fatalf("serve: %v", err)
+	}
+}
+
+// TestOIDCMetadataRoutes: discovery and JWKS are wired, readable from any
+// origin without credentials, and the only routes so far with CORS (PRD
+// §5.4); a wrong method never falls through to the SPA's HTML.
+func TestOIDCMetadataRoutes(t *testing.T) {
+	h := testHandler(t)
+	origin := map[string]string{"Origin": "https://app.example.com"}
+	for _, c := range []struct{ target, body string }{
+		{"/.well-known/openid-configuration", `"issuer":"https://iam.example.com"`},
+		{"/jwks.json", `"alg":"RS256"`},
+	} {
+		w := do(h, "GET", c.target, origin)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), c.body) {
+			t.Errorf("GET %s: %d %s", c.target, w.Code, w.Body)
+		}
+		if got := w.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+			t.Errorf("GET %s: Access-Control-Allow-Origin = %q, want *", c.target, got)
+		}
+		if got := w.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+			t.Errorf("GET %s: Access-Control-Allow-Credentials = %q, want none", c.target, got)
+		}
+		if w.Header().Get("Content-Security-Policy") == "" {
+			t.Errorf("GET %s: no security headers", c.target)
+		}
+		if w := do(h, "HEAD", c.target, nil); w.Code != http.StatusOK {
+			t.Errorf("HEAD %s: %d", c.target, w.Code)
+		}
+		if w := do(h, "POST", c.target, origin); w.Code == http.StatusOK || strings.Contains(w.Body.String(), "<html") {
+			t.Errorf("POST %s: %d %s", c.target, w.Code, w.Body)
+		}
+	}
+	if got := do(h, "GET", "/jwks.json", nil).Header().Get("Cache-Control"); got != "public, max-age=3600" {
+		t.Errorf("/jwks.json Cache-Control = %q", got)
+	}
+	// Nothing else is CORS-enabled: not the cookie-based API, not the UI.
+	for _, target := range []string{"/api/admin/users", "/api/nope", "/healthz", "/readyz", "/", "/login", "/.well-known/nope"} {
+		if got := do(h, "GET", target, origin).Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Errorf("GET %s: Access-Control-Allow-Origin = %q, want none", target, got)
+		}
 	}
 }

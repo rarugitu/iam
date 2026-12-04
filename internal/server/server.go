@@ -18,6 +18,7 @@ import (
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/authn"
 	"github.com/rarugitu/iam/internal/keys"
+	"github.com/rarugitu/iam/internal/oidc"
 	"github.com/rarugitu/iam/internal/rbac"
 	"github.com/rarugitu/iam/internal/store"
 	"github.com/rarugitu/iam/web"
@@ -88,6 +89,10 @@ func Run(ctx context.Context, cfg Config) error {
 	stopKeys := maintainKeys(ctx, cfg.Keys, cfg.Audit, cfg.Store, keys.MaintainInterval, time.Now, cfg.Logger)
 	defer stopKeys()
 	ui := api.New(cfg.Issuer, cfg.Store, cfg.Audit, ceremonies, cfg.Logger, time.Now)
+	op, err := oidc.New(cfg.Issuer, cfg.Store, cfg.Logger, time.Now)
+	if err != nil {
+		return err
+	}
 	dist, err := fs.Sub(web.Dist, "dist")
 	if err != nil {
 		return fmt.Errorf("server: %w", err)
@@ -96,7 +101,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("server: %w", err)
 	}
-	return serve(ctx, ln, routes(cfg.Store, cfg.Keys, cfg.Logger, ui, dist), certs, certPollInterval, cfg.Logger)
+	return serve(ctx, ln, routes(cfg.Store, cfg.Keys, cfg.Logger, ui, op, dist), certs, certPollInterval, cfg.Logger)
 }
 
 // serve runs h over TLS on ln until ctx is done. It closes ln.
@@ -140,13 +145,17 @@ func serve(ctx context.Context, ln net.Listener, h http.Handler, certs *certRelo
 	return nil
 }
 
-// routes registers every route (iam-conventions: one function). Later
-// tasks add the OIDC endpoints on mux (and keep spa.go's serverPaths in
-// step) and the UI's JSON API on apiMux. dist is the built web UI.
-func routes(s *store.Store, k *keys.Keys, logger *slog.Logger, ui *api.API, dist fs.FS) http.Handler {
+// routes registers every route (iam-conventions: one function). OIDC
+// endpoints go on mux (keep spa.go's serverPaths in step), the UI's JSON
+// API on apiMux. dist is the built web UI.
+func routes(s *store.Store, k *keys.Keys, logger *slog.Logger, ui *api.API, op *oidc.OIDC, dist fs.FS) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz)
 	mux.Handle("GET /readyz", newReadiness(readyCheck(s, k, time.Now), time.Now, logger))
+
+	// OIDC (PRD §5.4, §5.5).
+	mux.Handle("GET /.well-known/openid-configuration", cors(op.Discovery))
+	mux.Handle("GET /jwks.json", cors(op.JWKS))
 
 	apiMux := http.NewServeMux()
 	// Enrollment and re-enroll links (PRD §5.2).
@@ -223,6 +232,16 @@ func apiMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		protected.ServeHTTP(w, r)
+	})
+}
+
+// cors lets any origin read the response, without credentials (PRD §5.4).
+// Only discovery, /jwks.json, /token and /userinfo use it; none of them
+// reads cookies, so restricting origins would add nothing.
+func cors(h http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		h(w, r)
 	})
 }
 
