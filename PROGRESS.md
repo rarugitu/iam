@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M2.12a First conformance run (3239b0a); M2.12b blocked
+- Done: split M2.12. Full run `test/conformance/run.sh` takes **~2.5 min end to end** (the plan itself ~70 s; codereuse-30seconds is the long module). Config plan PASSED; oidcc-test-plan 37 modules, 0 failures; prompt-login/max-age-1/ensure-registered-redirect-uri/request-object-with-redirect-uri/redirect-uri-query-added end in REVIEW (screenshots uploaded, runner accepts). New `expected-skips.json` (7 modules, PRD-cited). The codereuse entry never matched before: the runner fnmatches `configuration-filename` against the **absolute** config path, so entries use `"*/iam.json"`.
+- Blocked (BLOCKED.md M2.12b): 4 unexpected warnings that the PRD prescribes: oidcc-server (`preferred_username`+`roles` in the ID token with scope=openid), claims-essential (no `name`), scope-profile (no profile claims), acr-values (no `acr`). Runner exits 1 until the owner decides; recommended: accept them in §9/§11 and add 4 expected entries. Don't add them without that decision.
+- Skill `oidc-conformance` corrected: `oidcc-redirect-uri-query-OK` is not in the static-client plan; only the plain callback URI is registered.
+- Next: M2.99 Close M2 (all other M2 tasks are `[x]`, M2.12b is `[!]`). Run `/security-review` on the M2 diff (`git diff 1997b16..HEAD` covers M2.01–M2.12a) and update the PR body. M4.05 can be built later, but its local-pass check waits on M2.12b.
+
 ### 2026-12-04 M2.11 Conformance harness (8f6df96)
 - Done: `test/conformance/` (`SUITE_VERSION` release-v5.3.5, `pkceproxy/` + its Dockerfile, `compose.iam.yml`, `iam.json`, `runner.patch`, `expected-failures.json` with only codereuse-30seconds, copied from the suite's own `.gitlab-ci/expected-failures-oidcc.json`), `web/e2e/conformance-driver.mjs` (`bootstrap` mode + poller), and **`test/conformance/run.sh`**, which does everything from setup to teardown (`CONFORMANCE_KEEP=1` keeps containers; extra args go to the runner). No `expected-skips.json` yet: run.sh passes it only if it exists. M2.12 creates it.
 - Sandbox: added `127.0.0.1 localhost.emobix.co.uk iam.test` to `/etc/hosts` (run.sh checks). gitlab.com, pypi and the image registries all worked. `run.sh --list` takes 19 s; skill `oidc-conformance` "Running" section corrected (certs-keys dir, compose path resolution, hidden `#submission_complete`, screenshot API).
