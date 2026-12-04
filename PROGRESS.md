@@ -1,12 +1,17 @@
 # Progress
 
-STATUS: RUNNING
+STATUS: DONE
 
 `STATUS` is `RUNNING`, `DONE` (every PLAN.md task is `[x]` or `[!]` and nothing more can be built) or `BLOCKED` (every remaining `[ ]` task depends on a `[!]` one). The loop script stops on `DONE` or `BLOCKED`.
 
 ## Handoff notes
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
+
+### 2026-12-04 M5.R99 Close the M5 review fixes (938a25d); STATUS: DONE
+- Done: `/security-review` (sub-agent) on `ce2775b..89fb0ce`. One finding (confidence 8): `server.Run` started the audit witness (which logs the head on every start) before the key check, so crash-loop restarts under a replaced key logged entry N with the new fingerprint and the runbook's fingerprint check read "not replaced". Fixed: `checkKeys` runs before `Witness`; runbook sentence added; `TestRunRefusedStartWitnessesNothing` (fails without the early check). Two notes below confidence 7 (`backup.written` without `checkedWrite`; anchor written with a clock >1 y behind) are in the PR #6 body, not fixed.
+- Checks: go vet/test, web build (login 87.18 KB gz), 3 Go modules, full E2E 243 passed (all projects), `test/conformance/run.sh` exit 0 (37 modules, 1534 successes, 0 failures, 7 expected warnings); E2E and conformance rerun on the fixed `bin/iam`. PR #6 body: "M5 review fixes" milestone line + subsection.
+- Every PLAN.md task is `[x]` → `STATUS: DONE`. Clean start: tree was clean, nothing reset.
 
 ### 2026-12-04 M5.R7 Document https loopback URIs (8e7cb9d)
 - Done: docs/integration.md "Native apps and local development" gains a paragraph: `https` on localhost/127.0.0.1/[::1] is an ordinary https URI (exact match, port included, silent SSO), so dev clients only. Admin client page redirect-URI hint says the same in one sentence. No code change; `internal/rbac/clients.go` already behaved so.
