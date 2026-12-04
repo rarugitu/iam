@@ -25,7 +25,9 @@ type idTokenHint struct {
 // sub and client (id_token_hint, PRD §5.3, §5.4): RS256 with the key its
 // kid names, among the keys published now, and iss = the issuer. Access
 // tokens (typ at+jwt) are refused. Expiry is not checked: an expired hint
-// is accepted when its signature verifies.
+// is accepted when its signature verifies. Only errors wrapping
+// errBadIDToken mean "not iam's ID token"; any other error (reading the
+// keys failed) says nothing about the token.
 func (o *OIDC) verifyIDToken(ctx context.Context, token string) (idTokenHint, error) {
 	tok, err := jwt.ParseSigned(token, []jose.SignatureAlgorithm{jose.RS256})
 	if err != nil {

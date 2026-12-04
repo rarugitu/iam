@@ -67,7 +67,9 @@ type authError struct {
 //  3. The browser's session (which counts as activity, PRD §5.3) must
 //     belong to an active user, and a new passkey ceremony is needed for
 //     prompt=login, for a session at least max_age seconds old, and for an
-//     id_token_hint naming someone else. Then prompt=none answers
+//     id_token_hint naming someone else (a hint iam didn't sign counts as
+//     missing; a store error while checking it is a 500, never "missing",
+//     OIDC Core §3.1.2.1). Then prompt=none answers
 //     login_required; otherwise the request waits in the pending store,
 //     bound to this browser by BrowserCookieName, while the login page
 //     runs the ceremony.
@@ -125,10 +127,26 @@ func (o *OIDC) Authorize(w http.ResponseWriter, r *http.Request) {
 		o.redirectError(w, r, redirectURI, "", authError{"invalid_request", "state must be sent at most once and be at most " + strconv.Itoa(maxEchoed) + " bytes"})
 		return
 	}
-	req, aerr := o.parseAuthRequest(r, params)
+	req, aerr := o.parseAuthRequest(params)
 	if aerr != nil {
 		o.redirectError(w, r, redirectURI, state, *aerr)
 		return
+	}
+	if hint := params.Get("id_token_hint"); hint != "" {
+		// A hint iam can't verify counts as missing, as for /logout (PRD
+		// §5.3): it is a hint, not a credential, and apps check sub
+		// themselves. Any other error (the store failing) must not drop
+		// it: without the hint, prompt=none would issue a code for the
+		// session's user although the app asked about someone else.
+		h, err := o.verifyIDToken(ctx, hint)
+		switch {
+		case errors.Is(err, errBadIDToken):
+			o.logger.Info("authorize: id_token_hint ignored", "err", err)
+		case err != nil:
+			o.internalError(w, r, err)
+			return
+		}
+		req.HintSub = h.Sub
 	}
 	req.ClientID, req.RedirectURI, req.State = clientID, redirectURI, state
 
@@ -187,8 +205,9 @@ func needsLogin(req authRequest, sess session.Session, now int64) bool {
 }
 
 // parseAuthRequest checks every parameter but client_id, redirect_uri and
-// state, which the caller already has.
-func (o *OIDC) parseAuthRequest(r *http.Request, params url.Values) (authRequest, *authError) {
+// state, which the caller already has, and id_token_hint, which needs the
+// store.
+func (o *OIDC) parseAuthRequest(params url.Values) (authRequest, *authError) {
 	// Request objects are not supported (PRD §5.4, OIDC Core §6.1, §6.2).
 	if present(params, "request") {
 		return authRequest{}, &authError{"request_not_supported", "request objects are not supported"}
@@ -252,16 +271,6 @@ func (o *OIDC) parseAuthRequest(r *http.Request, params url.Values) (authRequest
 			return authRequest{}, &authError{"invalid_request", "max_age must be a non-negative number of seconds"}
 		}
 		req.MaxAge = n
-	}
-	if hint := params.Get("id_token_hint"); hint != "" {
-		// A hint iam can't verify counts as missing, as for /logout (PRD
-		// §5.3): it is a hint, not a credential, and apps check sub
-		// themselves.
-		h, err := o.verifyIDToken(r.Context(), hint)
-		if err != nil {
-			o.logger.Info("authorize: id_token_hint ignored", "err", err)
-		}
-		req.HintSub = h.Sub
 	}
 	return req, nil
 }

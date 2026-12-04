@@ -28,7 +28,8 @@ const (
 // (form body) (PRD §5.3, OpenID Connect RP-Initiated Logout 1.0 §2-§3):
 //
 //   - id_token_hint must be an ID token iam signed; an expired one is
-//     accepted, and one that can't be verified counts as missing.
+//     accepted, and one that can't be verified counts as missing. A store
+//     error while checking it is a 500, never "missing".
 //   - The browser returns to post_logout_redirect_uri, with state, only when
 //     it exactly matches a post-logout URI registered for the client named
 //     by client_id or by the hint's aud, and they agree when both are
@@ -74,8 +75,13 @@ func (o *OIDC) Logout(w http.ResponseWriter, r *http.Request) {
 	var hint idTokenHint
 	if tok := get("id_token_hint"); tok != "" {
 		var err error
-		if hint, err = o.verifyIDToken(ctx, tok); err != nil {
+		hint, err = o.verifyIDToken(ctx, tok)
+		switch {
+		case errors.Is(err, errBadIDToken):
 			o.logger.Info("logout: id_token_hint ignored", "err", err)
+		case err != nil:
+			o.internalError(w, r, err)
+			return
 		}
 	}
 	clientID := get("client_id")
