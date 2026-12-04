@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -38,10 +39,28 @@ type env struct {
 	logs *bytes.Buffer
 }
 
-func newEnv(t testing.TB) *env {
+func newEnv(t testing.TB) *env { return newEnvFrom(t, "") }
+
+// newEnvFrom is newEnv over a copy of the database file seed (none if
+// seed is ""), such as one filled by test/footprint/seed.
+func newEnvFrom(t testing.TB, seed string) *env {
 	t.Helper()
 	e := &env{t: t, path: filepath.Join(t.TempDir(), "iam.db"), now: t0, logs: new(bytes.Buffer)}
+	if seed != "" {
+		copyFile(t, seed, e.path)
+	}
 	e.s = openStore(t, e.path)
+	if seed != "" {
+		// The copy's signing keys (if a server ran on it) are sealed
+		// with another master key; maintain makes the test's own.
+		err := e.s.Write(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), `DELETE FROM signing_keys`)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	var err error
 	logger := slog.New(slog.NewJSONHandler(io.MultiWriter(e.logs, t.Output()), nil))
 	if e.log, err = audit.New(make([]byte, 32), logger, func() time.Time { return e.now }); err != nil {
@@ -55,6 +74,29 @@ func newEnv(t testing.TB) *env {
 	}
 	e.maintain()
 	return e
+}
+
+// copyFile copies the closed SQLite file src to dst.
+func copyFile(t testing.TB, src, dst string) {
+	t.Helper()
+	if _, err := os.Stat(src + "-wal"); err == nil {
+		t.Fatalf("%s-wal exists: close the seeding process first", src)
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func openStore(t testing.TB, path string) *store.Store {

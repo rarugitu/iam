@@ -8,7 +8,9 @@
 #
 # Gates: binary < 20 MiB, login bundle < 200 KB gz, startup to /readyz = 200
 # < 1 s and idle RSS < 30 MB, the last two on an empty DB and on one seeded
-# to the §9 scale (3,000 users, a year of audit entries). Linux only
+# to the §9 scale (3,000 users, a year of audit entries), and p95 /token
+# < 50 ms on 2 vCPU on a copy of the seeded DB (BenchmarkTokenExchange with
+# BENCH_SEED_DB; CI also runs it on an empty DB). Linux only
 # (/proc). The server gets only the PRD §8 env vars and a throwaway cert and
 # master key; nothing here is a test hook in the binary.
 set -euo pipefail
@@ -86,6 +88,24 @@ measure "empty DB"
 # PRD §9: 3,000 users; 1–2 M audit entries per year.
 go run ./test/footprint/seed
 echo "seeded DB: $(stat -c %s "$IAM_DB") bytes"
+
+# The benchmark copies the seeded file (the empty-DB run above left its
+# signing keys in it, sealed with this run's master key: the copy drops
+# them and makes test keys). It fails itself at p95 >= 50 ms; its result
+# line has p50, p95 and the number of users it exchanged codes for.
+if out=$(BENCH_SEED_DB="$IAM_DB" GOMAXPROCS=2 go test -run '^$' \
+	-bench BenchmarkTokenExchange -benchtime 2000x ./internal/oidc 2>&1); then
+	line=$(grep -E '^BenchmarkTokenExchange' <<<"$out")
+	printf 'ok    %-28s %10s ms (limit < 50, %s users, p50 %s ms)\n' "p95 /token, seeded DB" \
+		"$(grep -oE '[0-9.]+ p95-ms' <<<"$line" | cut -d' ' -f1)" \
+		"$(grep -oE '[0-9]+ users' <<<"$line" | cut -d' ' -f1)" \
+		"$(grep -oE '[0-9.]+ p50-ms' <<<"$line" | cut -d' ' -f1)"
+else
+	echo "FAIL  p95 /token, seeded DB; benchmark output:"
+	grep -vE '"msg":"audit"' <<<"$out" | tail -20
+	fail=1
+fi
+
 measure "seeded DB"
 
 exit "$fail"

@@ -43,9 +43,12 @@ type authEnv struct {
 	browser  string            // the test browser's BrowserCookieName value; "" until /authorize sets it
 }
 
-func newAuthEnv(t testing.TB) *authEnv {
+func newAuthEnv(t testing.TB) *authEnv { return newAuthEnvFrom(t, "") }
+
+// newAuthEnvFrom is newAuthEnv over a copy of the database file seed.
+func newAuthEnvFrom(t testing.TB, seed string) *authEnv {
 	t.Helper()
-	e := &authEnv{env: newEnv(t), sessions: map[string]string{}}
+	e := &authEnv{env: newEnvFrom(t, seed), sessions: map[string]string{}}
 	by := audit.Actor{ID: audit.ActorCLI}
 	ctx := t.Context()
 	err := e.log.Write(ctx, e.s, func(tx *audit.Tx) error {

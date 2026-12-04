@@ -6,12 +6,17 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/rarugitu/iam/internal/audit"
+	"github.com/rarugitu/iam/internal/rbac"
+	"github.com/rarugitu/iam/internal/session"
 )
 
 const (
@@ -24,6 +29,11 @@ const (
 	// with 20 the single slowest one is excluded. Smaller runs (the
 	// benchmark's b.N=1 probe) report p95 but never fail.
 	tokenGateMin = 20
+	// seedDBEnv names a database filled by test/footprint/seed (3,000
+	// users, a year of audit entries; PRD §9 scale). When set, the
+	// benchmark runs on a copy of it and spreads the exchanges over every
+	// user; test/footprint/footprint.sh sets it. Read by this test only.
+	seedDBEnv = "BENCH_SEED_DB"
 )
 
 // BenchmarkTokenExchange measures full exchanges the way apps make them:
@@ -34,13 +44,15 @@ const (
 // reaches 50 ms (PRD §9). Run on 2 vCPU as the iam-release skill says:
 //
 //	GOMAXPROCS=2 go test -run '^$' -bench BenchmarkTokenExchange -benchtime 2000x ./internal/oidc
+//
+// With BENCH_SEED_DB=<file> it runs on a copy of a seeded database (see
+// seedDBEnv); footprint.sh does that after seeding.
 func BenchmarkTokenExchange(b *testing.B) {
-	e := newAuthEnv(b)
-	e.grant(aliceSub, "app", "reader")
-	e.signIn(aliceSub)
+	e := newAuthEnvFrom(b, os.Getenv(seedDBEnv))
+	subs := e.tokenUsers()
 	codes := make([]string, b.N)
 	for i := range codes {
-		codes[i] = e.issueCode(aliceSub, nil)
+		codes[i] = e.issueCode(subs[i%len(subs)], nil)
 	}
 	bodies := make([]string, b.N)
 	for i, code := range codes {
@@ -124,7 +136,59 @@ func BenchmarkTokenExchange(b *testing.B) {
 	p95 := durations[(len(durations)*95+99)/100-1]
 	b.ReportMetric(float64(p95.Microseconds())/1000, "p95-ms")
 	b.ReportMetric(float64(durations[len(durations)/2].Microseconds())/1000, "p50-ms")
+	b.ReportMetric(float64(len(subs)), "users")
 	if len(durations) >= tokenGateMin && p95 >= tokenP95Limit {
 		b.Fatalf("p95 /token = %v over %d exchanges with %d clients, want < %v (PRD §9)", p95, len(durations), tokenClients, tokenP95Limit)
 	}
+}
+
+// tokenUsers makes every user except bob and carol an active user with
+// role reader on app and a session, and returns their subs: alice alone
+// on an empty database, alice and the 3,000 seeded users on a seeded one.
+// The seeder creates users through the real code, which leaves them
+// invited (no passkeys); a year in, they would have enrolled.
+func (e *authEnv) tokenUsers() []string {
+	e.t.Helper()
+	ctx := e.t.Context()
+	by := audit.Actor{ID: audit.ActorCLI}
+	var subs []string
+	err := e.log.Write(ctx, e.s, func(tx *audit.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET status = 'active' WHERE status = 'invited'`); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT sub FROM users WHERE sub NOT IN (?, ?) ORDER BY sub`, bobSub, carolSub)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var sub string
+			if err := rows.Scan(&sub); err != nil {
+				rows.Close()
+				return err
+			}
+			subs = append(subs, sub)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if err := rbac.CreateRole(ctx, tx, by, "app", "reader"); err != nil {
+			return err
+		}
+		for _, sub := range subs {
+			if err := rbac.GrantRole(ctx, tx, by, sub, "app", "reader"); err != nil {
+				return err
+			}
+			id, err := session.Create(ctx, tx.Tx, e.now, sub)
+			if err != nil {
+				return err
+			}
+			e.sessions[sub] = id
+		}
+		return nil
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return subs
 }
