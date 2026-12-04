@@ -30,6 +30,7 @@ import { createUser } from "./iam";
 // and the challenge of every successful one, in order. Responses are read
 // asynchronously, so poll `challenges` before comparing.
 function track(page: Page, path: string): { requests: number; challenges: string[] } {
+  tracked.push(page);
   const t = { requests: 0, challenges: [] as string[] };
   const ours = (url: string, method: string) => method === "POST" && new URL(url).pathname === path;
   page.on("request", (req) => {
@@ -45,6 +46,27 @@ function track(page: Page, path: string): { requests: number; challenges: string
   });
   return t;
 }
+
+// A page may begin a ceremony as the test ends (My passkeys begins a new
+// one right after an add), and track would still be reading its response
+// when the page closes; Playwright fails the test on that error. Those
+// reads are not part of the test, so untrack drops the listener and
+// ignores them: before a test closes a tracked page's context itself, and
+// after each test for the pages still open. Errors during the test still
+// fail it.
+const tracked: Page[] = [];
+
+async function untrack(page: Page): Promise<void> {
+  await page.removeAllListeners("response", { behavior: "ignoreErrors" });
+}
+
+test.afterEach(async () => {
+  for (const page of tracked.splice(0)) {
+    if (!page.isClosed()) {
+      await untrack(page);
+    }
+  }
+});
 
 // quiet gives a request the page might wrongly send time to show up, for
 // tests that expect none.
@@ -308,5 +330,6 @@ test("the second-passkey prompt on app logins replaces a stale ceremony", async 
   expect(await challenge).toBe(t.challenges[1]);
   expect(`${landed.origin}${landed.pathname}`).toBe(callback);
   await exchange(page.request, client, landed.searchParams.get("code")!, verifier);
+  await untrack(userPage);
   await user.close();
 });
