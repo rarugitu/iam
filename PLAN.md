@@ -54,7 +54,7 @@ Ordered tasks for PRD §10 milestones M1–M4. 1.0 (external review, restore dri
 - [x] **M2.11 Conformance harness.** `test/conformance/`: `SUITE_VERSION` (latest release tag), `pkceproxy` (stdlib Go), `compose.iam.yml`, `iam.json`, `runner.patch`, `expected-failures.json` (only `oidcc-codereuse-30seconds`); `web/e2e/conformance-driver.mjs`. Skill: `oidc-conformance`. deps: M2.04, M2.07, M2.10. PRD §9. Check: pkceproxy unit tests; `docker compose ... config` validates; suite starts.
 - [x] **M2.12a First conformance run: skips and harness.** Run both plans; build `expected-skips.json` with PRD-cited reasons; make the expected entries match; fix iam for failures and warnings that the PRD doesn't prescribe. deps: M2.11. PRD §9, §11. Check: the only unexpected results left are PRD-prescribed (listed in BLOCKED.md M2.12b).
 - [!] **M2.12b Conformance: no unexpected warnings.** Four warnings come from claim behaviour PRD §5.4/§5.5 prescribe, while §9/§11 allow only the codereuse warning (BLOCKED.md). deps: M2.12a. PRD §5.4, §5.5, §9, §11. Check: runner exit code 0.
-- [ ] **M2.99 Close M2.** `/security-review` on the M2 diff, fix real findings, list the rest in the PR body. deps: all M2 tasks done or blocked.
+- [x] **M2.99 Close M2.** `/security-review` on the M2 diff, fix real findings, list the rest in the PR body. deps: all M2 tasks done or blocked.
 
 ## M3: admin UI, My passkeys, audit viewer and pruning
 
