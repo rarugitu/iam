@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M5.05 Docs match PRD v3.2 (9d6d291)
+- Done: runbooks upgrade section states the §9 target (< 10 s on the same node) with the M4.R1 numbers and the cloud-disk attach time; new runbook "A user lost a device" (self/admin removal signs other browsers out; active user's last passkey can't be removed → re-enroll link, or disable first); integration.md notes passkey removal ends sessions and the downtime wording; README runbook list. Backup dir form was already documented (M5.02).
+- Surprise fixed: the admin dialog for a disabled user's only passkey promised "a new enrollment link" on re-enable, but `rbac.EnableUser` issues none; text now says they need one, `admin.spec.ts` assertion updated.
+- Checks: go vet/test, web build (login 87.19 KB gz), E2E admin + passkeys specs chromium 29/29. Gotcha: E2E runs `bin/iam`, which embeds `web/dist` at build time — rebuild it (`CGO_ENABLED=0 go build -o bin/iam ./cmd/iam`) after any UI change or specs see stale text.
+- Clean start: tree was clean, nothing reset. Next: M5.99 (security review since the M4.R99 handoff commit, full E2E, `test/conformance/run.sh`, PR #6 body M5 subsection, then STATUS: DONE).
+
 ### 2026-12-04 M5.04 `audit.rekeyed` anchor on emergency rotation (9830c6d)
 - Done: `audit.Tx.Rekey(ctx, by, keyReplaced)` (new `internal/audit/rekey.go`), called first in `keys rotate --emergency`'s transaction; anchor only when the signing keys don't open (`keys.Check` → `ErrUndecryptable`) **and** no audit entry verifies under the current key (scans newest first). `readAnchor` = newest rekeyed anchor unless a later audit.pruned one has `last_seq >= ` its last_seq; pre-replacement pruned anchors are ignored. `Status.Rekeyed` / API `rekeyed` / Audit page text; migration 0006 partial index; lost-master-key runbook rewritten (the "open item" bullet is gone).
 - Independent review: fixed (1) all-hashes-zeroed + unchanged key would have been anchored over → keyReplaced evidence; (2) pruning up to exactly the rekeyed entry recorded its unverifiable stored hash → uses the anchor's; missing rows below the anchor no longer stall pruning. Accepted, for M5.99's list: a far-future `time` on an unverifiable entry stalls pruning (needs DB write, DoS only); a narrow insert-below race between Prune's check and a batch (no false "intact").
