@@ -1,0 +1,116 @@
+// Admin: users (PRD §5.1, §5.7). Lists every user and creates new ones; a
+// new user is invited, and their enrollment link (with QR) is shown right
+// here. Each user links to their own page for the other actions. Loaded
+// lazily (App.tsx), so the login route stays small (PRD §7).
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Link as RouterLink, useLocation, useNavigate } from "react-router";
+import { get, post } from "../../api";
+import { Page } from "../Page";
+import { errorText, statusLabel, userPath, type Link, type User } from "./admin";
+import { LinkPanel } from "./LinkPanel";
+
+type ListResponse = { users: User[] };
+type CreateResponse = { user: User; link: Link };
+
+export function Users() {
+  // A user page that deleted a user says so here, once: the message is
+  // set after mount, so the live region announces it, and the history
+  // entry's state is cleared, so a reload or Back doesn't repeat it.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const deleted = (location.state as { deleted?: string } | null)?.deleted;
+  const [users, setUsers] = useState<User[]>();
+  const [username, setUsername] = useState("");
+  const [created, setCreated] = useState<CreateResponse>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+
+  useEffect(() => {
+    if (deleted) {
+      setStatus(`${deleted} deleted.`);
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [deleted, navigate, location.pathname]);
+
+  const load = useCallback(async () => {
+    setUsers((await get<ListResponse>("/api/admin/users")).users);
+  }, []);
+
+  useEffect(() => {
+    load().catch((err: unknown) => setError(errorText(err)));
+  }, [load]);
+
+  async function create(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    setStatus("");
+    setCreated(undefined);
+    try {
+      const res = await post<CreateResponse>("/api/admin/users", { username });
+      setCreated(res);
+      setUsername("");
+      setStatus(`${res.user.username} created.`);
+      await load();
+    } catch (err) {
+      setError(errorText(err));
+    }
+    setBusy(false);
+  }
+
+  return (
+    <Page title="Users" error={error} wide>
+      <form onSubmit={create} className="inline-form">
+        <label htmlFor="new-username">New user's username</label>
+        <p className="muted" id="username-rule">
+          1–64 characters: lowercase letters, digits, dot, underscore and hyphen. It can't be changed later.
+        </p>
+        <div className="row">
+          <input
+            id="new-username"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            aria-describedby="username-rule"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            required
+          />
+          <button type="submit" disabled={busy}>
+            Create user
+          </button>
+        </div>
+      </form>
+      <p className="status" role="status">
+        {status}
+      </p>
+      {created && <LinkPanel username={created.user.username} link={created.link} />}
+      {users === undefined ? (
+        !error && <p>Loading users…</p>
+      ) : (
+        <table className="list">
+          <caption className="visually-hidden">Users</caption>
+          <thead>
+            <tr>
+              <th scope="col">Username</th>
+              <th scope="col">Status</th>
+              <th scope="col">Description</th>
+            </tr>
+          </thead>
+          <tbody>
+            {users.map((u) => (
+              <tr key={u.sub}>
+                <td>
+                  <RouterLink to={userPath(u.sub)}>{u.username}</RouterLink>
+                </td>
+                <td>{statusLabel[u.status]}</td>
+                <td className="description">{u.description}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Page>
+  );
+}

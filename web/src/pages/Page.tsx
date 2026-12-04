@@ -5,15 +5,17 @@ import { useEffect, type ReactNode } from "react";
 type Props = {
   title: string;
   error?: string;
+  // wide pages (admin) hold tables and longer forms.
+  wide?: boolean;
   children?: ReactNode;
 };
 
-export function Page({ title, error, children }: Props) {
+export function Page({ title, error, wide, children }: Props) {
   useEffect(() => {
     document.title = `${title} · iam`;
   }, [title]);
   return (
-    <main className="card">
+    <main className={wide ? "card wide" : "card"}>
       <p className="brand" aria-hidden="true">
         iam
       </p>

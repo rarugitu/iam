@@ -59,6 +59,9 @@ export function Login() {
         <p>
           <Link to="/passkeys">Manage your passkeys</Link>
         </p>
+        <p>
+          <Link to="/admin/users">Administration</Link> <span className="muted">(admins only)</span>
+        </p>
       </Page>
     );
   }

@@ -67,15 +67,15 @@ jobs:
           npm --prefix web ci
           npm --prefix web run build
 
-      # PRD §7: npm allowlist, exact versions. The QR encoder joins the
-      # runtime list when M3.02 picks it.
+      # PRD §7: npm allowlist, exact versions. The QR encoder is lean-qr
+      # (M3.02), and it must stay zero-dependency.
       - name: npm allowlist (PRD §7)
         run: |
           if [ ! -f web/package.json ]; then echo "web/package.json not present yet; skipping"; exit 0; fi
           node - <<'EOF'
           const pkg = require("./web/package.json");
           const allowed = {
-            dependencies: ["react", "react-dom", "react-router"],
+            dependencies: ["react", "react-dom", "react-router", "lean-qr"],
             devDependencies: ["typescript", "vite", "@vitejs/plugin-react", "@types/react", "@types/react-dom", "@playwright/test"],
           };
           let bad = [];
@@ -87,6 +87,10 @@ jobs:
           }
           for (const field of ["peerDependencies", "optionalDependencies", "bundleDependencies"]) {
             if (pkg[field]) bad.push(`${field} is not allowed`);
+          }
+          const qr = require("./web/package-lock.json").packages["node_modules/lean-qr"];
+          if (qr && (qr.dependencies || qr.peerDependencies || qr.optionalDependencies)) {
+            bad.push("lean-qr is no longer zero-dependency");
           }
           bad.forEach((m) => console.log(`::error::${m}`));
           process.exit(bad.length ? 1 : 0);
