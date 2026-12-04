@@ -1,0 +1,130 @@
+{{- $fullname := include "iam.fullname" . -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "iam.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  # Exactly one replica, not a value: SQLite has a single writer (PRD §8, §12).
+  replicas: 1
+  serviceName: {{ $fullname }}
+  selector:
+    matchLabels:
+      {{- include "iam.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels:
+        {{- include "iam.labels" . | nindent 8 }}
+        app.kubernetes.io/component: server
+    spec:
+      automountServiceAccountToken: false
+      # No <SERVICE>_PORT variables: the env is exactly the PRD §8 set.
+      enableServiceLinks: false
+      # iam drains in-flight requests for up to 25 s on SIGTERM (PRD §8).
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        {{- include "iam.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: iam
+          image: {{ include "iam.image" . }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: IAM_ISSUER
+              value: https://{{ include "iam.issuerHost" . }}
+            - name: IAM_DB
+              value: /data/iam.db
+            - name: IAM_LISTEN
+              value: ":8443"
+            - name: IAM_MASTER_KEY_FILE
+              value: /etc/iam/master-key/master-key
+            # A directory mount, not subPath, so Secret updates arrive; iam
+            # polls the files (PRD §8).
+            - name: IAM_TLS_CERT
+              value: /etc/iam/tls/tls.crt
+            - name: IAM_TLS_KEY
+              value: /etc/iam/tls/tls.key
+          ports:
+            - name: https
+              containerPort: 8443
+              protocol: TCP
+          # The startup probe holds off liveness and readiness until the
+          # process answers, then readiness takes over within 2 s, so a
+          # restart is not padded by a slow readiness period (PRD §9:
+          # deploy downtime < 10 s). Up to 30 s to start; startup is < 1 s
+          # (PRD §9), the rest is headroom for a slow volume.
+          startupProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /healthz
+              port: https
+            periodSeconds: 1
+            timeoutSeconds: 1
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /healthz
+              port: https
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /readyz
+              port: https
+            periodSeconds: 2
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            {{- include "iam.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: master-key
+              mountPath: /etc/iam/master-key
+              readOnly: true
+            - name: tls
+              mountPath: /etc/iam/tls
+              readOnly: true
+      volumes:
+        {{- include "iam.masterKeyVolume" . | nindent 8 }}
+        - name: tls
+          secret:
+            secretName: {{ $fullname }}-tls
+            defaultMode: 0440
+  # Claims are kept when the release is uninstalled (default retention).
+  # `backup` is mounted only by the backup CronJob (backup.yaml); it is a
+  # template here so it binds with this pod, on its node.
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "iam.selectorLabels" . | nindent 10 }}
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.storage.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.storage.size }}
+    - metadata:
+        name: backup
+        labels:
+          {{- include "iam.selectorLabels" . | nindent 10 }}
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: {{ required "backup.storageClass is required (encrypted storage, PRD §8)" .Values.backup.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.backup.size }}

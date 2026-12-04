@@ -1,0 +1,50 @@
+# Every value here is required unless it says otherwise. Lifetimes, limits,
+# ports and paths are constants (PRD §8: no runtime settings).
+
+image:
+  repository: ghcr.io/rarugitu/iam
+  # Required: the release image digest (sha256:<64 hex>). Tags are not
+  # accepted, so a deploy always runs exactly the image that was tested.
+  digest: ""
+
+# Required: the issuer host, e.g. iam.example.com. IAM_ISSUER becomes
+# https://<issuerHost>. The host is permanent: it is the passkey RP ID, so
+# changing it later forces every user to re-enroll (PRD §8). Nothing else
+# may be served on it.
+issuerHost: ""
+
+# Required: name of an existing Secret in the release namespace with the key
+# `master-key`: base64 of 32 random bytes (PRD §6). Create it with
+#   head -c 32 /dev/urandom | base64 > master.key
+#   kubectl create secret generic iam-master-key --from-file=master-key=master.key
+# and back the file up separately from the database (PRD §8).
+masterKeySecret: ""
+
+# cert-manager issuer for the issuer host's certificate. name is required.
+certIssuerRef:
+  name: ""
+  kind: ClusterIssuer
+
+# Traefik entrypoint that receives HTTPS for the issuer host.
+traefikEntryPoint: websecure
+
+# Volumes are StatefulSet claim templates, which Kubernetes can't change
+# after install: storage classes and sizes are install-time only (resize by
+# editing the PVCs). Both volumes attach to iam's pod, so both classes must
+# bind on pod scheduling (volumeBindingMode: WaitForFirstConsumer) or zonal
+# volumes may land in different zones and iam never schedules.
+
+# Database volume: ReadWriteOnce on block storage, never NFS (SQLite WAL is
+# unsafe there). About 0.5-1 GB per year of audit entries at 3,000 users;
+# entries older than a year are pruned. Empty storageClass = cluster default.
+storage:
+  storageClass: ""
+  size: 2Gi
+
+# Daily backup (PRD §8): `iam backup` on iam's node into a separate volume,
+# as dated copies with the newest 14 kept; size it for 15 database copies.
+backup:
+  schedule: "0 3 * * *"
+  # Required: a storage class with encryption at rest (PRD §8).
+  storageClass: ""
+  size: 16Gi

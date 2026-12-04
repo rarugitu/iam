@@ -1,0 +1,67 @@
+# iam and the PKCE proxy on the conformance suite's compose network
+# (PRD §9, oidc-conformance skill). Used together with the suite's own
+# docker-compose-prebuilt.yml; test/conformance/run.sh sets everything up:
+#
+#   docker compose -f <runner>/docker-compose-prebuilt.yml -f test/conformance/compose.iam.yml up -d
+#
+# Compose resolves relative paths against the first file's directory (the
+# runner cache), so this file takes absolute paths from the environment:
+#   IAM_REPO                  the iam checkout (build context)
+#   IAM_CONFORMANCE_SECRETS   a throwaway directory with cert.pem/key.pem
+#                             (SANs iam.test and iam) and master.key, all
+#                             readable by the containers' uid 65532
+#
+# The suite and the browser reach iam only through pkceproxy, which holds
+# the issuer's name (iam.test) on the suite network and port 9443 on the
+# host's loopback; it forwards to iam:9443 and keeps the Host header.
+#
+# The suite's own services are pinned here by image digest (multi-arch index
+# digests of release-v5.3.5 and mongo:6.0.13 as pulled on 2026-12-04), so a
+# moved tag can't change what runs (PRD §11). These override the base file's
+# tag-based `image:` values.
+services:
+  mongodb:
+    image: mongo@sha256:b415b12f638e2685d06c58ab7fb5943577c50fadec6d9340ef67d21aeac72070
+  nginx:
+    image: registry.gitlab.com/openid/conformance-suite/nginx@sha256:fd5ae05bf2a8f246f600b16a198dd670051bbad44f0b59d903da6e294e02707d
+  server:
+    image: registry.gitlab.com/openid/conformance-suite@sha256:576ad9d6ea4230a6d58623a03c17c74e2ae1438cceec252f8721daa53a705961
+
+  iam:
+    build:
+      context: ${IAM_REPO:?set IAM_REPO to the iam checkout}
+    image: iam:conformance
+    environment:
+      IAM_ISSUER: https://iam.test:9443
+      IAM_LISTEN: ":9443"
+      IAM_DB: /data/iam.db
+      IAM_MASTER_KEY_FILE: /conformance/master.key
+      IAM_TLS_CERT: /conformance/cert.pem
+      IAM_TLS_KEY: /conformance/key.pem
+    volumes:
+      - ${IAM_CONFORMANCE_SECRETS:?set IAM_CONFORMANCE_SECRETS to the cert and master key directory}:/conformance:ro
+    # A fresh database for every `up`, owned by the image's non-root user
+    # (a new named volume would be root-owned).
+    tmpfs:
+      - /data:uid=65532,gid=65532,mode=0700
+    read_only: true
+    cap_drop: [ALL]
+
+  pkceproxy:
+    build:
+      context: ${IAM_REPO:?set IAM_REPO to the iam checkout}
+      dockerfile: test/conformance/pkceproxy/Dockerfile
+    image: iam-pkceproxy:conformance
+    command: ["-listen", ":9443", "-upstream", "https://iam:9443", "-cert", "/conformance/cert.pem", "-key", "/conformance/key.pem"]
+    volumes:
+      - ${IAM_CONFORMANCE_SECRETS:?set IAM_CONFORMANCE_SECRETS to the cert and master key directory}:/conformance:ro
+    ports:
+      - "127.0.0.1:9443:9443"
+    networks:
+      default:
+        aliases:
+          - iam.test
+    depends_on:
+      - iam
+    read_only: true
+    cap_drop: [ALL]

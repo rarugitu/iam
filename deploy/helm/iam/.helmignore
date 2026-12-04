@@ -1,0 +1,2 @@
+# ci/ holds lint values only; it is not part of the chart.
+ci/

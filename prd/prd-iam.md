@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Draft v3.1 (v3 plus the conformance plan in §9 and the §12.1 choices, all agreed) |
-| **Date** | 2026-12-03 |
+| **Status** | Draft v3.3 (v3.2 plus the §12.3 lost-key and loopback decisions, all agreed) |
+| **Date** | 2026-12-04 |
 | **Backend** | Go 1.27.x (current stable, released Aug 2026; pin the patch release in `go.mod` at scaffold) |
 | **Frontend** | React latest stable + TypeScript + Vite + React Router (verify and pin at scaffold) |
 | **Hosting** | Kubernetes, single replica, SQLite on a PVC, Traefik TLS passthrough, iam terminates TLS with a cert-manager certificate |
@@ -86,8 +86,8 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 - **WebAuthn options:** attestation `none` (no authenticator allow-list); existing credentials sent as `excludeCredentials` when adding a passkey; a sign counter of 0 is ignored (synced passkeys), and a decreasing non-zero counter is logged, not blocked.
 - **Ceremony state:** challenges are single-use, expire after 5 min and are bound to the requesting browser by a short-lived `__Host-` cookie, so an attacker can't complete a login in a victim's browser.
 - **Enrollment:** admin creates a user and receives a single-use link (and QR) valid **24 h**. The token (≥ 128 random bits) sits in the URL fragment (`/enroll#<token>`), so it never reaches server or proxy logs; it is stored hashed and consumed in the same transaction that stores the first passkey. The page shows the username being enrolled, and enrollment ends with the user signed in.
-- **Self-service passkeys:** a signed-in user can add, rename and remove their own passkeys. Adding a second passkey (on another device or a security key) is the primary recovery path, and the UI prompts users with only one passkey to add one. The last remaining passkey cannot be removed.
-- **Recovery:** if a user loses a device or all passkeys, an admin issues a re-enroll link: same rules as an invite, but valid **1 h**. Using it deletes all of the user's existing passkeys and sessions, in the same transaction that stores the new passkey. Admins can also remove single passkeys and end a user's sessions without re-enrolling (§5.7).
+- **Self-service passkeys:** a signed-in user can add, rename and remove their own passkeys. Adding a second passkey (on another device or a security key) is the primary recovery path, and the UI prompts users with only one passkey to add one. The last remaining passkey cannot be removed. Removing a passkey, by the user or by an admin, ends all of that user's sessions except the one making the change, in the same transaction, so a lost device that is still signed in loses access.
+- **Recovery:** if a user loses a device or all passkeys, an admin issues a re-enroll link: same rules as an invite, but valid **1 h**. Using it deletes all of the user's existing passkeys and sessions, in the same transaction that stores the new passkey. Admins can also remove single passkeys, except an active user's last one (disable the user or issue a re-enroll link instead), and end a user's sessions without re-enrolling (§5.7).
 - **First admin:** `iam admin create <username>` creates the user with role `admin` on client `iam` and prints a one-time enrollment link; the admin registers a passkey in the browser. `iam admin reenroll <username>` is the out-of-band recovery path.
 - **Root of trust:** whoever can run the binary against the data. On Kubernetes that is `pods/exec` in iam's namespace plus access to its PVC and master-key Secret; restrict both with namespace RBAC.
 - No password, no email, no public signup.
@@ -96,7 +96,7 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 - Server-side session row, opaque random ID in a `__Host-` `HttpOnly` `Secure` `SameSite=Lax` cookie. The database stores only the ID's SHA-256 hash. Every login issues a new ID.
 - Each session records `auth_time` (last passkey ceremony), last activity and creation time.
 - Idle timeout **8 h**, absolute **7 d**. Any request that presents the session counts as activity, including silent renewal (`/authorize?prompt=none`), so an open app tab keeps the session alive up to the 7-day limit.
-- Instantly revocable by deleting the row: logout, disable, delete, admin "end sessions", re-enrollment.
+- Instantly revocable by deleting the row: logout, disable, delete, admin "end sessions", re-enrollment, passkey removal (§5.2).
 - Apps share SSO via this session.
 - **RP-initiated logout** (`end_session_endpoint`, GET and POST):
   - Parameters: `id_token_hint`, `client_id`, `post_logout_redirect_uri`, `state`. An expired `id_token_hint` is accepted if its signature verifies; one that can't be verified counts as missing.
@@ -110,7 +110,7 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 - **Discovery** advertises only what is implemented: response type `code`, grant `authorization_code`, PKCE `S256`, token endpoint auth `none`, ID token alg `RS256`, scopes `openid` and `profile`, subject type `public`, `authorization_response_iss_parameter_supported: true`, `end_session_endpoint`. It states `request_uri_parameter_supported: false` explicitly, because the field defaults to `true` when omitted. It lists `claims_supported`: `sub`, `iss`, `aud`, `exp`, `iat`, `auth_time`, `nonce`, `preferred_username`, `roles`.
 - **Scopes:** `openid` (required), `profile`. `profile` is granted when requested, for library compatibility, but changes nothing: `preferred_username` is always sent (§5.5). Unknown scopes are ignored, not rejected (OIDC Core: "SHOULD be ignored"); the token response returns the granted `scope`.
 - **Clients:** public only (no secrets). Auto-approve, no consent screen.
-- **Redirect URIs:** exact string match, `https` only. For native apps and local development, loopback URIs (`http://127.0.0.1`, `http://[::1]` and, discouraged by RFC 8252 §8.3, `http://localhost`) match any port (RFC 8252 §7.3). No wildcards.
+- **Redirect URIs:** exact string match, `https` only. For native apps and local development, loopback URIs (`http://127.0.0.1`, `http://[::1]` and, discouraged by RFC 8252 §8.3, `http://localhost`) match any port (RFC 8252 §7.3). No wildcards. iam can't tell which local program listens on a loopback port, so a request with a loopback redirect URI always runs a passkey ceremony, even with a valid session, and the login page shows the `client_id` and the redirect host; with `prompt=none` it returns `login_required` (RFC 8252 §8.6, RFC 9700 §4.1). Loopback URIs belong on separate dev or native clients, and the developer docs say so. `https` URIs on loopback hosts (e.g. `https://localhost:8443/cb`) are ordinary `https` URIs: exact match and silent SSO; the developer docs say to register them only on dev clients.
 - **Authorization requests:**
   - `prompt=none` never shows UI; without a valid session for an active user it returns `login_required`.
   - `prompt=login`, or a `max_age` shorter than the time since the session's `auth_time`, runs a new passkey ceremony even with a valid session. These are standard OIDC parameters, not app step-up.
@@ -120,7 +120,7 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
   - `request` gets `request_not_supported` and `request_uri` gets `request_uri_not_supported`; `claims`, `login_hint`, `acr_values`, `display`, `ui_locales` and other `prompt` values are ignored.
   - An invalid `client_id` or `redirect_uri` shows an error page and never redirects.
 - **Token endpoint:** checks the code (single use, 60 s), `client_id`, `redirect_uri` and `code_verifier`.
-- **Silent renewal:** apps call `/authorize?prompt=none` while the iam session is alive. The response is always a bare redirect, never an HTML page, so it works in a hidden iframe despite `frame-ancestors 'none'`. Requires the same-site rule (§8). No refresh tokens.
+- **Silent renewal:** apps call `/authorize?prompt=none` while the iam session is alive. The response is always a bare redirect, never an HTML page, so it works in a hidden iframe despite `frame-ancestors 'none'`. Requires the same-site rule (§8). Not available to loopback redirect URIs (above). No refresh tokens.
 - **CORS:** `Access-Control-Allow-Origin: *`, without credentials, on discovery, `/jwks.json`, `/token` and `/userinfo`. None of them uses cookies, so restricting origins would add code but no security.
 
 ### 5.5 Tokens
@@ -132,7 +132,7 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 - `roles` contains only the **requesting client's** roles. Role changes apply from the next token (≤ 10 min).
 - **Signing keys** are encrypted at rest with `IAM_MASTER_KEY` (AES-256-GCM) and go through these states: *next* (published in JWKS, not signing), *active*, *retired* (published, not signing), deleted. A key is published ≥ 24 h before it signs and stays published ≥ 24 h after it stops; `/jwks.json` is cacheable for 1 h.
 - **Rotation** is automatic every **90 days**. `iam keys rotate` starts one now (the new key signs after 24 h). `iam keys rotate --emergency` activates a new key at once and drops all others from JWKS, for a compromised key or a master key that can no longer decrypt them.
-- If `IAM_MASTER_KEY` cannot decrypt the stored keys, `iam serve` refuses to start and names `--emergency` as the fix.
+- If `IAM_MASTER_KEY` cannot decrypt the stored keys, `iam serve`, `iam backup` and `iam admin` refuse to run and name `--emergency` as the fix, so nothing writes audit entries under a new key before the re-keying anchor (§5.8). The daily backup therefore fails loudly during a lost-key incident.
 - No revocation: the short lifetime is the control. Disabling or deleting a user stops new tokens and ends their sessions; existing tokens expire within 10 minutes.
 
 ### 5.6 Authorization model
@@ -142,20 +142,21 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 
 ### 5.7 Admin and user UI (React)
 - **Pages:** login (passkey), invite enrollment, logout confirmation, signed out, and an error page for an invalid client or redirect URI.
-- **My passkeys:** list, add, rename, remove (not the last one).
+- **My passkeys:** list, add, rename, remove (not the last one; ends the user's other sessions, §5.2).
 - **Admin:**
-  - users: create, edit description, disable, re-enable, delete, issue enrollment/re-enroll link (copyable link and QR), list and remove a user's passkeys, end a user's sessions;
+  - users: create, edit description, disable, re-enable, delete, issue enrollment/re-enroll link (copyable link and QR), list and remove a user's passkeys (not an active user's last; ends the user's sessions, §5.2), end a user's sessions;
   - roles per client and assignments;
   - clients: `client_id`, redirect URIs, post-logout redirect URIs;
   - audit log viewer (paginated) with chain-verification status.
 - The UI uses iam's JSON API over the session cookie. The API has no other consumer, so it has no OpenAPI document.
 
 ### 5.8 Audit
-- **Events:** login success; login failure with a registered passkey (failures with unknown passkeys go to slog only); enrollment; passkey added, renamed, removed; link issued; user created, edited, disabled, re-enabled, deleted; role granted or revoked; role and client changes; session ended (logout, admin, disable); key rotation; audit pruning; admin CLI actions.
+- **Events:** login success; login failure with a registered passkey (failures with unknown passkeys go to slog only); enrollment; passkey added, renamed, removed; link issued; user created, edited, disabled, re-enabled, deleted; role granted or revoked; role and client changes; session ended (logout, admin, disable); key rotation; audit pruning; audit re-keying; admin CLI actions.
 - **Entry:** sequence number, time, actor (`sub`, `cli` or `system`), action, target, client IP, details, the previous entry's hash, and its own hash: HMAC-SHA-256 over the entry and the previous hash, keyed by a key derived from `IAM_MASTER_KEY` with HKDF. Without the master key nobody can forge entries or recompute the chain.
 - **Append-only** is enforced by iam's code (SQLite can't). Entries are appended inside `BEGIN IMMEDIATE` transactions, so the server and the CLI can't fork the chain.
-- **Witness:** every entry is also emitted as structured JSON via `log/slog`, including its hash, so the cluster's log pipeline holds an independent copy of the chain head and can reveal deleted or rolled-back entries.
+- **Witness:** every entry is also emitted as structured JSON via `log/slog`, including its hash and a non-secret fingerprint of the master key (derived with HKDF, separate from the audit and sealing keys), so the cluster's log pipeline holds an independent copy of the chain head and can reveal deleted or rolled-back entries.
 - **Retention 1 year.** Pruning deletes older entries and appends an `audit.pruned` entry recording the last pruned sequence number and hash; verification starts from that anchor.
+- **Re-keying:** when `iam keys rotate --emergency` runs and the newest entry doesn't verify under the current master key (the key was lost or replaced), it appends an `audit.rekeyed` anchor in the same transaction, recording the last sequence number and its stored hash, HMAC-keyed under the new key. Verification and pruning start from the newest anchor; the viewer says that entries before it were written under a replaced master key and can't be verified, and pruning deletes them by age. An emergency rotation under an unchanged key appends no anchor. `--emergency` prints the current master-key fingerprint next to the anchor's last sequence number: if the witness line of that entry shows the same fingerprint, the key was not replaced, so the mismatch means the database was changed, and the operator restores a backup instead.
 - **Verification** is incremental from the last verified checkpoint. The viewer shows the result and what it cannot detect: removal of the newest entries (compare with the slog copy), and anything done by someone holding the master key.
 - Unauthenticated requests can't add audit entries: login failures with unknown passkeys go to slog only. Behind Traefik TLS passthrough (§8) the client IP field records Traefik's address, not the user's.
 
@@ -197,11 +198,11 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 - **TLS:** iam terminates HTTPS with the certificate cert-manager writes to a mounted Secret. Kubernetes updates mounted Secrets by swapping a `..data` symlink, so iam reloads by polling the files, not by watching them. Passkeys require HTTPS.
 - **Network path:** Traefik routes the issuer host to iam with an `IngressRouteTCP` (`HostSNI`, `tls.passthrough: true`), and iam terminates TLS itself. iam sees Traefik's address, not the client's, and nothing in iam depends on client IPs (§6).
 - **Kubernetes:** Helm chart with a StatefulSet of **exactly one replica**, a `ReadWriteOnce` PVC on block storage (SQLite WAL is unsafe on NFS), a cert-manager `Certificate`, the master-key Secret mounted as a file, a `ClusterIP` Service, the Traefik `IngressRouteTCP` above and a backup CronJob. Image: distroless static, non-root, read-only root filesystem.
-- **Availability:** graceful shutdown on SIGTERM (drain in-flight requests). A deploy causes seconds of downtime. After a node failure the StatefulSet pod stays down until the node is declared dead or the pod is force-deleted (runbook). Apps retry silent renewal before signing the user out.
-- **Backup:** a daily CronJob runs `iam backup <file>` (`VACUUM INTO`, consistent while the server runs). It needs pod affinity to iam's node, because the RWO volume attaches to one node, and writes to a separate backup volume on encrypted storage; 14 copies are kept. Getting copies off the cluster is the job of the cluster's backup tooling.
+- **Availability:** graceful shutdown on SIGTERM (drain in-flight requests). A deploy causes seconds of downtime while the pod restarts on its node; if it moves to another node, the volume's detach and attach adds to that (often 10–60 s on cloud disks; see the runbook). After a node failure the StatefulSet pod stays down until the node is declared dead or the pod is force-deleted (runbook). Apps retry silent renewal before signing the user out.
+- **Backup:** a daily CronJob runs `iam backup <dir>` (`VACUUM INTO`, consistent while the server runs), which writes `iam-<UTC date>.db` there and deletes the oldest `iam-*.db` copies beyond 14 (a constant in code; the image has no shell). It needs pod affinity to iam's node, because the RWO volume attaches to one node, and writes to a separate backup volume on encrypted storage. Getting copies off the cluster is the job of the cluster's backup tooling.
 - **Restore:** scale the StatefulSet to 0, replace the DB file, delete its `-wal` and `-shm` files, scale back to 1. The restore is rehearsed before 1.0.
-- **Master key:** backed up separately from the database. Losing it loses only the signing keys (`iam keys rotate --emergency` replaces them; tokens in flight become invalid), but earlier audit entries can no longer be verified.
-- **CLI:** `iam serve`, `iam admin create <username>`, `iam admin reenroll <username>`, `iam backup <file>`, `iam keys rotate [--emergency]`. Commands run inside the pod (`kubectl exec`) against the live database and are audited.
+- **Master key:** backed up separately from the database. Losing it loses only the signing keys (`iam keys rotate --emergency` replaces them; tokens in flight become invalid), but earlier audit entries can no longer be verified. The emergency rotation appends an `audit.rekeyed` anchor (§5.8), so later entries verify and retention keeps running.
+- **CLI:** `iam serve`, `iam admin create <username>`, `iam admin reenroll <username>`, `iam backup <file|dir>` (a directory gets dated copies, 14 kept), `iam keys rotate [--emergency]`. Commands run inside the pod (`kubectl exec`) against the live database and are audited.
 - **Probes:** `/healthz` (process up), `/readyz` (database writable, active signing key loaded). No metrics endpoint: the slog JSON logs are the observability source.
 
 ## 9. Non-functional requirements
@@ -211,7 +212,7 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 | Footprint | Binary < 20 MB, idle RAM < 30 MB, startup < 1 s; checked in CI from M1 (modernc SQLite and go-webauthn make the binary target tight) |
 | Performance | p95 `/token` < 50 ms on 2 vCPU |
 | Scale | Hundreds to a few thousand users, single node |
-| Availability | 99.9 % per month; recovery ≤ 15 min after a node failure; deploy downtime < 10 s. Every app needs iam at least every 10 min (renewal), so a longer outage signs users out of every app. |
+| Availability | 99.9 % per month; recovery ≤ 15 min after a node failure; deploy downtime < 10 s when the pod restarts on its node (a move to another node adds the volume's attach time, §8). Every app needs iam at least every 10 min (renewal), so a longer outage signs users out of every app. |
 | Data loss | ≤ 24 h (daily backups) |
 | Audit volume | About 1–2 audited events per user per day: for 3,000 users, 1–2 M entries (≈ 0.5–1 GB) per year; size the PVC for it |
 | Browsers | Current and previous major versions of Chrome, Edge, Firefox and Safari |
@@ -227,7 +228,12 @@ Three limits of the conformance suite shape this plan:
   - iam itself is unchanged and still verifies PKCE on every request.
   - The suite runs from its published container image; nothing is written in Java or fetched from Maven.
   - A small patch to the suite's Python runner triggers `iam keys rotate` for the key-rotation test.
-- `oidcc-codereuse-30seconds` expects tokens from a reused code to be revoked, which is a SHOULD. iam has no revocation (§3), so this test's warning is the one accepted result.
+- Five SHOULD-level warnings come from deliberate choices in this PRD and are the accepted results, each listed in `expected-failures.json` with its reason:
+  - `oidcc-codereuse-30seconds`: tokens from a reused code should be revoked; iam has no revocation (§3).
+  - `oidcc-server` (`EnsureIdTokenDoesNotContainNonRequestedClaims`): the ID token always carries `preferred_username` and `roles` (§5.4, §5.5).
+  - `oidcc-claims-essential` (`EnsureUserInfoContainsName`): the `claims` parameter is ignored and iam has no `name` (§5.1, §5.4).
+  - `oidcc-scope-profile` (`VerifyScopesReturnedInUserInfoClaims`): `profile` is granted but adds no claims (§5.4).
+  - `oidcc-ensure-request-with-acr-values-succeeds` (`ValidateIdTokenACRClaimAgainstAcrValuesRequest`): `acr_values` is ignored and there is no `acr` claim (§5.4, §5.5).
 
 ## 10. Milestones
 
@@ -241,7 +247,7 @@ Three limits of the conformance suite shape this plan:
 
 ## 11. Success metrics
 - A new app integrates with a stock OIDC library in under 10 minutes, including its client registration (measured with the sample apps' libraries).
-- Passes the OIDC conformance suite as set out in §9 (Config OP plan and `oidcc-test-plan`, public client, code flow), with no unexpected failures or warnings.
+- Passes the OIDC conformance suite as set out in §9 (Config OP plan and `oidcc-test-plan`, public client, code flow), with no failures and no warnings beyond the five accepted results in §9.
 - Zero critical findings in the external review.
 - Footprint targets in §9 hold in CI.
 
@@ -260,7 +266,7 @@ Three limits of the conformance suite shape this plan:
 | RS256 tokens are larger than EdDSA ones | Accepted for compatibility: mandatory for OPs and supported by every library |
 | SQLite on PVC, single writer | StatefulSet with one replica; CLI writers coordinated by `BEGIN IMMEDIATE` and no server-side caches |
 | Issuer host can never change | Dedicated hostname, checked at startup, documented at install |
-| Master key lost | `--emergency` key replacement; earlier audit entries become unverifiable; key backed up separately |
+| Master key lost | `--emergency` key replacement; earlier audit entries become unverifiable, and an `audit.rekeyed` anchor keeps later verification and retention working (§5.8); key backed up separately |
 | React "latest" version unconfirmed | Check `npm view react version` at scaffold (Go 1.27 is confirmed current) |
 
 ### 12.1 Choices agreed for v3.1
@@ -274,3 +280,19 @@ Three limits of the conformance suite shape this plan:
 - CORS `*` on the OIDC endpoints.
 - Re-enroll links valid 1 h; at most 10 passkeys per user; no re-authentication needed to add or remove a passkey.
 - Availability 99.9 % with recovery ≤ 15 min; daily backups kept 14 days.
+
+### 12.2 Choices agreed for v3.2
+Decisions on gaps found while building M1–M4 (BLOCKED.md on branch `build/iam`):
+- Conformance: the four claim-design warnings join `oidcc-codereuse-30seconds` as accepted results (§9, §11).
+- Loopback redirect URIs always need a passkey ceremony; no silent SSO for them (§5.4).
+- `iam backup <dir>` writes dated copies and keeps 14 (§8).
+- Removing a passkey ends the user's other sessions (§5.2, §5.3).
+- An active user's last passkey can't be removed by an admin either (§5.2, §5.7).
+- An emergency rotation after a master-key replacement appends an `audit.rekeyed` anchor (§5.8, §8).
+- Deploy downtime < 10 s applies when the pod restarts on its node (§8, §9).
+
+### 12.3 Choices agreed for v3.3
+Decisions from the independent review of M5 (BLOCKED.md on branch `build/iam`):
+- Every audit witness line carries a non-secret master-key fingerprint, and `--emergency` prints the current one, so an operator can tell a real key replacement from a tampered database (§5.8).
+- `iam backup` and `iam admin` refuse to run, like `iam serve`, when the master key can't decrypt the signing keys (§5.5).
+- `https` redirect URIs on loopback hosts are ordinary `https` URIs (silent SSO); the developer docs say to keep them on dev clients (§5.4).

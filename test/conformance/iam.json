@@ -1,0 +1,7 @@
+{
+  "alias": "iam",
+  "description": "iam local",
+  "server": { "discoveryUrl": "https://iam.test:9443/.well-known/openid-configuration" },
+  "client": { "client_id": "conformance-1" },
+  "client2": { "client_id": "conformance-2" }
+}

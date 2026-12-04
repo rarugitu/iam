@@ -1,0 +1,14 @@
+--- a/scripts/run-test-plan.py
++++ b/scripts/run-test-plan.py
+@@ -280,6 +280,11 @@
+                 if module == 'oidcc-server-rotate-keys':
+                     # This test needs manually started once the OP keys have been rotated; we can't actually do that
+                     # but at least we can run the test and check it finishes even if it always fails.
++                    # iam (PRD §9): rotate the OP's keys between configure and start.
++                    rotate_cmd = os.environ.get('CONFORMANCE_ROTATE_KEYS_CMD')
++                    if rotate_cmd:
++                        print('Rotating keys: {}'.format(rotate_cmd))
++                        subprocess.run(rotate_cmd, shell=True, check=True)
+                     print('Starting test')
+                     await conformance.start_test(module_id)
+                 state = await conformance.wait_for_state(module_id, ["WAITING", "FINISHED"])

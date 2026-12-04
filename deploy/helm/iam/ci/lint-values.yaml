@@ -1,0 +1,9 @@
+# Values for `helm lint` / `helm template` in CI and local checks only.
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+issuerHost: iam.example.com
+masterKeySecret: iam-master-key
+certIssuerRef:
+  name: letsencrypt
+backup:
+  storageClass: encrypted

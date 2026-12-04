@@ -1,0 +1,16 @@
+# The issuer host's certificate; cert-manager writes it to <fullname>-tls,
+# which the pod mounts read-only (PRD §8).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "iam.fullname" . }}
+  labels:
+    {{- include "iam.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "iam.fullname" . }}-tls
+  dnsNames:
+    - {{ include "iam.issuerHost" . }}
+  issuerRef:
+    group: cert-manager.io
+    kind: {{ .Values.certIssuerRef.kind }}
+    name: {{ required "certIssuerRef.name is required" .Values.certIssuerRef.name }}

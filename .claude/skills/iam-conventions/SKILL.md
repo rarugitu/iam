@@ -5,7 +5,7 @@ description: Coding conventions and YAGNI guardrails for iam, the passkey-only O
 
 # iam conventions
 
-`prd/prd-iam.md` (v3.1) is the source of truth. Every change must trace to a PRD section; cite it (`PRD §5.4`) in the commit or PR body. If no section asks for it, don't build it.
+`prd/prd-iam.md` (v3.3) is the source of truth. Every change must trace to a PRD section; cite it (`PRD §5.4`) in the commit or PR body. If no section asks for it, don't build it.
 
 ## Repository layout
 
@@ -88,11 +88,11 @@ Nothing else is allowed. In particular there is no UI kit, no CSS framework, no 
 ## SQLite and migrations
 
 - Every connection sets `_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)`. The image has no writable temp dir. Driver name: `sqlite`.
-- Write transactions are `BEGIN IMMEDIATE` (§5.8, §12): server and CLI must never fork the audit chain. Use the driver's `_txlock=immediate` DSN option if it has one; check at scaffold, otherwise issue the statement explicitly.
+- Write transactions are `BEGIN IMMEDIATE` (§5.8, §12): server and CLI must never fork the audit chain. modernc.org/sqlite (checked at v1.64.0) supports the `_txlock=immediate` DSN option: every non-read-only `BeginTx` then issues `BEGIN IMMEDIATE` (read-only ones stay `BEGIN`). `internal/store` sets it; use `Store.Write`. Without it, the second process's read-then-write fails at once with `SQLITE_BUSY` instead of waiting.
 - `db.SetMaxOpenConns(1)`. Inside a transaction use only the `*sql.Tx`; calling `db.*` deadlocks.
 - Migrations are embedded, applied at startup inside a transaction, versioned with `PRAGMA user_version`, and forward-only.
 - Tables are exactly those in §7. A new table or column cites a requirement. Times are `INTEGER` unix seconds UTC. `sub` is a stdlib UUIDv7.
-- Backups use `VACUUM INTO` (`iam backup <file>`).
+- Backups use `VACUUM INTO` (`iam backup <file|dir>`; a directory gets `iam-<UTC date>.db` and keeps 14).
 
 ## HTTP, API and audit
 

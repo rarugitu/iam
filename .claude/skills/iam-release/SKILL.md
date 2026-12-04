@@ -82,9 +82,8 @@ The `Dockerfile` is multi-stage: node (web build) → Go (static binary) → `gc
 - **Probes:** `scheme: HTTPS`, liveness `/healthz`, readiness `/readyz` (DB writable, active key loaded).
 - **securityContext:** `runAsNonRoot`, `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, drop `ALL`, `seccompProfile: RuntimeDefault`.
 - **Backup CronJob**, daily:
-  - Runs `/iam backup <file>` (`VACUUM INTO`) with pod affinity to iam's node, because the RWO volume attaches to one node.
-  - Writes to a separate backup PVC on encrypted storage and keeps 14 copies.
-  - **Open item:** the distroless image has no shell, so `iam backup <file>` alone can't date-stamp files or prune to 14. Decide at M4: either `iam backup` takes a directory and keeps 14 (PRD change), or the CronJob adds a minimal shell container just for naming and pruning.
+  - Runs `/iam backup <dir>` (`VACUUM INTO`) with pod affinity to iam's node, because the RWO volume attaches to one node.
+  - Writes `iam-<UTC date>.db` to a separate backup PVC on encrypted storage; `iam backup` itself deletes copies beyond the newest 14 (PRD v3.2 §8; the distroless image has no shell).
 - Values stay minimal: image digest, issuer host, Traefik entrypoint name, master-key Secret name, storage class and size (DB and backup), cert-manager `issuerRef`, backup schedule.
 - Install notes must state that root of trust is `pods/exec` in the namespace plus PVC and Secret access, and that namespace RBAC restricts both (§5.2).
 

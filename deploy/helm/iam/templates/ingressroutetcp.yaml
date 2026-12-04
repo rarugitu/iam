@@ -1,0 +1,18 @@
+# Traefik routes the issuer host by SNI and passes TLS through; iam
+# terminates it (PRD §8). No PROXY protocol: iam sees Traefik's address.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRouteTCP
+metadata:
+  name: {{ include "iam.fullname" . }}
+  labels:
+    {{- include "iam.labels" . | nindent 4 }}
+spec:
+  entryPoints:
+    - {{ .Values.traefikEntryPoint }}
+  routes:
+    - match: HostSNI(`{{ include "iam.issuerHost" . }}`)
+      services:
+        - name: {{ include "iam.fullname" . }}
+          port: 8443
+  tls:
+    passthrough: true

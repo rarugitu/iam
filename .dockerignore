@@ -1,0 +1,22 @@
+# Only what the Dockerfile copies: go.mod/go.sum, cmd/, internal/, web/.
+# Everything else (git history, loop logs, secrets, local builds, test
+# output) stays out of the build context.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!web/
+web/node_modules/
+web/dist/
+web/test-results/
+web/playwright-report/
+web/playwright/
+web/*.tsbuildinfo
+**/*_test.go
+**/testdata/
+**/*.pem
+**/master.key
+**/*.db
+**/*.db-wal
+**/*.db-shm

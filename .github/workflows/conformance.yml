@@ -1,0 +1,57 @@
+# OpenID conformance (PRD §9, §10 M4, §11): the Config OP plan and
+# oidcc-test-plan as a public client with the code flow, through
+# test/conformance/run.sh (see the oidc-conformance skill). It runs the
+# suite's prebuilt images and its Python runner; no Java, nothing from Maven.
+# It takes a few minutes and pulls the suite's images, so it runs on demand
+# and on release tags, not on every push.
+# Actions are pinned by commit SHA; the comment gives the release tag.
+name: conformance
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conformance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      # The Playwright driver (web/e2e/conformance-driver.mjs) answers the
+      # suite's passkey logins with Chromium.
+      - name: Playwright and Chromium
+        working-directory: web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      # The runner and curl on the host reach the suite and the issuer by
+      # name; the browser maps both names itself.
+      - name: Host names
+        run: echo "127.0.0.1 localhost.emobix.co.uk iam.test" | sudo tee -a /etc/hosts
+
+      - name: Conformance suite (PRD §9)
+        run: test/conformance/run.sh
+
+      - name: Plan logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-results
+          path: test/conformance/out/
+          if-no-files-found: ignore

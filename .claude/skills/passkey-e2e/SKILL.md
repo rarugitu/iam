@@ -11,7 +11,7 @@ PRD §9 requires Playwright E2E tests with a virtual authenticator. Go table tes
 
 ```
 web/playwright.config.ts
-web/e2e/auth.setup.ts        enrolls one admin per worker through the CLI + real UI
+web/e2e/auth.setup.ts        enrolls one admin per parallel slot (testInfo.parallelIndex) through the CLI + real UI
 web/e2e/fixtures.ts          iam server env, seeded-credential context, fake RP, helpers
 web/e2e/*.spec.ts            one file per area: enroll, login, oidc, renewal, passkeys, admin, logout, security
 web/playwright/.auth/        captured credentials (gitignored)
@@ -52,10 +52,10 @@ No test-only endpoints, flags or env vars in the binary (§9). Bootstrap only th
 ## Credentials and the sign counter
 
 - The `setup` project (`auth.setup.ts`):
-  1. Runs `bin/iam admin create e2e-admin-<workerIndex>` with the same env.
+  1. Runs `bin/iam admin create e2e-admin-<i>` for each of `config.workers` parallel slots with the same env.
   2. Reads the `/enroll#<token>` link from stdout and opens it in a context with `credentials.install()`.
   3. Completes enrollment, which ends signed in.
-  4. Saves `credentials.get()` to `playwright/.auth/admin-<workerIndex>.json`.
+  4. Saves `credentials.get()` to `playwright/.auth/admin-<i>.json`; specs load the one for `testInfo.parallelIndex` (not `workerIndex`, which changes when a worker restarts after a failure).
 
   Spec projects depend on `setup`.
 - iam logs a decreasing non-zero counter but does not block it (§5.2). Still, write the updated `signCount` back to the worker's file in fixture teardown, so logs stay clean. One test sets a stale counter on purpose and asserts the login still succeeds.
@@ -82,12 +82,15 @@ No test-only endpoints, flags or env vars in the binary (§9). Bootstrap only th
 Time-based rules (link expiry, idle and absolute timeouts) belong in Go tests with an injected clock, not E2E.
 
 Patterns:
-- **Fake relying party:** `context.route('https://rp.test/**', r => r.fulfill({ body: 'ok' }))`. Register `https://rp.test/cb` for the client, then read `code`, `state` and `iss` from `page.url()`. Exchange the code with `request.post('/token', { form })`.
+- **Fake relying party:** a real HTTP server on `127.0.0.1:<random port>` in each worker (`rp`, `callback`, `afterLogout` in `fixtures.ts`), with its URIs registered exactly, port included. Read `code`, `state` and `iss` from `page.url()` after `appRedirect`, and exchange the code with `request.post('/token', { form })`. Don't fake the app with `context.route`: Playwright (checked with 1.65) does not route the request that follows a server redirect, so iam's 302 to a routed origin still goes to the network, and an unresolvable app host leaves a failed navigation that interrupts the next `goto` in Firefox.
+- **Many redirects on one page (WebKit):** the fourth iam→app redirect on a page that ran a ceremony fails inside Playwright with `Assertion error`. `codeFlow` opens a new tab per round trip.
 - **Second passkey on "another device":** capture the current credential and `credentials.delete(id)` it before using Add passkey. Otherwise `excludeCredentials` correctly refuses.
 - **Same-site project for iframe renewal (Chromium only):**
   - Launch with `--host-resolver-rules=MAP iam.example.test 127.0.0.1, MAP app.example.test 127.0.0.1`.
   - Use issuer `https://iam.example.test:8443` and a cert for that name, so RP ID = `iam.example.test`.
-  - Route `https://app.example.test/**`, load a page there, and run `/authorize?prompt=none` in a hidden iframe.
+  - Also pass `--disable-features=LocalNetworkAccessChecks`: the routed app page counts as a public address and iam as loopback, so Chromium blocks the iframe (`ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS`).
+  - Route `https://app.example.test/`, load it, and run `/authorize?prompt=none` in a hidden iframe. The callback after the redirect isn't routed (see above), so read its URL from the iframe's navigation request.
+  - iam itself runs as a second `webServer` (issuer `https://iam.example.test:8444`, own DB); the test enrolls its own admin through `cliWith(sameSiteEnv, ...)`.
 - Locate elements by role and label, and use web-first assertions. No `waitForTimeout`.
 
 ## Browsers

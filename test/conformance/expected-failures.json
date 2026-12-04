@@ -1,0 +1,47 @@
+[
+  {
+    "test-name": "oidcc-codereuse-30seconds",
+    "variant": "*",
+    "configuration-filename": "*/iam.json",
+    "current-block": "Testing if access token was revoked after authorization code reuse (the AS 'should' have revoked the access token)",
+    "condition": "EnsureHttpStatusCodeIs4xx",
+    "expected-result": "warning",
+    "comment": "PRD §3, §9: iam has no token revocation, so tokens from a reused code stay valid until they expire (10 min). RFC 6749 §4.1.2 only says SHOULD. Block and condition confirmed by the first full run (M2.12a). configuration-filename is a pattern because run.sh passes the runner an absolute path."
+  },
+  {
+    "test-name": "oidcc-server",
+    "variant": "*",
+    "configuration-filename": "*/iam.json",
+    "current-block": "",
+    "condition": "EnsureIdTokenDoesNotContainNonRequestedClaims",
+    "expected-result": "warning",
+    "comment": "PRD §5.4, §5.5, §9: the ID token always carries preferred_username and roles, whatever the scope; roles is not a standard claim. The suite logs this up to three times per run (its allowed-claims list depends on module order); one entry matches them all. Block and condition from the M2.12a/M4.R4 runs (the suite logs this condition outside any block, so current-block is empty)."
+  },
+  {
+    "test-name": "oidcc-claims-essential",
+    "variant": "*",
+    "configuration-filename": "*/iam.json",
+    "current-block": "",
+    "condition": "EnsureUserInfoContainsName",
+    "expected-result": "warning",
+    "comment": "PRD §5.1, §5.4, §9: the claims parameter is ignored and iam has no name; userinfo returns sub, preferred_username and roles only (§5.5). Block and condition from the M2.12a/M4.R4 runs (the suite logs this condition outside any block, so current-block is empty)."
+  },
+  {
+    "test-name": "oidcc-scope-profile",
+    "variant": "*",
+    "configuration-filename": "*/iam.json",
+    "current-block": "",
+    "condition": "VerifyScopesReturnedInUserInfoClaims",
+    "expected-result": "warning",
+    "comment": "PRD §5.4, §9: profile is granted but adds no claims; iam stores no profile data (§5.1). Block and condition from the M2.12a/M4.R4 runs (the suite logs this condition outside any block, so current-block is empty)."
+  },
+  {
+    "test-name": "oidcc-ensure-request-with-acr-values-succeeds",
+    "variant": "*",
+    "configuration-filename": "*/iam.json",
+    "current-block": "Verify authorization endpoint response",
+    "condition": "ValidateIdTokenACRClaimAgainstAcrValuesRequest",
+    "expected-result": "warning",
+    "comment": "PRD §5.4, §5.5, §9: acr_values is ignored and there is no acr claim. Block and condition from the M2.12a/M4.R4 runs."
+  }
+]

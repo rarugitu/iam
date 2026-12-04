@@ -1,0 +1,85 @@
+{{- $fullname := include "iam.fullname" . -}}
+# Daily backup (PRD §8): `iam backup` copies the live DB with VACUUM INTO
+# while the server runs. The DB volume is ReadWriteOnce, so the job must run
+# on iam's node (pod affinity). The copy goes to a separate volume, the
+# StatefulSet's `backup` claim: created and bound with iam's pod, so it sits
+# in iam's zone, is Bound before the first backup runs, and is kept when the
+# release is uninstalled, like the data volume.
+#
+# `iam backup /backup` writes /backup/iam-<UTC date>.db and deletes the
+# oldest dated copies beyond 14 (PRD §8); the image has no shell, so the
+# naming and pruning live in the binary.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $fullname }}-backup
+  labels:
+    {{- include "iam.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  # One copy at a time: two jobs would race on the same temp file.
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            {{- include "iam.labels" . | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            {{- include "iam.podSecurityContext" . | nindent 12 }}
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      {{- include "iam.selectorLabels" . | nindent 22 }}
+                      app.kubernetes.io/component: server
+          containers:
+            - name: backup
+              image: {{ include "iam.image" . }}
+              imagePullPolicy: IfNotPresent
+              command: ["/iam", "backup", "/backup"]
+              # `iam backup` writes audit entries to the live DB, so it
+              # needs the DB and the master key (PRD §5.8).
+              env:
+                - name: IAM_DB
+                  value: /data/iam.db
+                - name: IAM_MASTER_KEY_FILE
+                  value: /etc/iam/master-key/master-key
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 64Mi
+                limits:
+                  memory: 256Mi
+              securityContext:
+                {{- include "iam.containerSecurityContext" . | nindent 16 }}
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+                - name: backup
+                  mountPath: /backup
+                - name: master-key
+                  mountPath: /etc/iam/master-key
+                  readOnly: true
+          volumes:
+            # The StatefulSet's claims for pod 0 (<template>-<sts>-<ordinal>).
+            - name: data
+              persistentVolumeClaim:
+                claimName: data-{{ $fullname }}-0
+            - name: backup
+              persistentVolumeClaim:
+                claimName: backup-{{ $fullname }}-0
+            {{- include "iam.masterKeyVolume" . | nindent 12 }}

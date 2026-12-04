@@ -1,0 +1,44 @@
+[
+  {
+    "test-name": "oidcc-refresh-token",
+    "variant": "*",
+    "configuration-filename": "*/iam.json",
+    "comment": "PRD §3 non-goal (refresh tokens), §5.4 (no refresh tokens; renewal is prompt=none): no refresh token is issued, so the module skips."
+  },
+  {
+    "test-name": "oidcc-scope-address",
+    "variant": "*",
+    "configuration-filename": "*/iam.json",
+    "comment": "PRD §5.4: iam supports only the scopes openid and profile, and discovery says so; address claims are not offered (§5.5 claim set)."
+  },
+  {
+    "test-name": "oidcc-scope-email",
+    "variant": "*",
+    "configuration-filename": "*/iam.json",
+    "comment": "PRD §5.4: iam supports only the scopes openid and profile, and discovery says so; email is a §3 non-goal and not offered."
+  },
+  {
+    "test-name": "oidcc-scope-phone",
+    "variant": "*",
+    "configuration-filename": "*/iam.json",
+    "comment": "PRD §5.4: iam supports only the scopes openid and profile, and discovery says so; phone is not offered (§3 non-goal: SMS; §5.5 claim set)."
+  },
+  {
+    "test-name": "oidcc-scope-all",
+    "variant": "*",
+    "configuration-filename": "*/iam.json",
+    "comment": "PRD §5.4: iam supports only the scopes openid and profile, and discovery says so; email, address and phone are not offered."
+  },
+  {
+    "test-name": "oidcc-alternate-happy-flow",
+    "variant": "*",
+    "configuration-filename": "*/iam.json",
+    "comment": "PRD §5.4: iam supports only the scopes openid and profile, and discovery says so; this module needs 'openid email' (email is a §3 non-goal)."
+  },
+  {
+    "test-name": "oidcc-unsigned-request-object-supported-correctly-or-rejected-as-unsupported",
+    "variant": "*",
+    "configuration-filename": "*/iam.json",
+    "comment": "PRD §5.4: request objects are not supported; the request parameter gets request_not_supported, which the module treats as a skip."
+  }
+]

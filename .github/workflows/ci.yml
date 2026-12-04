@@ -1,0 +1,185 @@
+# CI gates for iam (PRD §6 supply chain, §7 dependency allowlists, §9 footprint).
+# Actions are pinned by commit SHA; the comment gives the release tag.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: go mod verify
+        run: go mod verify
+
+      # PRD §7: exactly three direct Go modules. A module outside the allowlist
+      # fails, and so does a missing one (EXACT; all three are required since
+      # M2.04 imported go-jose for /jwks.json).
+      - name: Direct Go modules (PRD §7)
+        env:
+          EXACT: "true"
+        run: |
+          allowed="github.com/go-jose/go-jose/v4
+          github.com/go-webauthn/webauthn
+          modernc.org/sqlite"
+          allowed=$(printf '%s\n' "$allowed" | sed 's/^ *//' | sort)
+          direct=$(go list -m -f '{{if and (not .Main) (not .Indirect)}}{{.Path}}{{end}}' all | sed '/^$/d' | sort)
+          echo "direct modules:"; while read -r m; do echo "  $m"; done <<<"$direct"
+          extra=$(comm -13 <(echo "$allowed") <(echo "$direct") | sed '/^$/d' | paste -sd " " -)
+          missing=$(comm -23 <(echo "$allowed") <(echo "$direct") | sed '/^$/d' | paste -sd " " -)
+          if [ -n "$extra" ]; then
+            echo "::error::direct modules outside the PRD §7 allowlist: $extra"
+            exit 1
+          fi
+          if [ -n "$missing" ]; then
+            if [ "$EXACT" = "true" ]; then
+              echo "::error::allowlisted modules missing from go.mod: $missing"
+              exit 1
+            fi
+            echo "::warning::allowlisted modules not required yet: $missing"
+          fi
+
+      # web/ is scaffolded in M1.15; until then the embed uses web/dist/.gitkeep.
+      - name: Web build
+        run: |
+          if [ ! -f web/package.json ]; then echo "web/package.json not present yet; skipping"; exit 0; fi
+          npm --prefix web ci
+          npm --prefix web run build
+
+      # PRD §7: npm allowlist, exact versions. The QR encoder is lean-qr
+      # (M3.02), and it must stay zero-dependency.
+      - name: npm allowlist (PRD §7)
+        run: |
+          if [ ! -f web/package.json ]; then echo "web/package.json not present yet; skipping"; exit 0; fi
+          node - <<'EOF'
+          const pkg = require("./web/package.json");
+          const allowed = {
+            dependencies: ["react", "react-dom", "react-router", "lean-qr"],
+            devDependencies: ["typescript", "vite", "@vitejs/plugin-react", "@types/react", "@types/react-dom", "@playwright/test"],
+          };
+          let bad = [];
+          for (const [field, names] of Object.entries(allowed)) {
+            for (const [name, version] of Object.entries(pkg[field] ?? {})) {
+              if (!names.includes(name)) bad.push(`${field}: ${name} is not on the PRD §7 allowlist`);
+              if (!/^\d+\.\d+\.\d+$/.test(version)) bad.push(`${field}: ${name}@${version} is not an exact version`);
+            }
+          }
+          for (const field of ["peerDependencies", "optionalDependencies", "bundleDependencies"]) {
+            if (pkg[field]) bad.push(`${field} is not allowed`);
+          }
+          const qr = require("./web/package-lock.json").packages["node_modules/lean-qr"];
+          if (qr && (qr.dependencies || qr.peerDependencies || qr.optionalDependencies)) {
+            bad.push("lean-qr is no longer zero-dependency");
+          }
+          bad.forEach((m) => console.log(`::error::${m}`));
+          process.exit(bad.length ? 1 : 0);
+          EOF
+
+      # PRD §6: the CSP allows no inline code, so the built page must load
+      # its script and styles from files.
+      - name: No inline code in dist/index.html (PRD §6)
+        run: |
+          if [ ! -f web/package.json ]; then echo "web/package.json not present yet; skipping"; exit 0; fi
+          node - <<'EOF'
+          const html = require("fs").readFileSync("web/dist/index.html", "utf8");
+          const bad = [
+            [/<script\b(?![^>]*\bsrc=)[^>]*>/i, "inline <script>"],
+            [/<style\b/i, "<style> element"],
+            [/\sstyle\s*=/i, "style attribute"],
+            [/\son[a-z]+\s*=/i, "event handler attribute"],
+            [/(src|href)\s*=\s*["']?(data|javascript):/i, "data: or javascript: URL"],
+          ].filter(([re]) => re.test(html));
+          bad.forEach(([, what]) => console.log(`::error::web/dist/index.html has: ${what}`));
+          process.exit(bad.length ? 1 : 0);
+          EOF
+
+      - name: npm audit (PRD §6)
+        run: |
+          if [ ! -f web/package.json ]; then echo "web/package.json not present yet; skipping"; exit 0; fi
+          npm --prefix web audit --audit-level=high
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test -race
+        run: go test -race ./...
+
+      # PRD §9: p95 /token < 50 ms on 2 vCPU. The benchmark runs 8 clients
+      # over TLS against the single SQLite connection and fails at 50 ms.
+      - name: p95 /token gate (PRD §9)
+        env:
+          GOMAXPROCS: "2"
+        run: go test -run '^$' -bench BenchmarkTokenExchange -benchtime 2000x ./internal/oidc
+
+      - name: govulncheck (PRD §6)
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+      # PRD §8: the chart renders, validates (cert-manager and Traefik CRD
+      # schemas from the datreeio catalog, pinned by commit) and keeps exactly
+      # one replica. The chart targets Helm 4 (iam-release §1);
+      # ci/lint-values.yaml fills the required values.
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+          checksum-policy: required
+
+      - name: Helm chart (PRD §8)
+        run: |
+          helm version
+          helm lint deploy/helm/iam -f deploy/helm/iam/ci/lint-values.yaml
+          helm template iam deploy/helm/iam -f deploy/helm/iam/ci/lint-values.yaml > "$RUNNER_TEMP/iam-chart.yaml"
+          grep -q '^  replicas: 1$' "$RUNNER_TEMP/iam-chart.yaml"
+          go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/a156431e79b70bc42c4a280a90abc1d5f1045e69/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            "$RUNNER_TEMP/iam-chart.yaml"
+
+      - name: Static build
+        env:
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags="-s -w" -o bin/iam ./cmd/iam
+
+      # PRD §9: binary < 20 MiB, login bundle < 200 KB gz, startup < 1 s and
+      # idle RSS < 30 MB on an empty DB and on one seeded to 3,000 users and
+      # a year of audit entries (see the iam-release skill).
+      - name: Footprint gates (PRD §9)
+        run: test/footprint/footprint.sh bin/iam
+
+      # PRD §8: the image builds (no push; release.yml publishes on v* tags)
+      # and runs as the chart runs it: user 65532, read-only root
+      # filesystem, `iam backup` against a mounted DB.
+      - name: Image build and smoke test (PRD §8)
+        run: |
+          docker buildx build --load -t iam:ci .
+          test/image/smoke.sh iam:ci
+
+      # PRD §9: Playwright E2E with the virtual WebAuthn authenticator,
+      # against the binary built above (see the passkey-e2e skill).
+      - name: Playwright browsers
+        working-directory: web
+        run: npx playwright install --with-deps chromium firefox webkit
+
+      - name: E2E (PRD §9)
+        working-directory: web
+        run: npx playwright test
