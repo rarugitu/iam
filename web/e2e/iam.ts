@@ -74,6 +74,21 @@ export const sameSiteEnv: Record<string, string> = {
 
 export const sameSiteLog = resolve(import.meta.dirname, "../playwright/iam-same-site.log");
 
+// A third iam with exactly one admin, for the last-admin rule (PRD §5.1):
+// the main instance has one admin per worker, so none of them is ever the
+// last. Only the solo project uses it. Same binary, separate database.
+// Cookies ignore the port, so its tests never visit the main issuer.
+export const soloIssuer = "https://localhost:8445";
+
+export const soloEnv: Record<string, string> = {
+  ...iamEnv,
+  IAM_ISSUER: soloIssuer,
+  IAM_LISTEN: "127.0.0.1:8445",
+  IAM_DB: join(dir, "solo.db"),
+};
+
+export const soloLog = resolve(import.meta.dirname, "../playwright/iam-solo.log");
+
 // cli runs an iam CLI command against the test database while the server
 // is running (PRD §8) and returns its stdout. env picks the instance.
 export function cli(...args: string[]): string {

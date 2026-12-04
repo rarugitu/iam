@@ -19,16 +19,6 @@ async function createUser(request: APIRequestContext, username: string): Promise
   return ((await res.json()) as { user: { sub: string } }).user.sub;
 }
 
-function cspErrors(page: Page): string[] {
-  const errors: string[] = [];
-  page.on("console", (msg) => {
-    if (msg.type() === "error" && /Content Security Policy|Content-Security-Policy/i.test(msg.text())) {
-      errors.push(msg.text());
-    }
-  });
-  return errors;
-}
-
 type AuditPage = { entries: { seq: number; details: string }[]; next: number };
 
 // findEntry pages through the audit API, newest first, to the entry with
@@ -50,7 +40,6 @@ async function firstSeq(page: Page): Promise<number> {
 }
 
 test("the audit log shows the verified chain and the newest entries with names", async ({ page }) => {
-  const errors = cspErrors(page);
   const username = uniqueName("aud-user");
   await createUser(page.request, username);
 
@@ -81,7 +70,6 @@ test("the audit log shows the verified chain and the newest entries with names",
   await expect(cells.nth(2)).toHaveText("user.created");
   await expect(cells.nth(3)).toHaveText(username);
   await expect(cells.nth(0).locator("time")).toHaveAttribute("datetime", /^\d{4}-\d\d-\d\dT/);
-  expect(errors).toEqual([]);
 });
 
 test("older entries page by entry number; Back and the newest link return", async ({ page }) => {

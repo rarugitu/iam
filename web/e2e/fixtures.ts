@@ -35,10 +35,35 @@ export function uniqueName(prefix: string): string {
   return `${prefix}-${randomBytes(4).toString("hex")}`;
 }
 
+// ---- CSP (PRD §6) ----
+//
+// Every context a test opens reports Content-Security-Policy violations
+// through the DOM's securitypolicyviolation event, which all three engines
+// fire (Firefox doesn't pass CSP reports to the console Playwright sees).
+// The csp fixture holds the running test's list and fails the test if it
+// isn't empty at the end. Tests in a worker run one at a time, so one
+// module-level list is enough.
+export type Violation = { directive: string; blocked: string; url: string };
+
+let violations: Violation[] | undefined;
+
+async function watchCSP(context: BrowserContext) {
+  await context.exposeBinding("__iamCSPViolation", (_source, v: Violation) => {
+    violations?.push(v);
+  });
+  await context.addInitScript(() => {
+    const report = (window as unknown as { __iamCSPViolation(v: Violation): void }).__iamCSPViolation;
+    document.addEventListener("securitypolicyviolation", (e) =>
+      report({ directive: e.effectiveDirective, blocked: e.blockedURI, url: e.documentURI }),
+    );
+  });
+}
+
 // freshContext is a second browser or device: no cookies, and an
 // installed virtual authenticator with no passkeys.
 export async function freshContext(browser: Browser): Promise<BrowserContext> {
   const context = await browser.newContext({ baseURL: issuer, ignoreHTTPSErrors: true });
+  await watchCSP(context);
   await context.credentials.install();
   return context;
 }
@@ -48,10 +73,26 @@ export async function session(context: BrowserContext): Promise<Cookie | undefin
   return (await context.cookies(issuer)).find((c) => c.name === sessionCookie);
 }
 
-export const test = base.extend<{ admin: Credential }>({
-  // Every test context gets the virtual authenticator before its first
-  // page touches navigator.credentials.
-  context: async ({ context }, use) => {
+export const test = base.extend<{ admin: Credential; csp: Violation[] }>({
+  // csp is this test's list of CSP violations, from every context it
+  // opens; it must be empty when the test ends. A test that provokes a
+  // violation on purpose empties it itself.
+  csp: [
+    async ({}, use) => {
+      const list: Violation[] = [];
+      violations = list;
+      await use(list);
+      violations = undefined;
+      expect(list, "CSP violations (PRD §6)").toEqual([]);
+    },
+    { auto: true },
+  ],
+
+  // Every test context watches for CSP violations and gets the virtual
+  // authenticator before its first page touches navigator.credentials.
+  context: async ({ context, csp }, use) => {
+    expect(csp).toBeDefined();
+    await watchCSP(context);
     await context.credentials.install();
     await use(context);
   },

@@ -2,11 +2,25 @@
 // iam binary with Playwright's virtual WebAuthn authenticator. See the
 // passkey-e2e skill. Build the binary first (e2e/iam.ts).
 import { defineConfig, devices } from "@playwright/test";
-import { binary, iamEnv, issuer, sameSiteEnv, sameSiteIssuer, sameSiteLog, serverLog } from "./e2e/iam";
+import {
+  binary,
+  iamEnv,
+  issuer,
+  sameSiteEnv,
+  sameSiteIssuer,
+  sameSiteLog,
+  serverLog,
+  soloEnv,
+  soloIssuer,
+  soloLog,
+} from "./e2e/iam";
 
 // Tests tagged @same-site need the second iam (e2e/iam.ts) and run only in
-// the same-site project.
+// the same-site project; tests tagged @solo need the single-admin iam and
+// run only in the solo project.
 const sameSite = /@same-site/;
+const solo = /@solo/;
+const others = [sameSite, solo];
 
 export default defineConfig({
   testDir: "e2e",
@@ -22,9 +36,9 @@ export default defineConfig({
   projects: [
     // Enrolls one admin per parallel worker through the CLI and the UI.
     { name: "setup", testMatch: /.*\.setup\.ts/, use: { ...devices["Desktop Chrome"] } },
-    { name: "chromium", use: { ...devices["Desktop Chrome"] }, dependencies: ["setup"], grepInvert: sameSite },
-    { name: "firefox", use: { ...devices["Desktop Firefox"] }, dependencies: ["setup"], grepInvert: sameSite },
-    { name: "webkit", use: { ...devices["Desktop Safari"] }, dependencies: ["setup"], grepInvert: sameSite },
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, dependencies: ["setup"], grepInvert: others },
+    { name: "firefox", use: { ...devices["Desktop Firefox"] }, dependencies: ["setup"], grepInvert: others },
+    { name: "webkit", use: { ...devices["Desktop Safari"] }, dependencies: ["setup"], grepInvert: others },
     // Silent renewal in a hidden iframe (PRD §5.4, §8): iam and the app
     // share the registrable domain example.test, so the SameSite=Lax
     // session cookie reaches the iframe. Chromium only: the resolver rule
@@ -46,12 +60,15 @@ export default defineConfig({
         },
       },
     },
+    // The last-admin rule (PRD §5.1) needs an iam with exactly one admin.
+    { name: "solo", grep: solo, use: { ...devices["Desktop Chrome"], baseURL: soloIssuer } },
   ],
   // iam's slog output goes to a file, not the test report.
   webServer: [
     { env: iamEnv, url: `${issuer}/readyz`, log: serverLog },
     // Node cannot resolve iam.example.test; /readyz ignores the host.
     { env: sameSiteEnv, url: "https://127.0.0.1:8444/readyz", log: sameSiteLog },
+    { env: soloEnv, url: `${soloIssuer}/readyz`, log: soloLog },
   ].map(({ env, url, log }) => ({
     command: `"${binary}" serve 2>"${log}"`,
     env,

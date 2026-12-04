@@ -20,18 +20,6 @@ import {
 } from "./fixtures";
 import type { BrowserContext, Page } from "@playwright/test";
 
-// cspErrors collects CSP violations on the page (PRD §6), including the
-// QR code's SVG.
-function cspErrors(page: Page): string[] {
-  const errors: string[] = [];
-  page.on("console", (msg) => {
-    if (msg.type() === "error" && /Content Security Policy|Content-Security-Policy/i.test(msg.text())) {
-      errors.push(msg.text());
-    }
-  });
-  return errors;
-}
-
 // createUser creates a user in the admin UI and returns the enrollment
 // link it shows, after checking the panel and its QR code.
 async function createUser(page: Page, username: string): Promise<string> {
@@ -74,7 +62,6 @@ test.beforeEach(async ({ page, admin }) => {
 });
 
 test("create a user, show the link with QR, and enroll through it", async ({ page, browser }) => {
-  const errors = cspErrors(page);
   const username = uniqueName("adm-create");
   const link = await createUser(page, username);
   await expect(page.getByRole("status").first()).toHaveText(`${username} created.`);
@@ -86,7 +73,6 @@ test("create a user, show the link with QR, and enroll through it", async ({ pag
   await openUser(page, username);
   await expect(statusOf(page)).toHaveText("Active");
   await expect(page.getByRole("listitem")).toHaveCount(1);
-  expect(errors).toEqual([]);
 });
 
 test("an invalid or taken username shows the server's message", async ({ page }) => {
@@ -252,7 +238,6 @@ function section(page: Page, heading: string) {
 }
 
 test("register a client with redirect URIs, post-logout URIs and roles", async ({ page }) => {
-  const errors = cspErrors(page);
   const client = uniqueName("adm-client");
   await createClient(page, client);
   const redirects = section(page, "Redirect URIs");
@@ -309,7 +294,6 @@ test("register a client with redirect URIs, post-logout URIs and roles", async (
   await expect(items(postLogout)).toHaveText([afterLogout]);
   await page.getByRole("link", { name: "All clients" }).click();
   await expect(page.getByRole("row", { name: client })).toContainText("reader");
-  expect(errors).toEqual([]);
 });
 
 test("an invalid or taken client_id shows the server's message", async ({ page }) => {
