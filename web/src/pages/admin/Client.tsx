@@ -193,7 +193,7 @@ function ClientDetails({ id }: { id: string }) {
           <UriList
             kind="post_logout_redirect_uris"
             title="Post-logout redirect URIs"
-            hint="Where iam may send users after signing out from the app. Same rules as redirect URIs."
+            hint="Where iam may send users after signing out from the app. Exact match, port included (no any-port rule for loopback hosts): https, or http on 127.0.0.1, [::1] or localhost. No wildcards."
             label="New post-logout redirect URI"
             uris={client.post_logout_redirect_uris}
             busy={busy}
