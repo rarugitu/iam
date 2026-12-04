@@ -73,8 +73,9 @@ func (a *API) ListAudit(w http.ResponseWriter, r *http.Request, _ audit.Actor) {
 
 // AuditStatus handles GET /api/admin/audit/verification: verifies the
 // chain up to its newest entry, incrementally (audit.Log.Check), and
-// reports the result. First is the oldest entry kept (entries before it
-// were pruned). HeadHash lets the admin compare the newest entry with the
+// reports the result. First is where verification starts: entries before
+// it were pruned or, when Rekeyed is set, written under a replaced master
+// key up to Rekeyed, so they can't be verified (PRD §5.8). HeadHash lets the admin compare the newest entry with the
 // slog witness copy, which is how removal of the newest entries shows
 // after a restart (PRD §5.8); while the server runs, Check itself reports
 // the removal of entries it verified.
@@ -92,7 +93,8 @@ func (a *API) AuditStatus(w http.ResponseWriter, r *http.Request, _ audit.Actor)
 		// BrokenSeq and Reason name the first entry that fails, when !OK.
 		BrokenSeq int64  `json:"broken_seq,omitempty"`
 		Reason    string `json:"reason,omitempty"`
-	}{First: st.First, Head: st.Head, HeadHash: hex.EncodeToString(st.HeadHash), OK: st.Broken == nil}
+		Rekeyed   int64  `json:"rekeyed,omitempty"`
+	}{First: st.First, Head: st.Head, HeadHash: hex.EncodeToString(st.HeadHash), OK: st.Broken == nil, Rekeyed: st.Rekeyed}
 	if st.Broken != nil {
 		resp.BrokenSeq, resp.Reason = st.Broken.Seq, st.Broken.Reason
 	}

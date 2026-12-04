@@ -23,6 +23,7 @@ type auditStatus struct {
 	OK        bool   `json:"ok"`
 	BrokenSeq int64  `json:"broken_seq"`
 	Reason    string `json:"reason"`
+	Rekeyed   int64  `json:"rekeyed"`
 }
 
 func (e *testEnv) auditHead() int64 {
@@ -169,5 +170,30 @@ func TestAuditStatus(t *testing.T) {
 	e.exec(`DELETE FROM audit_log WHERE seq = 1`)
 	if st := status(); st.OK || st.Head != head || st.BrokenSeq != 1 || st.Reason != "missing" {
 		t.Errorf("deleted entry: %+v", st)
+	}
+}
+
+// PRD §5.8: after a master-key replacement, the viewer says up to which
+// entry the log was written under the replaced key, and verification
+// starts at the audit.rekeyed anchor.
+func TestAuditStatusRekeyed(t *testing.T) {
+	e := newTestEnv(t)
+	_, _, b := e.enrolledAdmin("root")
+	// The entries so far stand for ones written under a replaced key,
+	// which the CLI would have seen in the signing keys (keyReplaced).
+	e.exec(`UPDATE audit_log SET hash = zeroblob(32)`)
+	last := e.auditHead()
+	if err := e.log.Write(t.Context(), e.store, func(tx *audit.Tx) error {
+		_, err := tx.Rekey(t.Context(), audit.Actor{ID: audit.ActorCLI}, true)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w := b.admin(e.api.AuditStatus, http.MethodGet, "/api/admin/audit/verification", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status: %d %s", w.Code, w.Body)
+	}
+	if st := decode[auditStatus](t, w); !st.OK || st.Rekeyed != last || st.First != last+1 || st.Head < last+1 {
+		t.Errorf("after rekeying: %+v, want verified from %d, rekeyed %d", st, last+1, last)
 	}
 }

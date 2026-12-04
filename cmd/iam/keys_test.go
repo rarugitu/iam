@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -139,10 +140,81 @@ func TestKeysWrongMasterKey(t *testing.T) {
 		t.Fatalf("refusals changed the keys: %v, want %v", got, old)
 	}
 
-	kid, _ := e.rotated(e.run("keys", "rotate", "--emergency"))
+	before := len(e.actions())
+	r := e.run("keys", "rotate", "--emergency")
+	kid, _ := e.rotated(r)
 	if got := e.kids(); !slices.Equal(got, []string{kid}) {
 		t.Fatalf("after --emergency: kids %v, want only %s", got, kid)
 	}
+	// PRD §5.8, §8: no entry verifies under the new key, so the rotation
+	// first appends an audit.rekeyed anchor, in the same transaction.
+	wantMsg := fmt.Sprintf("appended audit.rekeyed: entries up to %d were written under a replaced master key", before)
+	if !strings.Contains(r.stderr, wantMsg) {
+		t.Fatalf("stderr %q, want %q", r.stderr, wantMsg)
+	}
+	if got := e.actions()[before:]; !slices.Equal(got, []string{"cli audit.rekeyed", "cli key.deleted", "cli key.created"}) {
+		t.Fatalf("audit after --emergency: %v", got)
+	}
+	e.key = newKey
+	s, l := e.open()
+	defer s.Close()
+	st, err := l.Check(t.Context(), s)
+	if err != nil || st.Broken != nil || st.First != int64(before)+1 || st.Rekeyed != int64(before) {
+		t.Fatalf("Check under the new key = %+v (%v), %v; want verified from the anchor", st, st.Broken, err)
+	}
 	// The new master key now opens the stored key: a normal rotation works.
 	e.rotated(e.run("keys", "rotate"))
+	// Another emergency rotation under the same key appends no anchor.
+	r = e.run("keys", "rotate", "--emergency")
+	e.rotated(r)
+	if strings.Contains(r.stderr, "audit log:") || slices.Contains(e.actions()[before+1:], "cli audit.rekeyed") {
+		t.Fatalf("second --emergency under the same key: stderr %q, audit %v", r.stderr, e.actions())
+	}
+}
+
+// A changed newest entry is not a re-keying: --emergency still rotates but
+// appends no anchor and says why, so verification keeps reporting it.
+func TestKeysEmergencyChangedLog(t *testing.T) {
+	e := newCLIEnv(t)
+	e.rotated(e.run("keys", "rotate"))
+	e.rotated(e.run("keys", "rotate"))
+	n := len(e.actions())
+	e.exec(`UPDATE audit_log SET details = 'x' WHERE seq = ?`, n)
+	r := e.run("keys", "rotate", "--emergency")
+	e.rotated(r)
+	want := fmt.Sprintf("the newest entry doesn't verify under this master key but entry %d does", n-1)
+	if !strings.Contains(r.stderr, want) {
+		t.Fatalf("stderr %q, want %q", r.stderr, want)
+	}
+	if slices.Contains(e.actions(), "cli audit.rekeyed") {
+		t.Fatal("anchor appended over a changed entry")
+	}
+	s, l := e.open()
+	defer s.Close()
+	if st, err := l.Check(t.Context(), s); err != nil || st.Broken == nil || st.Broken.Seq != int64(n) {
+		t.Fatalf("Check = %+v, %v; want entry %d broken", st, err, n)
+	}
+}
+
+// Every entry changed while the signing keys still open with the master
+// key: not a replacement, so --emergency (say, for a leaked signing key)
+// appends no anchor that would hide the change (PRD §5.8).
+func TestKeysEmergencyEveryEntryChanged(t *testing.T) {
+	e := newCLIEnv(t)
+	e.rotated(e.run("keys", "rotate"))
+	e.rotated(e.run("keys", "rotate"))
+	e.exec(`UPDATE audit_log SET hash = zeroblob(32)`)
+	r := e.run("keys", "rotate", "--emergency")
+	e.rotated(r)
+	if !strings.Contains(r.stderr, "but the signing keys open with it, so it wasn't replaced") {
+		t.Fatalf("stderr %q", r.stderr)
+	}
+	if slices.Contains(e.actions(), "cli audit.rekeyed") {
+		t.Fatal("anchor appended over a log changed under an unchanged key")
+	}
+	s, l := e.open()
+	defer s.Close()
+	if st, err := l.Check(t.Context(), s); err != nil || st.Broken == nil || st.Broken.Seq != 1 {
+		t.Fatalf("Check = %+v, %v; want entry 1 broken", st, err)
+	}
 }

@@ -63,10 +63,16 @@ func List(ctx context.Context, tx *sql.Tx, before int64, limit int) ([]Listed, e
 
 // Status is the result of verifying the chain up to its newest entry.
 type Status struct {
-	First    int64       // the oldest entry kept: 1, or the one after the last pruned entry
+	// First is where verification starts: 1, the entry after the last
+	// pruned entry, or the audit.rekeyed entry.
+	First    int64
 	Head     int64       // sequence number of the newest entry; 0 when the log is empty
 	HeadHash []byte      // its hash, to compare with the slog witness copy
 	Broken   *ChainError // the first bad entry; nil when entries First..Head verify
+	// Rekeyed is the last entry written under a replaced master key when
+	// verification starts at an audit.rekeyed entry (First-1), else 0.
+	// Entries up to it that pruning hasn't deleted yet can't be verified.
+	Rekeyed int64
 }
 
 // checkpoint is the newest entry this process has verified, with its
@@ -107,8 +113,8 @@ func (c *checkpoint) unlock() { <-c.sem }
 
 // Check verifies the chain up to the newest entry when the check starts;
 // entries appended meanwhile are left for the next check. It starts after
-// the last entry this process verified, or, without one, at the pruning
-// anchor (entry 1 before any pruning). Entries verified before are not
+// the last entry this process verified, or, without one, at the anchor
+// (see readAnchor; entry 1 before any pruning or re-keying). Entries verified before are not
 // read again, but they are counted, so a deleted entry still shows at
 // once; a changed one shows only in the next full verification, which
 // Prune runs daily. The last verified entry itself is reread: removing or
@@ -166,8 +172,11 @@ func (l *Log) verifyChain(ctx context.Context, s *store.Store, full bool) (Statu
 		if start, err = l.readAnchor(ctx, tx); err != nil {
 			return err
 		}
-		// A deleted entry anywhere shows in the count, without verifying.
-		return tx.QueryRowContext(ctx, `SELECT MIN(seq), COUNT(*) FROM audit_log`).Scan(&minSeq, &count)
+		// A deleted entry anywhere after the anchor shows in the count,
+		// without verifying. Entries up to a rekeyed anchor can't be
+		// verified, so they aren't counted.
+		return tx.QueryRowContext(ctx, `SELECT MIN(seq), COUNT(*) FILTER (WHERE seq > ?) FROM audit_log`, start.seq).
+			Scan(&minSeq, &count)
 	})
 	if ce, ok := errors.AsType[*ChainError](err); ok {
 		st.Broken = ce
@@ -180,6 +189,9 @@ func (l *Log) verifyChain(ctx context.Context, s *store.Store, full bool) (Statu
 		st.Broken = &ChainError{Seq: l.cp.seq, Reason: errReplaced}
 		if st.Head > 0 {
 			st.First = start.seq + 1
+			if start.rekeyed {
+				st.Rekeyed = start.seq
+			}
 		}
 		return st, nil
 	}
@@ -187,7 +199,10 @@ func (l *Log) verifyChain(ctx context.Context, s *store.Store, full bool) (Statu
 		return st, nil
 	}
 	st.First = start.seq + 1
-	if minSeq < st.First {
+	if start.rekeyed {
+		st.Rekeyed = start.seq
+	}
+	if minSeq <= start.deleted {
 		// Pruning deletes these in the same transaction that appends
 		// the anchor, so they were written afterwards.
 		st.Broken = &ChainError{Seq: minSeq, Reason: "present although an earlier audit.pruned entry deleted it"}

@@ -352,7 +352,7 @@ Sessions and passkeys survive: they are in the database. Sign-ins and authorizat
 
 Use this when the master key is lost, or when it leaked: anyone holding it can open the signing keys and forge audit entries (§5.8, §6). If the key is lost, iam refuses to start: the pod restarts again and again, and its log says "signing keys can't be decrypted with this master key; if the master key was lost or replaced, run `iam keys rotate --emergency`". If the Secret itself is gone, the pod stays in `ContainerCreating`.
 
-What is lost (§8): the signing keys, so tokens in flight stop verifying, and verification of the audit entries written so far. Users, passkeys, sessions, clients and roles are not encrypted, and they stay.
+What is lost (§8): the signing keys, so tokens in flight stop verifying, and verification of the audit entries written so far. Users, passkeys, sessions, clients and roles are not encrypted, and they stay. Entries written after the rotation verify as before (§5.8).
 
 1. Stop iam. A server still running with the old key couldn't open keys sealed with the new one:
 
@@ -370,7 +370,7 @@ What is lost (§8): the signing keys, so tokens in flight stop verifying, and ve
    kubectl -n iam create secret generic iam-master-key --from-file=master-key=master.key
    ```
 
-3. Run `iam keys rotate --emergency` once, in a pod with iam's image, the database and the new key. The command deletes every signing key and creates one that signs at once:
+3. Run `iam keys rotate --emergency` once, in a pod with iam's image, the database and the new key, before any other iam command runs with the new key. The command deletes every signing key and creates one that signs at once. When the stored signing keys don't open with the new key and no audit entry verifies under it, it first appends an `audit.rekeyed` entry naming the last entry written under the old key, and verification starts there:
 
    ```bash
    IMAGE=$(kubectl -n iam get sts iam -o jsonpath='{.spec.template.spec.containers[0].image}')
@@ -415,7 +415,9 @@ What is lost (§8): the signing keys, so tokens in flight stop verifying, and ve
    kubectl -n iam delete pod iam-rekey
    ```
 
-   The log shows "removed N signing keys…" and "signing key <kid> published, signs from <time>", plus the audit JSON (`key.deleted` for each old key, then `key.created` with `reason=emergency removed=N`). Write down the `seq` of `key.created`: entries before it were written under the old key. If the pod ends `Failed`, read its log before you retry.
+   The log shows "removed N signing keys…", "audit log: no entry verifies under this master key; appended audit.rekeyed: entries up to N were written under a replaced master key…" and "signing key <kid> published, signs from <time>", plus the audit JSON (`audit.rekeyed` with `last_seq=N last_hash=<hex>`, `key.deleted` for each old key, then `key.created` with `reason=emergency removed=N`). If the pod ends `Failed`, read its log before you retry.
+
+   If instead the log says "the newest entry doesn't verify under this master key but entry N does", some entries do verify under the new key, so iam appends no `audit.rekeyed` entry, and the Audit log page keeps reporting the failure. Either the log was changed outside iam, or another command wrote entries with the new key before this step. Keep the cluster log pipeline's witness copy as the record, and treat it as an incident if nobody ran such a command. If it says "no entry verifies under this master key, but the signing keys open with it", the master key wasn't replaced and every audit entry was changed: treat it as an incident.
 
 4. Start iam:
 
@@ -428,5 +430,5 @@ What is lost (§8): the signing keys, so tokens in flight stop verifying, and ve
 Afterwards:
 
 - Apps fetch the new key from `/jwks.json` when they meet its `kid`. Tokens signed by the old keys fail, and apps get new ones through silent renewal, because the iam session still exists.
-- **The audit log can no longer be verified.** The entries before the rotation fail under the new key, so the Audit log page reports "Verification failed at entry …" (the first entry, or the newest `audit.pruned` entry). Today it keeps reporting that for later entries too. Pruning verifies the chain first, so it stops as well: iam logs "audit chain verification failed, pruning skipped" daily, and the log grows past one year. This is an open item in BLOCKED.md (M4.03-followup). Until it is settled, the cluster log pipeline's witness copy is the record for entries after the rotation.
+- **Entries written under the old key can no longer be verified.** The Audit log page says "Entries up to N were written under a replaced master key and can't be verified" and verifies the chain from the `audit.rekeyed` entry onward. For the older entries, the cluster log pipeline's witness copy is the record. The daily pruning keeps running and deletes them after the one-year retention period like any other entries.
 - Backups made before the rotation hold signing keys sealed with the old key. Restoring one needs the old key, or this procedure again.

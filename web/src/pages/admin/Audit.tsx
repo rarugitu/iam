@@ -24,7 +24,15 @@ type Entry = {
 
 type ListResponse = { entries: Entry[]; next: number };
 
-type Verification = { first: number; head: number; head_hash: string; ok: boolean; broken_seq?: number; reason?: string };
+type Verification = {
+  first: number;
+  head: number;
+  head_hash: string;
+  ok: boolean;
+  broken_seq?: number;
+  reason?: string;
+  rekeyed?: number;
+};
 
 // Entries need the second and the zone (the slog copy is in UTC); the
 // shared admin format stops at the minute.
@@ -174,11 +182,20 @@ function VerificationStatus({ verification: v, error }: { verification?: Verific
               ? `Verified: entries ${v.first} to ${v.head} are intact.`
               : `Verification failed at entry ${v.broken_seq}: ${v.reason}. The log has been changed outside iam.`}
       </p>
-      {v !== undefined && v.first > 1 && (
+      {v?.rekeyed !== undefined ? (
         <p>
-          Entries before {v.first} were deleted after the one-year retention period. The newest audit.pruned entry
-          records the last one deleted, and verification starts from it.
+          Entries up to {v.rekeyed} were written under a replaced master key and can't be verified. The newest
+          audit.rekeyed entry records the last of them, and verification starts from it. They are deleted after the
+          one-year retention period like other entries.
         </p>
+      ) : (
+        v !== undefined &&
+        v.first > 1 && (
+          <p>
+            Entries before {v.first} were deleted after the one-year retention period. The newest audit.pruned entry
+            records the last one deleted, and verification starts from it.
+          </p>
+        )
       )}
       {v !== undefined && v.head > 0 && (
         <dl className="facts">
