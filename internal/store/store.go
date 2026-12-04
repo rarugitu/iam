@@ -47,6 +47,13 @@ var embedded embed.FS
 type Store struct {
 	db   *sql.DB
 	path string // the database file, so Backup can refuse to overwrite it
+	// turn hands the one connection to Write, Read and Backup in arrival
+	// order (see wait and done). database/sql gives a freed connection to
+	// a random waiter, so under load a request could lose that draw again
+	// and again: p95 /token was 3–4× its median (PRD §9). The Go runtime
+	// queues goroutines blocked sending on a channel and wakes them in
+	// order; TestTurnFirstComeFirstServed checks it.
+	turn chan struct{}
 }
 
 // Open opens (creating if needed) the database at path and applies the
@@ -78,7 +85,7 @@ func open(ctx context.Context, path string, migrations fs.FS) (*Store, error) {
 	// One connection per process: SQLite has one writer anyway, and inside
 	// a transaction only the *sql.Tx may be used (calling db.* deadlocks).
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, path: path}
+	s := &Store{db: db, path: path, turn: make(chan struct{}, 1)}
 	if err := s.migrate(ctx, ms); err != nil {
 		db.Close()
 		return nil, err
@@ -95,6 +102,10 @@ func (s *Store) Close() error {
 // fn returns nil. fn must use only tx: the pool has one connection, so
 // touching the Store from inside fn deadlocks.
 func (s *Store) Write(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	if err := s.wait(ctx); err != nil {
+		return fmt.Errorf("store: begin: %w", err)
+	}
+	defer s.done()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: begin: %w", err)
@@ -182,7 +193,12 @@ func (s *Store) Backup(ctx context.Context, path string) (err error) {
 		}
 	}()
 	// Outside a transaction: SQLite can't VACUUM inside one.
-	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", tmp); err != nil {
+	if err := s.wait(ctx); err != nil {
+		return fmt.Errorf("store: backup: %w", err)
+	}
+	_, err = s.db.ExecContext(ctx, "VACUUM INTO ?", tmp)
+	s.done()
+	if err != nil {
 		return fmt.Errorf("store: backup: %w", err)
 	}
 	if err := syncFile(tmp); err != nil {
@@ -216,10 +232,28 @@ func syncFile(name string) error {
 	return f.Sync()
 }
 
+// wait takes the connection's turn, or returns ctx's error if ctx ends
+// first. Every wait that succeeds is paired with one done.
+func (s *Store) wait(ctx context.Context) error {
+	select {
+	case s.turn <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// done gives the turn to the longest waiter.
+func (s *Store) done() { <-s.turn }
+
 // Read runs fn in a read-only transaction: one consistent WAL snapshot that
 // takes no write lock, so a long read (audit verification, PRD §5.8) never
 // blocks writers. The same one-connection rule as Write applies to fn.
 func (s *Store) Read(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	if err := s.wait(ctx); err != nil {
+		return fmt.Errorf("store: begin read: %w", err)
+	}
+	defer s.done()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return fmt.Errorf("store: begin read: %w", err)
