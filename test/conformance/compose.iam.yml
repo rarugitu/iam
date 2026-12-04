@@ -14,7 +14,19 @@
 # The suite and the browser reach iam only through pkceproxy, which holds
 # the issuer's name (iam.test) on the suite network and port 9443 on the
 # host's loopback; it forwards to iam:9443 and keeps the Host header.
+#
+# The suite's own services are pinned here by image digest (multi-arch index
+# digests of release-v5.3.5 and mongo:6.0.13 as pulled on 2026-12-04), so a
+# moved tag can't change what runs (PRD §11). These override the base file's
+# tag-based `image:` values.
 services:
+  mongodb:
+    image: mongo@sha256:b415b12f638e2685d06c58ab7fb5943577c50fadec6d9340ef67d21aeac72070
+  nginx:
+    image: registry.gitlab.com/openid/conformance-suite/nginx@sha256:fd5ae05bf2a8f246f600b16a198dd670051bbad44f0b59d903da6e294e02707d
+  server:
+    image: registry.gitlab.com/openid/conformance-suite@sha256:576ad9d6ea4230a6d58623a03c17c74e2ae1438cceec252f8721daa53a705961
+
   iam:
     build:
       context: ${IAM_REPO:?set IAM_REPO to the iam checkout}

@@ -1,0 +1,4 @@
+30bffed4f9796701eeb0d78a853010a9fdc16aad7e10a054a14f12bf19b4ef25  scripts/run-test-plan.py
+660214cc6ca9b3c09297f61908a575db7b1552e8f44eecd5740d1c27fa2cfca8  scripts/conformance.py
+2b00870b2dc46f1d44d047c715c0ef6978f24ece97a4a9d3b48ceeea8d01830f  scripts/test_plan_parser.py
+c80e417b2a0c735e595dd49e6cd95fc43a75b692389016ddb863c4539e41d330  docker-compose-prebuilt.yml

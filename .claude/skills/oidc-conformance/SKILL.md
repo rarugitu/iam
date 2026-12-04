@@ -53,7 +53,7 @@ compose network:  nginx:8443 (localhost.emobix.co.uk) ── server ── mongo
                   pkceproxy:9443 (alias iam.test) ──▶ iam:9443                  (suite and browser both go through the proxy)
 ```
 
-- **Suite:** `docker-compose-prebuilt.yml` with `IMAGE_TAG` pinned in `test/conformance/SUITE_VERSION`. Images come from `registry.gitlab.com`, mongo from Docker Hub. Nothing is built locally.
+- **Suite:** `docker-compose-prebuilt.yml`, with the three suite images (server, nginx, mongo) pinned by digest in `compose.iam.yml`; `SUITE_VERSION` names the release they came from. Images come from `registry.gitlab.com`, mongo from Docker Hub. Nothing is built locally.
 - **iam:** `test/conformance/compose.iam.yml` adds two services on the suite network.
   - `iam`, from the repo Dockerfile: `IAM_ISSUER=https://iam.test:9443`, `IAM_LISTEN=:9443`, master key mounted as a file (`IAM_MASTER_KEY_FILE`).
   - `pkceproxy`, with network alias `iam.test` and port 9443 published. It forwards to `https://iam:9443` and keeps the incoming `Host`. The suite owns 8443/8444.
@@ -64,7 +64,9 @@ compose network:  nginx:8443 (localhost.emobix.co.uk) ── server ── mongo
 ## Files in this repo
 
 ```
-test/conformance/SUITE_VERSION            suite IMAGE_TAG; the runner's Python files are fetched at the same tag
+test/conformance/SUITE_VERSION            suite release tag (run.sh pins the commit it pointed to, compose.iam.yml the image digests)
+test/conformance/runner.sha256           sha256 of the runner files fetched from GitLab, checked on every run
+test/conformance/requirements.txt        the runner's Python packages with hashes (pip --require-hashes)
 test/conformance/runner.patch             Python: rotate-keys hook (decision 2)
 test/conformance/pkceproxy/main.go        Go, stdlib only: adds PKCE (decision 2); never part of the iam binary
 test/conformance/compose.iam.yml          iam + pkceproxy on the suite network
@@ -105,7 +107,7 @@ Copy the exact strings from the first run's logs; never guess them.
 
 ## Running
 
-`test/conformance/run.sh` does the whole run: it fetches the runner's Python files and the compose file at the `SUITE_VERSION` tag into `~/.cache/iam/conformance-runner/$TAG` (no Java sources, no build), applies `runner.patch`, installs httpx + pyparsing in a venv there, makes a throwaway cert and master key, starts the suite plus `compose.iam.yml` (project `iam-conformance`), runs the driver's `bootstrap` and then the driver, runs both plans with `CONFORMANCE_DEV_MODE=1` and `CONFORMANCE_ROTATE_KEYS_CMD`, and tears everything down. Extra arguments go to `run-test-plan.py` before the plans (`run.sh --rerun 2:6`); `CONFORMANCE_KEEP=1` leaves the containers up.
+`test/conformance/run.sh` does the whole run: it fetches the runner's Python files and the compose file at the pinned commit into `~/.cache/iam/conformance-runner/<commit>/src` once, checks them against `runner.sha256` on every run (exit 2 on a mismatch, before anything starts), copies exactly those files to a fresh working copy and applies `runner.patch`, installs `requirements.txt` with `--require-hashes --only-binary :all:` into a fresh venv there (rebuilt every run, so the hashes are checked every run), makes a throwaway cert and master key, starts the suite plus `compose.iam.yml` (project `iam-conformance`), runs the driver's `bootstrap` and then the driver, runs both plans with `CONFORMANCE_DEV_MODE=1` and `CONFORMANCE_ROTATE_KEYS_CMD`, and tears everything down. Extra arguments go to `run-test-plan.py` before the plans (`run.sh --rerun 2:6`); `CONFORMANCE_KEEP=1` leaves the containers up.
 
 Facts the script relies on (checked against `release-v5.3.5`):
 - `run-test-plan.py` calls `os.listdir(scripts/certs-keys/)` at start and crashes if it is missing; an empty directory is enough.
@@ -122,4 +124,4 @@ Facts the script relies on (checked against `release-v5.3.5`):
 - `expected-failures.json` holds exactly one entry, the `oidcc-codereuse-30seconds` revocation warning, citing PRD §3 and §9. Any other failure means fixing iam or proposing a PRD change, never a new entry.
 - `expected-skips.json` lists modules that skip because iam doesn't advertise the feature: refresh tokens, extra scopes, unsigned ID tokens, request objects, client-assertion and dynamic-registration modules. Build the list from the first run, and give each entry a comment naming the PRD non-goal.
 - Entry shape follows the suite's `.gitlab-ci/expected-*-oidcc.json`: `test-name`, `variant`, `configuration-filename`, plus `current-block`, `condition`, `expected-result` and `comment` for failures.
-- When the suite version changes, update `SUITE_VERSION`, re-apply `runner.patch`, rerun, and commit the results in one change.
+- When the suite version changes, update `SUITE_VERSION`, the `commit` in `run.sh` (`git ls-remote https://gitlab.com/openid/conformance-suite.git 'refs/tags/<tag>*'`: the `^{}` line if the tag is annotated), `runner.sha256`, the image digests in `compose.iam.yml` (`docker buildx imagetools inspect`) and, if needed, `requirements.txt`; re-apply `runner.patch`, rerun, and commit the results in one change.
