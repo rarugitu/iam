@@ -333,3 +333,106 @@ func checkKind(kind string) error {
 	}
 	return nil
 }
+
+// Client is a client with its redirect URIs and roles, for the admin UI
+// (PRD §5.7). Each list is sorted and never nil.
+type Client struct {
+	ID                     string
+	RedirectURIs           []string // KindLogin
+	PostLogoutRedirectURIs []string // KindPostLogout
+	Roles                  []string
+}
+
+// ListClients returns every client, the built-in iam included (admins grant
+// its admin role), ordered by client_id. Like ListUsers there is no paging:
+// one client per app keeps the list short (PRD §5.6).
+func ListClients(ctx context.Context, tx *sql.Tx) ([]Client, error) {
+	clients := []Client{}
+	index := map[string]int{}
+	err := eachRow(ctx, tx, `SELECT client_id FROM clients ORDER BY client_id`, nil, func(rows *sql.Rows) error {
+		var c Client
+		if err := rows.Scan(&c.ID); err != nil {
+			return err
+		}
+		c.RedirectURIs, c.PostLogoutRedirectURIs, c.Roles = []string{}, []string{}, []string{}
+		index[c.ID] = len(clients)
+		clients = append(clients, c)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("rbac: list clients: %w", err)
+	}
+	err = eachRow(ctx, tx, `SELECT client_id, kind, uri FROM redirect_uris ORDER BY client_id, kind, uri`, nil,
+		func(rows *sql.Rows) error {
+			var id, kind, uri string
+			if err := rows.Scan(&id, &kind, &uri); err != nil {
+				return err
+			}
+			c := &clients[index[id]]
+			if kind == KindLogin {
+				c.RedirectURIs = append(c.RedirectURIs, uri)
+			} else {
+				c.PostLogoutRedirectURIs = append(c.PostLogoutRedirectURIs, uri)
+			}
+			return nil
+		})
+	if err != nil {
+		return nil, fmt.Errorf("rbac: list redirect URIs: %w", err)
+	}
+	err = eachRow(ctx, tx, `SELECT client_id, name FROM roles ORDER BY client_id, name`, nil,
+		func(rows *sql.Rows) error {
+			var id, name string
+			if err := rows.Scan(&id, &name); err != nil {
+				return err
+			}
+			c := &clients[index[id]]
+			c.Roles = append(c.Roles, name)
+			return nil
+		})
+	if err != nil {
+		return nil, fmt.Errorf("rbac: list roles: %w", err)
+	}
+	return clients, nil
+}
+
+// Assignment is one role a user holds.
+type Assignment struct {
+	ClientID string
+	Role     string
+}
+
+// UserRoles returns the roles sub holds on every client, ordered by client
+// and role, for the admin user detail (PRD §5.7). An unknown user has none.
+func UserRoles(ctx context.Context, tx *sql.Tx, sub string) ([]Assignment, error) {
+	out := []Assignment{}
+	err := eachRow(ctx, tx, `
+		SELECT r.client_id, r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+		WHERE ur.user_sub = ? ORDER BY r.client_id, r.name`, []any{sub},
+		func(rows *sql.Rows) error {
+			var a Assignment
+			if err := rows.Scan(&a.ClientID, &a.Role); err != nil {
+				return err
+			}
+			out = append(out, a)
+			return nil
+		})
+	if err != nil {
+		return nil, fmt.Errorf("rbac: list user roles: %w", err)
+	}
+	return out, nil
+}
+
+// eachRow runs query and calls fn for each row.
+func eachRow(ctx context.Context, tx *sql.Tx, query string, args []any, fn func(*sql.Rows) error) error {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := fn(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}

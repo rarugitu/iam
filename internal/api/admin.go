@@ -22,6 +22,11 @@ const (
 	msgWrongStatus     = "Not possible in the user's current status."
 	msgLastAdmin       = "The last active admin can't be disabled, deleted or lose the admin role."
 	msgLinkDisabled    = "Disabled users can't get a link. Re-enable the user first."
+	msgExists          = "That already exists."
+	msgBuiltIn         = "The built-in client iam and its admin role can't be changed."
+	msgInvalidClientID = "A client_id is 1-64 characters: lowercase letters, digits, dot, underscore and hyphen."
+	msgInvalidRoleName = "A role name is 1-64 characters: lowercase letters, digits, dot, underscore and hyphen."
+	msgInvalidURI      = "A redirect URI must be an absolute https URI with a lowercase host, or http on 127.0.0.1, [::1] or localhost; no user info, fragment, wildcard or spaces."
 )
 
 // AdminHandler is an /api/admin/* handler. It runs only after Admin has
@@ -82,6 +87,16 @@ func (a *API) adminError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, msgLastAdmin)
 	case errors.Is(err, authn.ErrLinkDisabledUser):
 		writeError(w, http.StatusConflict, msgLinkDisabled)
+	case errors.Is(err, rbac.ErrExists):
+		writeError(w, http.StatusConflict, msgExists)
+	case errors.Is(err, rbac.ErrBuiltIn):
+		writeError(w, http.StatusConflict, msgBuiltIn)
+	case errors.Is(err, rbac.ErrInvalidClientID):
+		writeError(w, http.StatusBadRequest, msgInvalidClientID)
+	case errors.Is(err, rbac.ErrInvalidRoleName):
+		writeError(w, http.StatusBadRequest, msgInvalidRoleName)
+	case errors.Is(err, rbac.ErrInvalidRedirectURI):
+		writeError(w, http.StatusBadRequest, msgInvalidURI)
 	default:
 		a.internalError(w, r, err)
 	}

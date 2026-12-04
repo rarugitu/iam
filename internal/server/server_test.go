@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"database/sql"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -25,6 +26,7 @@ import (
 	"github.com/rarugitu/iam/internal/api"
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/authn"
+	"github.com/rarugitu/iam/internal/session"
 	"github.com/rarugitu/iam/internal/store"
 )
 
@@ -196,6 +198,18 @@ func TestAdminRoutes(t *testing.T) {
 		"POST " + sub + "/link",
 		"DELETE " + sub + "/passkeys/1",
 		"DELETE " + sub + "/sessions",
+		"PUT " + sub + "/roles/app/viewer",
+		"DELETE " + sub + "/roles/app/viewer",
+		"GET /api/admin/clients",
+		"POST /api/admin/clients",
+		"DELETE /api/admin/clients/app",
+		"POST /api/admin/clients/app/redirect_uris",
+		"DELETE /api/admin/clients/app/redirect_uris?uri=https%3A%2F%2Fa.example%2Fcb",
+		"POST /api/admin/clients/app/post_logout_redirect_uris",
+		"DELETE /api/admin/clients/app/post_logout_redirect_uris?uri=https%3A%2F%2Fa.example%2Fbye",
+		"POST /api/admin/clients/app/roles",
+		"PUT /api/admin/clients/app/roles/viewer",
+		"DELETE /api/admin/clients/app/roles/viewer",
 	} {
 		t.Run(route, func(t *testing.T) {
 			method, path, _ := strings.Cut(route, " ")
@@ -210,6 +224,104 @@ func TestAdminRoutes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The client and role routes pass the right path values ({sub}, {client},
+// {role}) and query (uri) to their handlers: a full round trip through the
+// mux as a signed-in admin.
+func TestAdminClientRoutesWiring(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "iam.db"))
+	h := testRoutes(t, s)
+	const sub = "0193a1b2-0000-7000-8000-000000000001"
+	var cookie string
+	if err := s.Write(t.Context(), func(tx *sql.Tx) error {
+		for _, q := range []string{
+			`INSERT INTO users (sub, username, status) VALUES ('` + sub + `', 'root', 'active')`,
+			`INSERT INTO user_roles (user_sub, role_id) SELECT '` + sub + `', id FROM roles WHERE client_id = 'iam'`,
+		} {
+			if _, err := tx.ExecContext(t.Context(), q); err != nil {
+				return err
+			}
+		}
+		var err error
+		cookie, err = session.Create(t.Context(), tx, time.Now(), sub)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, "https://iam.example.com"+path, strings.NewReader(body))
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		r.AddCookie(&http.Cookie{Name: session.CookieName, Value: cookie})
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	rows := func(q string) string {
+		t.Helper()
+		var out string
+		if err := s.Read(t.Context(), func(tx *sql.Tx) error {
+			return tx.QueryRowContext(t.Context(), `SELECT coalesce(group_concat(x, ' '), '') FROM (`+q+`)`).Scan(&out)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	const state = `SELECT client_id AS x FROM clients WHERE client_id <> 'iam'
+		UNION ALL SELECT client_id || ':' || kind || ':' || uri FROM redirect_uris
+		UNION ALL SELECT client_id || ':' || name FROM roles WHERE client_id <> 'iam'
+		UNION ALL SELECT r.client_id || ':' || r.name || ':' || ur.user_sub FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE r.client_id <> 'iam'`
+	for _, step := range []struct {
+		method, path, body string
+		status             int
+		state              string
+	}{
+		{"POST", "/api/admin/clients", `{"client_id":"app"}`, 201, "app"},
+		{"POST", "/api/admin/clients/app/redirect_uris", `{"uri":"https://a.example/cb"}`, 204,
+			"app app:login:https://a.example/cb"},
+		{"POST", "/api/admin/clients/app/post_logout_redirect_uris", `{"uri":"https://a.example/bye"}`, 204,
+			"app app:login:https://a.example/cb app:post_logout:https://a.example/bye"},
+		{"POST", "/api/admin/clients/app/roles", `{"name":"viewer"}`, 204,
+			"app app:login:https://a.example/cb app:post_logout:https://a.example/bye app:viewer"},
+		{"PUT", "/api/admin/clients/app/roles/viewer", `{"name":"reader"}`, 204,
+			"app app:login:https://a.example/cb app:post_logout:https://a.example/bye app:reader"},
+		{"PUT", "/api/admin/users/" + sub + "/roles/app/reader", "", 204,
+			"app app:login:https://a.example/cb app:post_logout:https://a.example/bye app:reader app:reader:" + sub},
+		{"DELETE", "/api/admin/users/" + sub + "/roles/app/reader", "", 204,
+			"app app:login:https://a.example/cb app:post_logout:https://a.example/bye app:reader"},
+		{"DELETE", "/api/admin/clients/app/redirect_uris?uri=https%3A%2F%2Fa.example%2Fbye", "", 404,
+			"app app:login:https://a.example/cb app:post_logout:https://a.example/bye app:reader"},
+		{"DELETE", "/api/admin/clients/app/redirect_uris?uri=https%3A%2F%2Fa.example%2Fcb", "", 204,
+			"app app:post_logout:https://a.example/bye app:reader"},
+		{"DELETE", "/api/admin/clients/app/post_logout_redirect_uris?uri=https%3A%2F%2Fa.example%2Fbye", "", 204,
+			"app app:reader"},
+		{"DELETE", "/api/admin/clients/app/roles/reader", "", 204, "app"},
+		{"DELETE", "/api/admin/clients/app", "", 204, ""},
+	} {
+		w := send(step.method, step.path, step.body)
+		if w.Code != step.status {
+			t.Fatalf("%s %s: %d %s, want %d", step.method, step.path, w.Code, w.Body, step.status)
+		}
+		if got := rows(state); got != step.state {
+			t.Fatalf("after %s %s: state %q, want %q", step.method, step.path, got, step.state)
+		}
+	}
+	// The reads see the right objects too.
+	send("POST", "/api/admin/clients", `{"client_id":"app"}`)
+	send("POST", "/api/admin/clients/app/roles", `{"name":"viewer"}`)
+	send("PUT", "/api/admin/users/"+sub+"/roles/app/viewer", "")
+	if w := send("GET", "/api/admin/users/"+sub, ""); !strings.Contains(w.Body.String(),
+		`"roles":[{"client_id":"app","role":"viewer"},{"client_id":"iam","role":"admin"}]`) {
+		t.Errorf("user detail: %d %s", w.Code, w.Body)
+	}
+	if w := send("GET", "/api/admin/clients", ""); !strings.Contains(w.Body.String(),
+		`{"client_id":"app","redirect_uris":[],"post_logout_redirect_uris":[],"roles":["viewer"]}`) {
+		t.Errorf("client list: %d %s", w.Code, w.Body)
 	}
 }
 

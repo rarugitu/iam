@@ -17,6 +17,7 @@ import (
 	"github.com/rarugitu/iam/internal/api"
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/authn"
+	"github.com/rarugitu/iam/internal/rbac"
 	"github.com/rarugitu/iam/internal/store"
 	"github.com/rarugitu/iam/web"
 )
@@ -159,6 +160,18 @@ func routes(s *store.Store, logger *slog.Logger, ui *api.API, dist fs.FS) http.H
 	admin("POST /api/admin/users/{sub}/link", ui.IssueLink)
 	admin("DELETE /api/admin/users/{sub}/passkeys/{id}", ui.RemovePasskey)
 	admin("DELETE /api/admin/users/{sub}/sessions", ui.EndSessions)
+	admin("PUT /api/admin/users/{sub}/roles/{client}/{role}", ui.GrantRole)
+	admin("DELETE /api/admin/users/{sub}/roles/{client}/{role}", ui.RevokeRole)
+	admin("GET /api/admin/clients", ui.ListClients)
+	admin("POST /api/admin/clients", ui.CreateClient)
+	admin("DELETE /api/admin/clients/{client}", ui.DeleteClient)
+	admin("POST /api/admin/clients/{client}/redirect_uris", ui.AddURI(rbac.KindLogin))
+	admin("DELETE /api/admin/clients/{client}/redirect_uris", ui.RemoveURI(rbac.KindLogin))
+	admin("POST /api/admin/clients/{client}/post_logout_redirect_uris", ui.AddURI(rbac.KindPostLogout))
+	admin("DELETE /api/admin/clients/{client}/post_logout_redirect_uris", ui.RemoveURI(rbac.KindPostLogout))
+	admin("POST /api/admin/clients/{client}/roles", ui.CreateRole)
+	admin("PUT /api/admin/clients/{client}/roles/{role}", ui.RenameRole)
+	admin("DELETE /api/admin/clients/{client}/roles/{role}", ui.DeleteRole)
 	mux.Handle("/api/", apiMiddleware(apiMux))
 
 	// Everything else is the embedded React SPA (PRD §7). The pattern has

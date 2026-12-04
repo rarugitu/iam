@@ -67,29 +67,38 @@ func (a *API) ListUsers(w http.ResponseWriter, r *http.Request, _ audit.Actor) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// GetUser handles GET /api/admin/users/{sub}: the user and their passkeys.
+// GetUser handles GET /api/admin/users/{sub}: the user, their passkeys and
+// the roles they hold on every client.
 func (a *API) GetUser(w http.ResponseWriter, r *http.Request, _ audit.Actor) {
 	ctx := r.Context()
 	sub := r.PathValue("sub")
 	var u rbac.User
 	var keys []authn.Passkey
+	var roles []rbac.Assignment
 	if err := a.store.Read(ctx, func(tx *sql.Tx) error {
 		var err error
 		if u, err = rbac.GetUser(ctx, tx, sub); err != nil {
 			return err
 		}
-		keys, err = authn.ListPasskeys(ctx, tx, sub)
+		if keys, err = authn.ListPasskeys(ctx, tx, sub); err != nil {
+			return err
+		}
+		roles, err = rbac.UserRoles(ctx, tx, sub)
 		return err
 	}); err != nil {
 		a.adminError(w, r, err)
 		return
 	}
 	resp := struct {
-		User     userJSON      `json:"user"`
-		Passkeys []passkeyJSON `json:"passkeys"`
-	}{User: toUserJSON(u), Passkeys: make([]passkeyJSON, len(keys))}
+		User     userJSON         `json:"user"`
+		Passkeys []passkeyJSON    `json:"passkeys"`
+		Roles    []assignmentJSON `json:"roles"`
+	}{User: toUserJSON(u), Passkeys: make([]passkeyJSON, len(keys)), Roles: make([]assignmentJSON, len(roles))}
 	for i, k := range keys {
 		resp.Passkeys[i] = passkeyJSON{ID: k.ID, Name: k.Name, CreatedAt: k.CreatedAt.Unix()}
+	}
+	for i, ro := range roles {
+		resp.Roles[i] = assignmentJSON{ClientID: ro.ClientID, Role: ro.Role}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

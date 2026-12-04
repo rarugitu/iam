@@ -409,3 +409,70 @@ func TestClientChangeRollsBackWithCaller(t *testing.T) {
 		t.Errorf("%d audit entries kept after rollback", n)
 	}
 }
+
+func TestListClientsAndUserRoles(t *testing.T) {
+	e := newEnv(t)
+	root := e.seedUser("root", StatusActive, 1, 0, false, AdminRole)
+	alice := e.seedUser("alice", StatusActive, 1, 0, false)
+	if err := e.write(func(ctx context.Context, tx *audit.Tx) error {
+		for _, id := range []string{"zed", "app"} {
+			if err := CreateClient(ctx, tx, admin, id); err != nil {
+				return err
+			}
+		}
+		for _, u := range [][2]string{
+			{KindLogin, "https://app.example.com/cb"}, {KindLogin, "http://127.0.0.1/cb"},
+			{KindPostLogout, "https://app.example.com/bye"},
+		} {
+			if err := AddRedirectURI(ctx, tx, admin, "app", u[0], u[1]); err != nil {
+				return err
+			}
+		}
+		for _, r := range []string{"viewer", "editor"} {
+			if err := CreateRole(ctx, tx, admin, "app", r); err != nil {
+				return err
+			}
+		}
+		if err := GrantRole(ctx, tx, admin, alice, "app", "viewer"); err != nil {
+			return err
+		}
+		return GrantRole(ctx, tx, admin, alice, "app", "editor")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := e.store.Read(t.Context(), func(tx *sql.Tx) error {
+		clients, err := ListClients(t.Context(), tx)
+		if err != nil {
+			return err
+		}
+		want := []Client{
+			{ID: "app", RedirectURIs: []string{"http://127.0.0.1/cb", "https://app.example.com/cb"},
+				PostLogoutRedirectURIs: []string{"https://app.example.com/bye"}, Roles: []string{"editor", "viewer"}},
+			{ID: IAMClient, RedirectURIs: []string{}, PostLogoutRedirectURIs: []string{}, Roles: []string{AdminRole}},
+			{ID: "zed", RedirectURIs: []string{}, PostLogoutRedirectURIs: []string{}, Roles: []string{}},
+		}
+		if !slices.EqualFunc(clients, want, func(a, b Client) bool {
+			return a.ID == b.ID && slices.Equal(a.RedirectURIs, b.RedirectURIs) &&
+				slices.Equal(a.PostLogoutRedirectURIs, b.PostLogoutRedirectURIs) && slices.Equal(a.Roles, b.Roles)
+		}) {
+			t.Errorf("ListClients =\n%+v\nwant\n%+v", clients, want)
+		}
+		for sub, want := range map[string][]Assignment{
+			alice:  {{"app", "editor"}, {"app", "viewer"}},
+			root:   {{IAMClient, AdminRole}},
+			"nope": {},
+		} {
+			got, err := UserRoles(t.Context(), tx, sub)
+			if err != nil {
+				return err
+			}
+			if got == nil || !slices.Equal(got, want) {
+				t.Errorf("UserRoles(%s) = %+v, want %+v", sub, got, want)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

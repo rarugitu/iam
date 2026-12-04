@@ -551,18 +551,27 @@ func TestEnrollBadRequests(t *testing.T) {
 // audit chain head, as text: equal dumps mean nothing changed.
 func (e *testEnv) dump() string {
 	e.t.Helper()
+	return e.dumpRows(
+		`SELECT sub || '|' || username || '|' || status FROM users ORDER BY sub`,
+		`SELECT id || '|' || hex(credential_id) || '|' || user_sub || '|' || hex(public_key) || '|' ||
+				sign_count || '|' || backup_eligible || '|' || name || '|' || created_at FROM passkeys ORDER BY id`,
+		`SELECT hex(id_hash) || '|' || user_sub || '|' || auth_time || '|' || last_active || '|' || created_at
+				FROM sessions ORDER BY id_hash`,
+		`SELECT user_sub || '|' || hex(token_hash) || '|' || kind || '|' || expires_at FROM invites ORDER BY user_sub`,
+		auditHead,
+	)
+}
+
+// auditHead is the audit chain's length, last seq and last hash.
+const auditHead = `SELECT count(*) || '|' || coalesce(max(seq), 0) || '|' || coalesce((SELECT hex(hash) FROM audit_log
+	ORDER BY seq DESC LIMIT 1), '') FROM audit_log`
+
+// dumpRows returns the text rows of each query, separated by "--".
+func (e *testEnv) dumpRows(queries ...string) string {
+	e.t.Helper()
 	var b strings.Builder
 	err := e.store.Read(e.t.Context(), func(tx *sql.Tx) error {
-		for _, q := range []string{
-			`SELECT sub || '|' || username || '|' || status FROM users ORDER BY sub`,
-			`SELECT id || '|' || hex(credential_id) || '|' || user_sub || '|' || hex(public_key) || '|' ||
-				sign_count || '|' || backup_eligible || '|' || name || '|' || created_at FROM passkeys ORDER BY id`,
-			`SELECT hex(id_hash) || '|' || user_sub || '|' || auth_time || '|' || last_active || '|' || created_at
-				FROM sessions ORDER BY id_hash`,
-			`SELECT user_sub || '|' || hex(token_hash) || '|' || kind || '|' || expires_at FROM invites ORDER BY user_sub`,
-			`SELECT count(*) || '|' || coalesce(max(seq), 0) || '|' || coalesce((SELECT hex(hash) FROM audit_log
-				ORDER BY seq DESC LIMIT 1), '') FROM audit_log`,
-		} {
+		for _, q := range queries {
 			rows, err := tx.QueryContext(e.t.Context(), q)
 			if err != nil {
 				return err
