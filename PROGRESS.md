@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M5.R1 `--emergency` explains a missing anchor (92e2e15)
+- Done: when `keys rotate --emergency` appends no `audit.rekeyed`, `explainBroken` (cmd/iam/keys.go) runs a full `Log.Check` and, if broken, prints "audit log: verification fails at entry M (<reason>) … see \"Lost master key\" in docs/runbooks.md"; the silent case (newest entry verifies: a command ran under the new key first) gets its own line naming the daily `iam backup`. Nothing printed when the chain verifies (existing "second --emergency" assertion still holds).
+- Runbook "Lost master key": step 1 suspends `iam-backup`, step 4 resumes it; the no-anchor paragraph now lists the three cases correctly (only way back after a new-key command: restore a pre-loss backup and run step 3 first). Command refusals unchanged (BLOCKED.md M5-review item 3 pending).
+- Checks: go vet/test, web build (login 87.19 KB gz); new `TestKeysEmergencyAfterCommandUnderNewKey` + two existing no-anchor tests fail with the check disabled. No E2E (CLI only). Gotcha: `go build ./cmd/iam` drops an untracked `iam` binary in the repo root — build to `bin/iam` instead (I committed it once and amended before pushing).
+- Clean start: tree was clean, nothing reset. Next: M5.R2 honest witness check in the lost-key runbook (`docs/runbooks.md` witness paragraph, `cmd/iam/keys.go` `rk.Last > 0` message).
+
 ### 2026-12-04 M5.99 Close M5 (81a572e); STATUS: DONE
 - Done: `/security-review` (sub-agent) on `d8381d3..dee180f`. One finding (confidence 7): a DB writer without the master key can change every audit hash and corrupt the sealed keys; if the operator then runs `keys rotate --emergency` without having replaced the key, the anchor hides the change. The DB can't tell this from a real replacement and §5.8/§8 prescribe the anchor, so the fix is text: `ErrUndecryptable` says to restore a backup if the key wasn't changed, `--emergency` prints the witness `last_hash` check, the lost-master-key runbook gains both steps; tests assert the texts. Owner option (PRD change: explicit operator confirmation) is in the PR #6 body's M5 subsection with the four not-fixed notes.
 - Checks: go vet/test, web build (login 87.19 KB gz), full E2E 243 passed (all projects), `test/conformance/run.sh` exit 0 (37 modules, 1534 successes, 0 failures, 7 expected warnings). PR #6 body: M2, M4 ticked, M5 line + subsection added.
