@@ -8,6 +8,11 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M1.R3 Re-enroll rollback tests (18f1c43)
+- Done (tests only, no production change): `TestReenrollRefusedRollsBack` (internal/authn) and `TestReenrollFinishRefused` (internal/api), for bob and carol, both active with 2 passkeys and 2 sessions. Failures tested: a credential ID registered to carol, a link expired mid-ceremony, and carol's link. Users, passkeys, sessions, invites and the audit head are byte-equal afterwards (`dump()` helper in both test packages), no `"msg":"audit"` line reaches slog, sessions stay signed in, and the old passkey and the link still work.
+- Only the credential-ID failure reaches the deletes; the other two fail earlier (ConsumeLink and the sub check). The authn test probes counts inside the transaction to prove that, so it can't pass vacuously. Mutation check: committing on error in `store.Write` fails both tests.
+- Next: M1.R4 Cheap /readyz (then M2.02b).
+
 ### 2026-12-04 M1.R2 Server witnesses CLI-written audit entries (026420e)
 - Done: `internal/audit/witness.go`: `(*Log).Witness(ctx, store, audit.WitnessPoll)` → `stop`, called in `server.Run` (deferred stop runs before serveCmd closes the store). Emits the chain head at start, then every entry above the cursor (last seq + hash) after each server `Log.Write` and on a 2 s poll, read back from the DB in order, each once. A Log without Witness (CLI, api tests) behaves as before. The poll ignores ctx cancel (keeps witnessing during the SIGTERM drain); stop does a final catch-up.
 - If the last witnessed entry is gone or has a different hash, it logs `audit witness: last witnessed entry changed or is gone` (error) and emits the DB's current entries from there. M3.05 pruning deletes only old entries, so it never trips this; a restore needs a restart anyway.
