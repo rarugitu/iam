@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M3.01 My passkeys (d2d8401)
+- Done: `authn.Registrant/AddPasskey/RenamePasskey/RemoveOwnPasskey` (+ `MaxPasskeys`, `MaxPasskeyNameLen` 64, `ErrTooManyPasskeys/ErrLastPasskey/ErrInvalidPasskeyName`); API `GET /api/passkeys`, `POST /api/passkeys/begin|finish`, `PUT|DELETE /api/passkeys/{id}` behind the new `api.SignedIn` guard (`SelfHandler`; `Admin` now shares `signedIn`). Audit actions `passkey.added`, `passkey.renamed` (no name in details), `passkey.removed`. `storePasskey` returns the row id.
+- Web: lazy `/passkeys` page (`MyPasskeys.tsx`, own 1.4 KB gz chunk), `api.ts` now has `request`/`get`/`post`/`put`/`del`; Login "Signed in" and Enroll "Passkey registered" link to it. Reuse `button.secondary`, `.note`, `.visually-hidden` CSS for the admin UI. In specs, `getByText` also matches visually hidden button text: scope to `getByRole("listitem").getByRole("paragraph")`.
+- Numbers: E2E 98/98 (chromium, firefox, webkit, same-site), ~20 s; login bundle 85,213 B gz; stripped binary 14,090,400 B. Note `test/footprint/footprint.sh` measures whatever `bin/iam` is: build it with `-trimpath -ldflags="-s -w"` as CI does (an unstripped build is 20.6 MB, near the gate).
+- Accepted (review): an enrollment ceremony of the same signed-in user can be finished at `/api/passkeys/finish` (no excludeCredentials, link not consumed); no gain since the session already proves the user. Next: M3.02 Admin users UI (pick the zero-dependency QR encoder, record why in the PR).
+
 ### 2026-12-04 M2.99 Close M2 (571a434)
 - Done: `/security-review` on the M2 diff (`1997b16..f9533ed`, M2.01–M2.12a) found nothing at confidence ≥ 7, so no code changed. PR #6 body has a new `### M2` subsection listing what was checked and the accepted-by-design items (unbound pending request ID, client recreation within 10 min, clock jump, emergency rotation vs audit Verify). M2 is left unticked in the PR milestones because M2.12b is `[!]`; tick it once the owner settles BLOCKED.md M2.12b.
 - The review ran as one subagent over the non-test code (~2 min). With no findings, step 2 (false-positive checks) had nothing to verify.
