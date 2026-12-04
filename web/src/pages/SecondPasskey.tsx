@@ -3,7 +3,7 @@
 // app and never see My passkeys, so the login page shows this first. The
 // server holds the authorization request meanwhile; both ways out call
 // /api/login/continue, which issues the code with the login's auth_time
-// (the request still expires 10 min after the app sent it). The add
+// (holding restarts the request's 10-min wait from the login). The add
 // ceremony is fetched before the click, so navigator.credentials.create
 // runs inside the user gesture (Safari requires it), kept fresh while the
 // page waits (ceremony.ts), and fetched again after a failed attempt,
