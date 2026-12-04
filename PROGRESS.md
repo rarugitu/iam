@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M5.03 Removing a passkey ends the user's other sessions (d9ebf1d)
+- Done: `authn.RemovePasskey`/`RemoveOwnPasskey` take the presented session ID (`api.presentedSession`, the cookie the guard checked) and, in the removal's transaction, call `session.EndOthers` (keeps it only if it is sub's) → `session.ended reason=passkey_removed count=N`. The admin removing another user's passkey ends all of theirs; their own (admin page or My passkeys) keeps the current browser. Refused removals end nothing.
+- Review finding fixed: the kept session must still be `by`'s inside the transaction (`session.Held`, else 401 via `session.ErrNoSession` in `selfError`/`adminError`), so a lost device signed out a moment earlier can't remove a passkey and sign out the real user.
+- UI: both dialogs now say every other browser is signed out (apps within 10 min). The admin dialog's "Cancel and go to End all sessions" link and `ConfirmDialog.closeDialog` were removed as dead. Docs needed no change (runbooks restore note still true); M5.05 sweeps the rest.
+- Checks: go vet/test, web build (login 87.19 KB gz), full E2E 243 passed (all projects); six Go mutations + one E2E mutation (binary without EndOthers: both removal specs fail on the 401 replay) each caught. Clean start: tree was clean, nothing reset. Next: M5.04 `audit.rekeyed` anchor (security package: audit; negative tests listed in PLAN).
+
 ### 2026-12-04 M5.02 `iam backup <dir>` keeps 14 dated copies (4985e7b)
 - Done: an existing directory gets `iam-<UTC date>.db` (same-day rerun replaces it); after the copy is in place, the oldest dated copies beyond `backupsKept = 14` (new copy included) are deleted, only regular files named exactly `iam-<valid date>.db`, never the new copy or the live DB. `backup.written` details gain ` removed=<names>`; stdout prints `removed old backup <path>` lines. `run()` gained a `now` parameter (`env.now`) for injected dates in tests.
 - Chart CronJob now runs `/iam backup /backup`; runbooks (backups, upgrade, restore, copy-out), README CLI table, NOTES.txt, values comment, `test/image/smoke.sh` updated. The pre-v3.2 `/backup/iam.db` is left alone (runbook: delete by hand). 16Gi backup volume fits 15 copies of a DB up to ~1 GB (seeded year 411 MB).
