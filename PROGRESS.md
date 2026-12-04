@@ -8,6 +8,11 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M2.R4 response_modes_supported (454b1b3)
+- Done: `providerMetadata.ResponseModesSupported` = `["query"]` in `internal/oidc/discovery.go` (placed after `response_types_supported`); golden JSON updated; `TestDiscoveryNegative` lost its "must be absent" row and now forbids `fragment` in the list. Mutation check: both discovery tests fail without the field.
+- Go-only change; `/authorize` already ignores a `response_mode` parameter (authorize_test.go "ignored parameters" row), so nothing else changed. No conformance or E2E rerun: discovery is not asserted in E2E, and the plan is already `response_mode=default`.
+- Next: M2.R5 `id_token_hint` must not fail open (`/authorize` drops the hint on any verify error; only "bad token" errors may mean no hint, store errors → 500).
+
 ### 2026-12-04 M2.R3 Browser-bound pending requests (66b541a)
 - Done: `/authorize` sets `oidc.BrowserCookieName` = `__Host-iam_authorize` (32 random bytes, Lax, Max-Age = PendingTTL, refreshed and reused per browser; malformed → new value) only when it parks a request; entries keep its SHA-256 (`pendingStore.add(req, browser)`, `take(id, browser)` constant-time, wrong browser leaves the entry). `oidc.Resume(r, id, sub, authTime)` now takes the login request (api.Resume type changed). Error page "expired" text adds "or was started in another browser".
 - Per-browser, not per-request (PLAN said "cookie with the pending ID"): keeps multiple tabs working. Known gap: a cross-site POST /authorize carries no Lax cookie and replaces the value, so other tabs' pending logins hit "expired". Folded into **M2.R6** (its check now covers it); not a bypass.
