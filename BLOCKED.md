@@ -106,6 +106,7 @@ Things only the owner can settle. Each entry:
 ## N.00: the navigation PRD needs the owner's review before the build starts
 - Date: 2026-12-04
 - What blocks it: `prd/prd-navigation.md` is Draft v1, written from the owner Q&A of 2026-12-04 (NAV §10). The owner asked to review it before any build work.
-- Options: A approve as written; B approve with changes to §11's open items (the `/signed-out` link, the bar's admin flag going stale until a reload); C send it back with other changes.
+- Options: A approve as written; B approve with changes; C send it back.
+- Owner feedback (2026-12-04) on Draft v1 → Draft v2: "Home" label, `/signed-out` keeps only "Sign in again", stale Admin link accepted with API-side refusal tested, automatic live dark mode, session end on My passkeys (NAV §10). §11 has no open items; approval pending.
 - Recommendation: A.
 - Tasks skipped because of it: N.01–N.99 (all depend on N.00).

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1, for owner review |
+| **Status** | Draft v2, for owner review (v1 plus the owner's feedback of 2026-12-04, §10) |
 | **Date** | 2026-12-04 |
 | **Builds on** | `prd/prd-iam.md` v3.3, released as `v0.1.0`. Everything there still applies; this document only adds to it. |
 | **Ships as** | `v0.2.0` |
@@ -13,7 +13,7 @@
 
 ## 1. Summary
 
-iam's web UI gets the navigation it lacks: a top bar on signed-in pages, a home page, a way to sign out of iam itself, a way home from every other page, and layouts that work on phones from 320 px wide. OIDC, authentication, sessions and tokens don't change. The server gains one read-only endpoint, `GET /api/me`.
+iam's web UI gets the navigation it lacks: a top bar on signed-in pages, a home page, a way to sign out of iam itself, a way home from every other page, the session's end time on My passkeys, and layouts that work on phones from 320 px wide, in light and dark mode. OIDC, authentication, sessions and tokens don't change. The server gains one read-only endpoint, `GET /api/me`.
 
 ## 2. Problem
 
@@ -34,7 +34,8 @@ Gaps:
 3. The UI doesn't know who is signed in or whether they are an admin.
 4. My passkeys and the admin pages don't link to each other.
 5. Enrollment, signed-out, error and 404 pages are dead ends.
-6. Nothing is designed for phones. The only CSS media query is the dark-mode one. At phone widths the audit log's 6 columns are squeezed until text breaks mid-word, and no test runs at a phone width.
+6. Users can't see when their iam session ends.
+7. Nothing is designed for phones. The only CSS media query is the dark-mode one. At phone widths the audit log's 6 columns are squeezed until text breaks mid-word, and no test runs at a phone width.
 
 ## 3. Scope
 
@@ -45,6 +46,8 @@ Gaps:
 - A home link on every page without the bar, except the pages of an app's sign-in or logout flow (NAV §5.5).
 - Phone layouts for the bar and every existing page and component (NAV §5.6).
 - Focus and landmark rules for the new navigation (NAV §5.7).
+- Automatic light and dark mode that follows the system theme live, everywhere (NAV §5.8).
+- The session's end time on My passkeys (NAV §5.9).
 
 ### Non-goals
 - Returning to the page you were on after signing in again (`/login?next=…`).
@@ -53,7 +56,9 @@ Gaps:
 - Any iam link on the pages of an app's sign-in or logout flow: `/login?request=…`, the second-passkey prompt, `/sign-out`.
 - "Back to the app" links.
 - Test projects that emulate phone devices or user agents (NAV §8 checks widths only).
-- A session list, profile editing, theming changes. Everything in PRD §3's non-goals stays out.
+- A live countdown of the session, session times on admin pages, and the enrollment link's expiry on `/enroll`. Apps' token lifetimes can't be shown either: those tokens live in the apps, and iam's pages never see them.
+- A manual light/dark switch, or a theme that is remembered: the system theme decides.
+- A session list, profile editing, and colours or themes beyond the light and dark ones v0.1.0 has. Everything in PRD §3's non-goals stays out.
 
 ## 4. Personas
 
@@ -94,7 +99,9 @@ Gaps:
 
 ### 5.3 `GET /api/me`
 - It answers only for a live session. It is registered like the My passkeys handlers, through the signed-in check.
-- `200` returns `{"username": "<username>", "admin": <bool>}`. `admin` means the role `admin` on client `iam`, using the same check as the admin API. There are no other fields.
+- `200` returns `{"username": "<username>", "admin": <bool>, "session_ends_at": <unix seconds>}`. There are no other fields.
+  - `admin` means the role `admin` on client `iam`, using the same check as the admin API.
+  - `session_ends_at` is this session's absolute end: its creation time plus 7 days (PRD §5.3). It describes only the caller's own session.
 - Without a live session it returns `401`. That covers no cookie, an unknown, expired or ended session, and a disabled user.
 - It is a read, so it is not audited. Like every request that presents the session, it counts as activity (PRD §5.3). It sends `Cache-Control: no-store`, like all of `/api/*`.
 - It is the UI's endpoint over the session cookie (PRD §5.7). It has no other consumer and no OpenAPI document.
@@ -106,12 +113,12 @@ Gaps:
 - While the request runs, the button shows a busy state and keeps focus, like the other buttons (`BusyButton`).
 
 ### 5.5 Pages without the bar
-- These pages show a visible "Go to iam home" link at the end of the card, styled like a secondary button:
+- These pages show a visible **"Home"** link at the end of the card, styled like a secondary button:
   - enrollment in every state: checking the link, "Register a passkey" / "Replace your passkeys", "Link not usable", "Passkey registered";
   - `/error`, the app-error page, which keeps its "go back to the application" text;
   - 404.
-- On `/signed-out` the home link reads **"Sign in again"**, because home for a signed-out user is the sign-in page (§11).
-- Each link points to `/`, which picks the destination by NAV §5.1. So "Go to iam home" after an enrollment, when the user is signed in, opens `/passkeys`.
+- On `/signed-out` the only link is the existing "Sign in again" (to `/login`), which serves as its home link. There is no second "Home" link to the same place.
+- Each link points to `/`, which picks the destination by NAV §5.1. So "Home" after an enrollment, when the user is signed in, opens `/passkeys`.
 - Unchanged, with no home link:
   - `/login?request=…` and the second-passkey prompt, because a link there drops the app's pending sign-in;
   - `/sign-out`, the logout confirmation, which already says to close the page.
@@ -133,7 +140,7 @@ Every page and every existing component works on a phone.
   - The enrollment link panel: the QR code fits the width, and the link wraps but can still be copied.
   - `ConfirmDialog`, the audit paging links, and the loopback notice on the sign-in page.
   - Long client IDs, URIs and usernames wrap instead of overflowing.
-- From 40rem up, layouts stay as in v0.1.0 apart from the top bar. Light and dark modes stay automatic, and the bar meets AA contrast in both.
+- From 40rem up, layouts stay as in v0.1.0 apart from the top bar. Phone layouts follow NAV §5.8 in both colour schemes.
 
 ### 5.7 Accessibility
 WCAG 2.2 AA, as PRD §7 requires.
@@ -141,10 +148,25 @@ WCAG 2.2 AA, as PRD §7 requires.
 - **Bypass blocks (WCAG 2.4.1):** met by the `header`, `nav` and `main` landmarks. There is no skip link: the bar has five items.
 - **Labels:** the two navigations have different labels, "Main" and "Administration".
 
+### 5.8 Colour schemes
+PRD §7 already requires light and dark mode via `prefers-color-scheme`, and v0.1.0 has it. This section makes the rules explicit and extends them to the new parts.
+- **Automatic:** the system theme picks light or dark. When the system theme changes, an open page switches at once: no reload and no JavaScript, because the theme's CSS rules re-apply live. There is no manual switch.
+- **Everywhere:** every page and component in both modes, including the top bar, the Home link, the stacked tables, the session line (NAV §5.9) and the phone layouts. New elements take their colours only from the theme variables in `styles.css`, never fixed values.
+- **Native controls:** inputs, buttons, scrollbars and dialogs follow the theme through `color-scheme: light dark`, which v0.1.0 already sets.
+- **Contrast:** WCAG 2.2 AA in both modes, for text and for focus indicators.
+- **Exception:** the enrollment QR code stays dark on white in both modes so every phone camera can read it. v0.1.0 already does this.
+
+### 5.9 Session end on My passkeys
+- Below the passkey list, My passkeys shows one fixed line: "Signed in until <date, time>. 8 hours without activity signs you out sooner."
+- The time is `session_ends_at` from `GET /api/me`, in the browser's time zone and the date-time format of the admin pages, inside a `<time datetime>` element.
+- It reuses the bar's `/api/me` answer, with no extra request. There is no timer, and it doesn't update while the page is open.
+- The 8-hour figure is PRD §5.3's idle timeout. The admin pages don't show the line.
+
 ## 6. Security
 
 - Authentication, sessions, OIDC and tokens don't change. `/api/logout` doesn't change.
-- `GET /api/me` returns only the caller's own username and admin flag, over a live session, with `no-store`. It gets negative tests: no cookie, expired session, ended session, disabled user, `admin: false` for a non-admin, and a non-GET method refused.
+- `GET /api/me` returns only the caller's own username, admin flag and session end, over a live session, with `no-store`. It gets negative tests: no cookie, expired session, ended session, disabled user, `admin: false` for a non-admin, and a non-GET method refused.
+- **Losing the admin role takes effect at the next request, whatever the UI shows.** After the role is revoked (or the user is disabled or deleted), every `/api/admin/*` read and write is refused, even from a page that is still open and still shows "Admin" (NAV §11). A refused write changes nothing and adds no audit entry. v0.1.0 already checks the role on every request (PRD §5.6). What's new are negative tests that don't reload the page.
 - Home routing has fixed destinations (`/passkeys`, `/login`). No URL parameter picks where the browser goes, so there is no open redirect. This is one reason "return after re-login" is a non-goal.
 - The CSP is unchanged: no inline script or style. The stacked-table labels come from `data-*` attributes through the stylesheet.
 
@@ -156,13 +178,16 @@ WCAG 2.2 AA, as PRD §7 requires.
 
 ## 8. Testing and acceptance
 
-- **Go:** table tests for `GET /api/me`, covering NAV §5.3 and §6.
+- **Go:** table tests for `GET /api/me`, covering NAV §5.3 and §6, with `session_ends_at` equal to creation + 7 days. After a revoke, an admin write handler answers 403 and leaves the database and the audit log unchanged.
 - **E2E**, on the existing chromium, firefox and webkit projects:
   - `/` goes to `/passkeys` when signed in and `/login` when not. A direct `/login` with a session goes to `/passkeys`. A direct sign-in lands on `/passkeys`.
   - Specs that wait for the removed "Signed in" heading are updated (`login`, `enroll`, `ceremony`, `logout`, `fixtures.ts`).
   - The bar appears on `/passkeys` and on each admin page and nowhere else. "Admin" shows only for admins, and the username is shown. `aria-current` is correct, and focus is on the `<h1>` after each bar link.
   - "Sign out" lands on `/signed-out`. Afterwards `/passkeys` goes to `/login`, and the audit log has the logout entry.
-  - The home link is on every NAV §5.5 page and lands on the right place signed in and signed out. It is absent from `/login?request=…`, the second-passkey prompt, `/sign-out` and a direct `/login`.
+  - The "Home" link is on every NAV §5.5 page and lands on the right place signed in and signed out. It is absent from `/login?request=…`, the second-passkey prompt, `/sign-out` and a direct `/login`. `/signed-out` has only "Sign in again".
+  - With an admin page open and no reload, revoke that user's admin role from another browser. The next write is refused with "This needs the admin role on iam.", and nothing changes. The next read is refused too.
+  - My passkeys shows the session end matching `session_ends_at`, and admin pages don't show it.
+  - With a bar page and a page without the bar open, emulate the system switching light → dark → light. Each time, the page, card, bar and buttons change colour without a reload. The QR code stays dark on white.
 - **Narrow:** one Playwright Chromium project with no device emulation, run at 320 px and 390 px wide. It visits every page in the states above and checks:
   - the document doesn't scroll sideways;
   - every visible interactive element is at least 24×24 px, and the bar items at least 44 px tall;
@@ -190,9 +215,14 @@ WCAG 2.2 AA, as PRD §7 requires.
 - **Sign out:** at once, with no confirmation.
 - **Delivery:** one PR from `navi`, released as `v0.2.0`. The PRD is reviewed before the build starts.
 
+Owner feedback on Draft v1 (2026-12-04), giving Draft v2:
+- **Link label:** the home link reads "Home".
+- **`/signed-out`:** only "Sign in again", with no second home link (was open item 1).
+- **Stale "Admin" link:** acceptable until the next page load. What matters is that a revoked admin can't do anything admin through the API (was open item 2; NAV §6).
+- **Dark mode:** automatic, follows the system theme, and switches live when it changes (NAV §5.8).
+- **Session time:** the end time is shown on My passkeys only, as a fixed line (NAV §5.9). No countdown, and the enrollment link's expiry is not shown on `/enroll`.
+
 ## 11. Open items
 
-| Item | Proposal |
-|---|---|
-| On `/signed-out`, home is the sign-in page | One link, "Sign in again", serves as the home link. There is no second "Go to iam home" pointing to the same place. |
-| Admin role changes while the bar is open | The bar keeps its `/api/me` answer until the next full page load. A stale "Admin" link leads to the existing "This needs the admin role on iam." message, and the server still refuses. |
+None. The two items in Draft v1 were decided in §10. Kept for the record:
+- The bar keeps its `/api/me` answer until the next full page load, so "Admin" can stay visible briefly after a revoke. That is accepted, because the API refuses (NAV §6).

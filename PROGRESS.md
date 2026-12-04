@@ -8,6 +8,10 @@ STATUS: BLOCKED
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 Navigation PRD Draft v2 (owner feedback); STATUS: BLOCKED on N.00
+- Owner feedback applied (NAV §10): "Home" link label; `/signed-out` only "Sign in again"; NAV §5.8 colour schemes (live system theme, QR stays dark on white); NAV §5.9 session end on My passkeys (`session_ends_at` in `/api/me`); NAV §6 revoked admin refused at the next request, tested without reload.
+- PLAN.md: N.02/N.04/N.05 updated, new N.07 (colour-scheme E2E). Still waiting for approval (N.00).
+
 ### 2026-12-04 Navigation PRD drafted (branch `navi`); STATUS: BLOCKED on N.00
 - New `prd/prd-navigation.md` (Draft v1, cite `NAV §n`) from the owner Q&A: top bar on signed-in pages, home = My passkeys, `GET /api/me`, sign out, home links, phone layouts from 320 px. Ships as v0.2.0 in one PR from `navi`.
 - PLAN.md milestone N (N.00–N.99). N.00 is `[!]` until the owner approves the PRD (BLOCKED.md "N.00"); every other N task depends on it, hence BLOCKED.
