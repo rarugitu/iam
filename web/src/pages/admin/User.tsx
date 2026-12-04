@@ -136,7 +136,7 @@ function UserDetails({ sub }: { sub: string }) {
   if (!data) {
     return (
       <Page title="User" error={error} wide>
-        <p>
+        <p className="back">
           <RouterLink to={usersPath}>All users</RouterLink>
         </p>
         {!error && <p>Loading the user…</p>}
@@ -236,7 +236,7 @@ function UserDetails({ sub }: { sub: string }) {
 
   return (
     <Page title={name} error={error} wide>
-      <p>
+      <p className="back">
         <RouterLink to={usersPath}>All users</RouterLink>
       </p>
       <dl className="facts">

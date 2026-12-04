@@ -396,3 +396,24 @@ export async function codeFlow(
   expect(params.get("iss")).toBe(issuer);
   return exchange(page.request, client, params.get("code")!, verifier);
 }
+
+// newUser creates a user through the admin API with page's admin session,
+// optionally as an admin, and enrolls them in a fresh browser, which ends
+// signed in.
+export async function newUser(
+  page: Page,
+  browser: Browser,
+  { admin = false, username = uniqueName(admin ? "nav-admin" : "nav-user") } = {},
+) {
+  const res = await page.request.post("/api/admin/users", { data: { username } });
+  expect(res.status()).toBe(201);
+  const { user, link } = (await res.json()) as { user: { sub: string }; link: { url: string } };
+  if (admin) await grant(page.request, user.sub, "iam", "admin");
+  const context = await freshContext(browser);
+  const userPage = await context.newPage();
+  const url = new URL(link.url);
+  await userPage.goto(url.pathname + url.hash);
+  await userPage.getByRole("button", { name: "Create a passkey" }).click();
+  await expect(userPage.getByRole("heading", { name: "Passkey registered" })).toBeVisible();
+  return { sub: user.sub, username, context, page: userPage };
+}

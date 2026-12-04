@@ -1,13 +1,13 @@
 // Navigation (prd/prd-navigation.md): home routing (NAV §5.1), the top bar
 // (NAV §5.2, §5.7), signing out (NAV §5.4), Home links (NAV §5.5), the
 // session end (NAV §5.9) and a revoked admin's open page (NAV §6).
-import type { Browser, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import {
   authorizeURL,
   expect,
   freshContext,
-  grant,
   hold,
+  newUser,
   pkce,
   registerApp,
   replay,
@@ -18,24 +18,6 @@ import {
 } from "./fixtures";
 
 const notAdmin = "This needs the admin role on iam.";
-
-// newUser creates a user through the admin API with page's admin session,
-// optionally as an admin, and enrolls them in a fresh browser, which ends
-// signed in.
-async function newUser(page: Page, browser: Browser, { admin = false } = {}) {
-  const username = uniqueName(admin ? "nav-admin" : "nav-user");
-  const res = await page.request.post("/api/admin/users", { data: { username } });
-  expect(res.status()).toBe(201);
-  const { user, link } = (await res.json()) as { user: { sub: string }; link: { url: string } };
-  if (admin) await grant(page.request, user.sub, "iam", "admin");
-  const context = await freshContext(browser);
-  const userPage = await context.newPage();
-  const url = new URL(link.url);
-  await userPage.goto(url.pathname + url.hash);
-  await userPage.getByRole("button", { name: "Create a passkey" }).click();
-  await expect(userPage.getByRole("heading", { name: "Passkey registered" })).toBeVisible();
-  return { sub: user.sub, username, context, page: userPage };
-}
 
 type Me = { username: string; admin: boolean; session_ends_at: number };
 

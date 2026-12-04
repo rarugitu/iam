@@ -54,6 +54,7 @@ body {
 .page {
   flex: 1 0 auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 1rem;
 }
@@ -65,6 +66,9 @@ body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  /* Usernames, client IDs and URIs can be one long word: they break
+     rather than push the page sideways (NAV §5.6). */
+  overflow-wrap: anywhere;
 }
 
 .brand {
@@ -259,6 +263,19 @@ textarea {
 .row select {
   flex: 1 1 12rem;
   width: auto;
+  /* A select is as wide as its longest option; let it shrink to the
+     screen instead (NAV §5.6). */
+  min-width: 0;
+}
+
+select {
+  max-width: 100%;
+}
+
+/* "All users", "All clients": a link on its own line, a full 24 px
+   target (WCAG 2.5.8). */
+.back a {
+  display: inline-block;
 }
 
 .row button {
@@ -289,6 +306,11 @@ textarea {
   border-collapse: collapse;
 }
 
+/* A link alone in a cell is a full line tall: a 24 px target (WCAG 2.5.8). */
+.list a {
+  display: inline-block;
+}
+
 .list th,
 .list td {
   padding: 0.5rem 0.5rem 0.5rem 0;
@@ -303,7 +325,7 @@ textarea {
 
 .facts {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 0.25rem 1rem;
   margin: 0 0 1rem;
 }
@@ -504,4 +526,69 @@ dialog.confirm::backdrop {
 
 .button-link:hover {
   text-decoration: underline;
+}
+
+/* Phones (NAV §5.6): one breakpoint, 40rem. Less padding, so content keeps
+   its width, and the admin tables show each row as a block of labelled
+   lines. The labels come from data-label and are hidden from assistive
+   technology (the "/ ''" alternative text), which reads the column headers
+   instead; the tables carry explicit ARIA roles, so changing their display
+   doesn't drop table semantics. */
+@media (max-width: 40rem) {
+  .page {
+    padding: 0.5rem;
+  }
+
+  .card {
+    padding: 1.25rem 1rem;
+  }
+
+  .list,
+  .list thead,
+  .list tbody,
+  .list tr,
+  .list th,
+  .list td {
+    display: block;
+  }
+
+  .list thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .list tr {
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .list th,
+  .list td {
+    padding: 0.125rem 0;
+    border: 0;
+  }
+
+  .list [data-label] {
+    position: relative;
+    padding-left: 7.25rem;
+    overflow-wrap: anywhere;
+  }
+
+  .list [data-label]::before {
+    content: attr(data-label);
+    content: attr(data-label) / "";
+    position: absolute;
+    left: 0;
+    width: 6.5rem;
+    color: var(--muted);
+    font-weight: 600;
+  }
+
+  .list td:empty {
+    display: none;
+  }
 }

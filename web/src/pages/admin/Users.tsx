@@ -95,23 +95,36 @@ export function Users() {
       {users === undefined ? (
         !error && <p>Loading users…</p>
       ) : (
-        <table className="list">
+        // Explicit table roles and data-label: on phones the rows stack
+        // as labelled blocks (NAV §5.6), and CSS display changes drop
+        // table semantics in some browsers.
+        <table className="list" role="table">
           <caption className="visually-hidden">Users</caption>
-          <thead>
-            <tr>
-              <th scope="col">Username</th>
-              <th scope="col">Status</th>
-              <th scope="col">Description</th>
+          <thead role="rowgroup">
+            <tr role="row">
+              <th scope="col" role="columnheader">
+                Username
+              </th>
+              <th scope="col" role="columnheader">
+                Status
+              </th>
+              <th scope="col" role="columnheader">
+                Description
+              </th>
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             {users.map((u) => (
-              <tr key={u.sub}>
-                <td>
+              <tr key={u.sub} role="row">
+                <td role="cell" data-label="Username">
                   <RouterLink to={userPath(u.sub)}>{u.username}</RouterLink>
                 </td>
-                <td>{statusLabel[u.status]}</td>
-                <td className="description">{u.description}</td>
+                <td role="cell" data-label="Status">
+                  {statusLabel[u.status]}
+                </td>
+                <td role="cell" data-label="Description" className="description">
+                  {u.description}
+                </td>
               </tr>
             ))}
           </tbody>
