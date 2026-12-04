@@ -101,3 +101,4 @@ Things only the owner can settle. Each entry:
   2. `https` redirect URIs on loopback hosts (`https://localhost:8443/cb`, `https://127.0.0.1/cb`) keep silent SSO; §5.4 defines loopback as the `http` forms. Options: A apply the ceremony rule to them too (E2E fake app needs a mapped hostname); B refuse registering them; C document it. Recommendation: C now.
   3. CLI writers (`iam backup`, `iam admin create/reenroll`) run when the signing keys don't decrypt, writing audit entries under a new key (root cause of M5.R1). Options: A they refuse like `iam serve` (§5.5) until `--emergency` runs, so the daily backup fails loudly during a lost-key incident; B keep running (M5.R1 only adds a message). Recommendation: A.
 - Tasks skipped because of it: none yet; each becomes a task after the decision.
+- **Decided by the owner (2026-12-04):** 1 B (key fingerprint, M5.R5), 2 C (document, M5.R7), 3 A (CLI writers refuse, M5.R6). PRD v3.3 §12.3.

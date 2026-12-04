@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v3.2 (v3.1 plus the §12.2 decisions on gaps found during the build, all agreed) |
+| **Status** | Draft v3.3 (v3.2 plus the §12.3 lost-key and loopback decisions, all agreed) |
 | **Date** | 2026-12-04 |
 | **Backend** | Go 1.27.x (current stable, released Aug 2026; pin the patch release in `go.mod` at scaffold) |
 | **Frontend** | React latest stable + TypeScript + Vite + React Router (verify and pin at scaffold) |
@@ -110,7 +110,7 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 - **Discovery** advertises only what is implemented: response type `code`, grant `authorization_code`, PKCE `S256`, token endpoint auth `none`, ID token alg `RS256`, scopes `openid` and `profile`, subject type `public`, `authorization_response_iss_parameter_supported: true`, `end_session_endpoint`. It states `request_uri_parameter_supported: false` explicitly, because the field defaults to `true` when omitted. It lists `claims_supported`: `sub`, `iss`, `aud`, `exp`, `iat`, `auth_time`, `nonce`, `preferred_username`, `roles`.
 - **Scopes:** `openid` (required), `profile`. `profile` is granted when requested, for library compatibility, but changes nothing: `preferred_username` is always sent (§5.5). Unknown scopes are ignored, not rejected (OIDC Core: "SHOULD be ignored"); the token response returns the granted `scope`.
 - **Clients:** public only (no secrets). Auto-approve, no consent screen.
-- **Redirect URIs:** exact string match, `https` only. For native apps and local development, loopback URIs (`http://127.0.0.1`, `http://[::1]` and, discouraged by RFC 8252 §8.3, `http://localhost`) match any port (RFC 8252 §7.3). No wildcards. iam can't tell which local program listens on a loopback port, so a request with a loopback redirect URI always runs a passkey ceremony, even with a valid session, and the login page shows the `client_id` and the redirect host; with `prompt=none` it returns `login_required` (RFC 8252 §8.6, RFC 9700 §4.1). Loopback URIs belong on separate dev or native clients, and the developer docs say so.
+- **Redirect URIs:** exact string match, `https` only. For native apps and local development, loopback URIs (`http://127.0.0.1`, `http://[::1]` and, discouraged by RFC 8252 §8.3, `http://localhost`) match any port (RFC 8252 §7.3). No wildcards. iam can't tell which local program listens on a loopback port, so a request with a loopback redirect URI always runs a passkey ceremony, even with a valid session, and the login page shows the `client_id` and the redirect host; with `prompt=none` it returns `login_required` (RFC 8252 §8.6, RFC 9700 §4.1). Loopback URIs belong on separate dev or native clients, and the developer docs say so. `https` URIs on loopback hosts (e.g. `https://localhost:8443/cb`) are ordinary `https` URIs: exact match and silent SSO; the developer docs say to register them only on dev clients.
 - **Authorization requests:**
   - `prompt=none` never shows UI; without a valid session for an active user it returns `login_required`.
   - `prompt=login`, or a `max_age` shorter than the time since the session's `auth_time`, runs a new passkey ceremony even with a valid session. These are standard OIDC parameters, not app step-up.
@@ -132,7 +132,7 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 - `roles` contains only the **requesting client's** roles. Role changes apply from the next token (≤ 10 min).
 - **Signing keys** are encrypted at rest with `IAM_MASTER_KEY` (AES-256-GCM) and go through these states: *next* (published in JWKS, not signing), *active*, *retired* (published, not signing), deleted. A key is published ≥ 24 h before it signs and stays published ≥ 24 h after it stops; `/jwks.json` is cacheable for 1 h.
 - **Rotation** is automatic every **90 days**. `iam keys rotate` starts one now (the new key signs after 24 h). `iam keys rotate --emergency` activates a new key at once and drops all others from JWKS, for a compromised key or a master key that can no longer decrypt them.
-- If `IAM_MASTER_KEY` cannot decrypt the stored keys, `iam serve` refuses to start and names `--emergency` as the fix.
+- If `IAM_MASTER_KEY` cannot decrypt the stored keys, `iam serve`, `iam backup` and `iam admin` refuse to run and name `--emergency` as the fix, so nothing writes audit entries under a new key before the re-keying anchor (§5.8). The daily backup therefore fails loudly during a lost-key incident.
 - No revocation: the short lifetime is the control. Disabling or deleting a user stops new tokens and ends their sessions; existing tokens expire within 10 minutes.
 
 ### 5.6 Authorization model
@@ -154,9 +154,9 @@ Implementation must follow YAGNI: build only what this PRD requires, nothing for
 - **Events:** login success; login failure with a registered passkey (failures with unknown passkeys go to slog only); enrollment; passkey added, renamed, removed; link issued; user created, edited, disabled, re-enabled, deleted; role granted or revoked; role and client changes; session ended (logout, admin, disable); key rotation; audit pruning; audit re-keying; admin CLI actions.
 - **Entry:** sequence number, time, actor (`sub`, `cli` or `system`), action, target, client IP, details, the previous entry's hash, and its own hash: HMAC-SHA-256 over the entry and the previous hash, keyed by a key derived from `IAM_MASTER_KEY` with HKDF. Without the master key nobody can forge entries or recompute the chain.
 - **Append-only** is enforced by iam's code (SQLite can't). Entries are appended inside `BEGIN IMMEDIATE` transactions, so the server and the CLI can't fork the chain.
-- **Witness:** every entry is also emitted as structured JSON via `log/slog`, including its hash, so the cluster's log pipeline holds an independent copy of the chain head and can reveal deleted or rolled-back entries.
+- **Witness:** every entry is also emitted as structured JSON via `log/slog`, including its hash and a non-secret fingerprint of the master key (derived with HKDF, separate from the audit and sealing keys), so the cluster's log pipeline holds an independent copy of the chain head and can reveal deleted or rolled-back entries.
 - **Retention 1 year.** Pruning deletes older entries and appends an `audit.pruned` entry recording the last pruned sequence number and hash; verification starts from that anchor.
-- **Re-keying:** when `iam keys rotate --emergency` runs and the newest entry doesn't verify under the current master key (the key was lost or replaced), it appends an `audit.rekeyed` anchor in the same transaction, recording the last sequence number and its stored hash, HMAC-keyed under the new key. Verification and pruning start from the newest anchor; the viewer says that entries before it were written under a replaced master key and can't be verified, and pruning deletes them by age. An emergency rotation under an unchanged key appends no anchor.
+- **Re-keying:** when `iam keys rotate --emergency` runs and the newest entry doesn't verify under the current master key (the key was lost or replaced), it appends an `audit.rekeyed` anchor in the same transaction, recording the last sequence number and its stored hash, HMAC-keyed under the new key. Verification and pruning start from the newest anchor; the viewer says that entries before it were written under a replaced master key and can't be verified, and pruning deletes them by age. An emergency rotation under an unchanged key appends no anchor. `--emergency` prints the current master-key fingerprint next to the anchor's last sequence number: if the witness line of that entry shows the same fingerprint, the key was not replaced, so the mismatch means the database was changed, and the operator restores a backup instead.
 - **Verification** is incremental from the last verified checkpoint. The viewer shows the result and what it cannot detect: removal of the newest entries (compare with the slog copy), and anything done by someone holding the master key.
 - Unauthenticated requests can't add audit entries: login failures with unknown passkeys go to slog only. Behind Traefik TLS passthrough (§8) the client IP field records Traefik's address, not the user's.
 
@@ -290,3 +290,9 @@ Decisions on gaps found while building M1–M4 (BLOCKED.md on branch `build/iam`
 - An active user's last passkey can't be removed by an admin either (§5.2, §5.7).
 - An emergency rotation after a master-key replacement appends an `audit.rekeyed` anchor (§5.8, §8).
 - Deploy downtime < 10 s applies when the pod restarts on its node (§8, §9).
+
+### 12.3 Choices agreed for v3.3
+Decisions from the independent review of M5 (BLOCKED.md on branch `build/iam`):
+- Every audit witness line carries a non-secret master-key fingerprint, and `--emergency` prints the current one, so an operator can tell a real key replacement from a tampered database (§5.8).
+- `iam backup` and `iam admin` refuse to run, like `iam serve`, when the master key can't decrypt the signing keys (§5.5).
+- `https` redirect URIs on loopback hosts are ordinary `https` URIs (silent SSO); the developer docs say to keep them on dev clients (§5.4).
