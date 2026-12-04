@@ -73,7 +73,7 @@ Ordered tasks for PRD §10 milestones M1–M4. 1.0 (external review, restore dri
 - [x] **M3.04 Audit viewer.** Paginated API + page with chain-verification status and the "cannot detect" notes from §5.8. deps: M3.02. PRD §5.7, §5.8. Check: tests + E2E.
 - [x] **M3.05 Incremental verification and pruning.** Verification from the last verified checkpoint; daily pruning of entries older than 1 year with an `audit.pruned` anchor; verification starts from the anchor. deps: M3.04. PRD §5.8. Check: injected-clock tests.
 - [x] **M3.06 Remaining E2E.** `security.spec.ts` (CSRF, CSP on every page including QR), admin flows from the `passkey-e2e` coverage table, firefox and webkit projects. deps: M3.01, M3.03, M3.05. PRD §6, §9. Check: all installed browsers green.
-- [ ] **M3.99 Close M3.** `/security-review`, fix, list the rest in the PR body. deps: all M3 tasks done or blocked.
+- [x] **M3.99 Close M3.** `/security-review`, fix, list the rest in the PR body. deps: all M3 tasks done or blocked.
 
 ## M4: backup, chart, automation
 
