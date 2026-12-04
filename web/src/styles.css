@@ -112,7 +112,8 @@ label {
   font-weight: 600;
 }
 
-input {
+input,
+select {
   width: 100%;
   min-height: 2.75rem;
   padding: 0.5rem 0.75rem;
@@ -234,13 +235,32 @@ textarea {
   gap: 0.5rem;
 }
 
-.row input {
+.row input,
+.row select {
   flex: 1 1 12rem;
   width: auto;
 }
 
 .row button {
   width: auto;
+}
+
+/* Users and clients (PRD §5.7). */
+.admin-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin: 0 0 1rem;
+}
+
+.admin-nav a[aria-current="page"] {
+  font-weight: 600;
+  text-decoration: none;
+}
+
+/* Forms after a list (URIs, roles) need room above. */
+.passkeys + form {
+  margin-top: 0.5rem;
 }
 
 .list {

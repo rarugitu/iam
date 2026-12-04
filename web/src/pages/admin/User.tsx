@@ -1,6 +1,7 @@
-// Admin: one user (PRD §5.1, §5.2, §5.3, §5.7). Edit the description,
+// Admin: one user (PRD §5.1, §5.2, §5.3, §5.6, §5.7). Edit the description,
 // disable or re-enable, issue an enrollment or re-enroll link (copyable,
-// with QR), remove single passkeys, end all sessions, delete. Which actions
+// with QR), remove single passkeys, end all sessions, grant and revoke
+// roles, delete. Which actions
 // show depends on the status (§5.1 lifecycle); the server enforces every
 // rule, including the last-admin one, and its message is shown. The page
 // reloads the user after each change, so it shows what the server stored.
@@ -9,10 +10,35 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link as RouterLink, useNavigate, useParams } from "react-router";
 import { del, get, post, put } from "../../api";
 import { Page } from "../Page";
-import { apiUserPath, date, errorText, statusLabel, usersPath, type Link, type Passkey, type User } from "./admin";
+import {
+  apiClientsPath,
+  apiUserPath,
+  builtInClient,
+  clientPath,
+  date,
+  errorText,
+  statusLabel,
+  usersPath,
+  type Assignment,
+  type Client,
+  type Link,
+  type Passkey,
+  type User,
+} from "./admin";
 import { LinkPanel } from "./LinkPanel";
 
-type UserResponse = { user: User; passkeys: Passkey[] };
+type UserResponse = { user: User; passkeys: Passkey[]; roles: Assignment[] };
+type ClientsResponse = { clients: Client[] };
+
+// A role option's value names both the client and the role. Both are
+// [a-z0-9._-] (rbac.ValidClientID), so a space can't occur in either.
+function roleValue(a: Assignment): string {
+  return `${a.client_id} ${a.role}`;
+}
+
+function roleLabel(a: Assignment): string {
+  return `${a.role} on ${a.client_id}`;
+}
 type LinkResponse = { link: Link };
 
 // UserPage remounts UserDetails for each user, so nothing of the previous
@@ -27,19 +53,27 @@ function UserDetails({ sub }: { sub: string }) {
   const api = apiUserPath(sub);
   const navigate = useNavigate();
   const [data, setData] = useState<UserResponse>();
+  // undefined: the clients list couldn't be loaded; the rest of the page
+  // still works.
+  const [clients, setClients] = useState<Client[]>();
+  const [grantChoice, setGrantChoice] = useState("");
   const [description, setDescription] = useState("");
   const [link, setLink] = useState<Link>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
 
-  // load fetches the user. The description field takes the stored value
-  // only on the first load and after saving it, so other actions keep an
-  // unsaved edit.
+  // load fetches the user, and the clients for the roles to grant. The
+  // description field takes the stored value only on the first load and
+  // after saving it, so other actions keep an unsaved edit.
   const load = useCallback(
     async (syncDescription: boolean) => {
-      const res = await get<UserResponse>(api);
+      const [res, list] = await Promise.all([
+        get<UserResponse>(api),
+        get<ClientsResponse>(apiClientsPath).catch(() => undefined),
+      ]);
       setData(res);
+      setClients(list?.clients);
       if (syncDescription) {
         setDescription(res.user.description);
       }
@@ -51,15 +85,22 @@ function UserDetails({ sub }: { sub: string }) {
     load(true).catch((err: unknown) => setError(errorText(err)));
   }, [load]);
 
-  // change runs one admin action, then reloads the user. Any change other
-  // than issuing a link hides the shown link: disabling revokes it, and
-  // the panel must not outlive the state it was issued for.
-  // The action's own error wins over a failed reload.
-  async function change(action: () => Promise<unknown>, done: string, syncDescription = false) {
+  // change runs one admin action, then reloads the user. A change to the
+  // account hides the shown link: disabling revokes it, and the panel must
+  // not outlive the state it was issued for. Role changes (keepLink) leave
+  // links alone, so they keep it. The action's own error wins over a
+  // failed reload. It reports whether the action succeeded.
+  async function change(
+    action: () => Promise<unknown>,
+    done: string,
+    { syncDescription = false, keepLink = false } = {},
+  ): Promise<boolean> {
     setBusy(true);
     setError("");
     setStatus("");
-    setLink(undefined);
+    if (!keepLink) {
+      setLink(undefined);
+    }
     let failed = false;
     try {
       await action();
@@ -76,6 +117,7 @@ function UserDetails({ sub }: { sub: string }) {
       }
     }
     setBusy(false);
+    return !failed;
   }
 
   if (!data) {
@@ -89,12 +131,17 @@ function UserDetails({ sub }: { sub: string }) {
     );
   }
 
-  const { user, passkeys } = data;
+  const { user, passkeys, roles } = data;
   const name = user.username;
+  const held = new Set(roles.map(roleValue));
+  // Every role the user doesn't hold yet, grouped by client.
+  const grantable = (clients ?? [])
+    .map((c) => ({ client: c.client_id, roles: c.roles.filter((r) => !held.has(roleValue({ client_id: c.client_id, role: r }))) }))
+    .filter((g) => g.roles.length > 0);
 
   function saveDescription(e: FormEvent) {
     e.preventDefault();
-    change(() => put(`${api}/description`, { description }), "Description saved.", true);
+    change(() => put(`${api}/description`, { description }), "Description saved.", { syncDescription: true });
   }
 
   async function issueLink() {
@@ -115,6 +162,30 @@ function UserDetails({ sub }: { sub: string }) {
     if (window.confirm(`Remove the passkey "${k.name}" of ${name}? It can no longer be used to sign in.`)) {
       change(() => del(`${api}/passkeys/${k.id}`), `${k.name} removed.`);
     }
+  }
+
+  function grantRole(e: FormEvent) {
+    e.preventDefault();
+    const [client, role] = grantChoice.split(" ");
+    if (!client || !role) {
+      return;
+    }
+    const a = { client_id: client, role };
+    change(() => put(rolePath(a), {}), `${name} now has ${roleLabel(a)}.`, { keepLink: true }).then(
+      (ok) => ok && setGrantChoice(""),
+    );
+  }
+
+  // The Revoke button goes away with the role, so focus moves to the
+  // section's heading instead of falling to the page (WCAG 2.4.3).
+  async function revokeRole(a: Assignment) {
+    if (await change(() => del(rolePath(a)), `${name} no longer has ${roleLabel(a)}.`, { keepLink: true })) {
+      document.getElementById("roles-heading")?.focus();
+    }
+  }
+
+  function rolePath(a: Assignment): string {
+    return `${api}/roles/${encodeURIComponent(a.client_id)}/${encodeURIComponent(a.role)}`;
   }
 
   function endSessions() {
@@ -215,6 +286,69 @@ function UserDetails({ sub }: { sub: string }) {
               );
             })}
           </ul>
+        )}
+      </section>
+
+      <section aria-labelledby="roles-heading">
+        <h2 id="roles-heading" tabIndex={-1}>
+          Roles
+        </h2>
+        <p className="muted">
+          Tokens for a client carry the roles the user holds on that client, from the next token (within 10 minutes).
+          Admin on {builtInClient} gives access to this administration at once.
+        </p>
+        {roles.length === 0 ? (
+          <p className="muted">No roles.</p>
+        ) : (
+          <ul className="passkeys roles">
+            {roles.map((a) => (
+              <li key={roleValue(a)}>
+                <p className="passkey-name">
+                  <span className="mono">{a.role}</span> on{" "}
+                  <RouterLink to={clientPath(a.client_id)} className="mono">
+                    {a.client_id}
+                  </RouterLink>
+                </p>
+                <div className="actions">
+                  <button type="button" className="secondary" onClick={() => revokeRole(a)} disabled={busy}>
+                    Revoke<span className="visually-hidden"> {roleLabel(a)}</span>
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {clients === undefined ? (
+          <p className="muted">The roles to grant couldn't be loaded. Reload the page to try again.</p>
+        ) : grantable.length === 0 ? (
+          <p className="muted">
+            No other roles to grant. Create roles on a client's page under{" "}
+            <RouterLink to="/admin/clients">Clients and roles</RouterLink>.
+          </p>
+        ) : (
+          <form onSubmit={grantRole}>
+            <label htmlFor="grant-role">Role to grant</label>
+            <div className="row">
+              <select id="grant-role" value={grantChoice} onChange={(e) => setGrantChoice(e.target.value)} required>
+                <option value="">Choose a role…</option>
+                {grantable.map((g) => (
+                  <optgroup key={g.client} label={g.client}>
+                    {g.roles.map((r) => {
+                      const a = { client_id: g.client, role: r };
+                      return (
+                        <option key={r} value={roleValue(a)}>
+                          {roleLabel(a)}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                ))}
+              </select>
+              <button type="submit" className="secondary" disabled={busy}>
+                Grant role
+              </button>
+            </div>
+          </form>
         )}
       </section>
 

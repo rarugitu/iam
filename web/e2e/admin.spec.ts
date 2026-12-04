@@ -1,9 +1,23 @@
 // Admin users (PRD §5.1, §5.2, §5.3, §5.7): create with link and QR,
 // enroll through it, edit the description, disable (sessions end, login
 // fails), re-enable, end sessions, re-enroll link, remove a passkey,
-// delete; non-admins are refused. The admin signs in with this slot's
+// delete; non-admins are refused. Admin clients and roles (PRD §5.4,
+// §5.6, §5.7): register a client with its URIs, create, rename and delete
+// roles, grant and revoke them on a user's page (tokens follow), delete
+// the client; the built-in iam is read-only. The admin signs in with this slot's
 // passkey; each test creates its own users through the admin UI.
-import { expect, freshContext, session, signIn, test, uniqueName } from "./fixtures";
+import {
+  afterLogout,
+  callback,
+  codeFlow,
+  expect,
+  freshContext,
+  session,
+  signIn,
+  test,
+  uniqueName,
+  verified,
+} from "./fixtures";
 import type { BrowserContext, Page } from "@playwright/test";
 
 // cspErrors collects CSP violations on the page (PRD §6), including the
@@ -207,4 +221,222 @@ test("a user without the admin role is refused", async ({ page, browser }) => {
   await expect(userPage.getByRole("alert")).toHaveText("This needs the admin role on iam.");
   await expect(userPage.getByRole("table")).toBeHidden();
   await other.close();
+});
+
+// items is the text of a list's entries without their buttons' hidden
+// labels.
+function items(list: ReturnType<typeof section>) {
+  return list.getByRole("listitem").getByRole("paragraph");
+}
+
+// createClient registers a client in the admin UI and opens its page.
+async function createClient(page: Page, clientID: string) {
+  await page.goto("/admin/clients");
+  await expect(page.getByRole("heading", { name: "Clients and roles" })).toBeVisible();
+  await page.getByLabel("New client's client_id").fill(clientID);
+  await page.getByRole("button", { name: "Create client" }).click();
+  await expect(page.getByRole("status").first()).toHaveText(`${clientID} created. Open it to add its redirect URIs and roles.`);
+  await page.getByRole("link", { name: clientID, exact: true }).click();
+  await expect(page.getByRole("heading", { name: clientID, level: 1 })).toBeVisible();
+}
+
+// addRole creates a role on the open client page.
+async function addRole(page: Page, role: string) {
+  await page.getByLabel("New role name").fill(role);
+  await page.getByRole("button", { name: "Create role" }).click();
+  await expect(page.getByRole("status").first()).toHaveText(`Role ${role} created.`);
+}
+
+function section(page: Page, heading: string) {
+  return page.getByRole("region", { name: heading, exact: true });
+}
+
+test("register a client with redirect URIs, post-logout URIs and roles", async ({ page }) => {
+  const errors = cspErrors(page);
+  const client = uniqueName("adm-client");
+  await createClient(page, client);
+  const redirects = section(page, "Redirect URIs");
+  const postLogout = section(page, "Post-logout redirect URIs");
+  const roles = section(page, "Roles");
+  await expect(redirects.getByText("None.")).toBeVisible();
+
+  // The server's rule is shown, and the typed URI stays for fixing.
+  await page.getByLabel("New redirect URI", { exact: true }).fill("http://app.example.com/cb");
+  await page.getByRole("button", { name: "Add redirect URI", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("A redirect URI must be an absolute https URI");
+  await expect(page.getByLabel("New redirect URI", { exact: true })).toHaveValue("http://app.example.com/cb");
+
+  for (const uri of ["https://app.example.com/cb", callback]) {
+    await page.getByLabel("New redirect URI", { exact: true }).fill(uri);
+    await page.getByRole("button", { name: "Add redirect URI", exact: true }).click();
+    await expect(page.getByRole("status").first()).toHaveText(`${uri} added.`);
+    await expect(page.getByLabel("New redirect URI", { exact: true })).toHaveValue("");
+  }
+  await expect(page.getByRole("alert")).toHaveText("");
+  await page.getByLabel("New redirect URI", { exact: true }).fill(callback);
+  await page.getByRole("button", { name: "Add redirect URI", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText("That already exists.");
+
+  await page.getByLabel("New post-logout redirect URI").fill(afterLogout);
+  await page.getByRole("button", { name: "Add post-logout redirect URI" }).click();
+  await expect(items(postLogout)).toHaveText([afterLogout]);
+
+  await redirects.getByRole("button", { name: "Remove https://app.example.com/cb" }).click();
+  await expect(page.getByRole("status").first()).toHaveText("https://app.example.com/cb removed.");
+  await expect(page.getByRole("heading", { name: "Redirect URIs", exact: true })).toBeFocused();
+  await expect(items(redirects)).toHaveText([callback]);
+
+  // Roles: create, a bad name, rename (focus returns), delete with confirm.
+  await addRole(page, "viewer");
+  await addRole(page, "editor");
+  await page.getByLabel("New role name").fill("Not Valid");
+  await page.getByRole("button", { name: "Create role" }).click();
+  await expect(page.getByRole("alert")).toContainText("A role name is 1-64 characters");
+  await roles.getByRole("button", { name: "Rename role viewer" }).click();
+  await page.getByLabel("New name for role viewer").fill("reader");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status").first()).toHaveText("Role viewer renamed to reader.");
+  await expect(roles.getByRole("button", { name: "Rename role reader" })).toBeFocused();
+  page.once("dialog", (d) => d.accept());
+  await roles.getByRole("button", { name: "Delete role editor" }).click();
+  await expect(page.getByRole("status").first()).toHaveText("Role editor deleted.");
+  await expect(page.getByRole("heading", { name: "Roles", exact: true })).toBeFocused();
+  await expect(items(roles)).toHaveText(["reader"]);
+
+  // What the server stored, after a reload and in the list.
+  await page.reload();
+  await expect(items(redirects)).toHaveText([callback]);
+  await expect(items(postLogout)).toHaveText([afterLogout]);
+  await page.getByRole("link", { name: "All clients" }).click();
+  await expect(page.getByRole("row", { name: client })).toContainText("reader");
+  expect(errors).toEqual([]);
+});
+
+test("an invalid or taken client_id shows the server's message", async ({ page }) => {
+  const client = uniqueName("adm-taken");
+  await createClient(page, client);
+  await page.goto("/admin/clients");
+  for (const [id, message] of [
+    [client, "That already exists."],
+    ["..", "A client_id is 1-64 characters"],
+    ["My App", "A client_id is 1-64 characters"],
+  ] as const) {
+    await page.getByLabel("New client's client_id").fill(id);
+    // Two cases share a message, so wait for this submit's answer.
+    const answer = page.waitForResponse((r) => r.url().endsWith("/api/admin/clients") && r.request().method() === "POST");
+    await page.getByRole("button", { name: "Create client" }).click();
+    expect((await answer).status()).toBe(id === client ? 409 : 400);
+    await expect(page.getByRole("alert")).toContainText(message);
+  }
+});
+
+test("the built-in client iam is read-only", async ({ page }) => {
+  await page.goto("/admin/clients");
+  await expect(page.getByRole("row", { name: /^iam \(built-in\)/ })).toContainText("admin");
+  await page.getByRole("link", { name: "iam", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "iam", level: 1 })).toBeVisible();
+  await expect(page.getByText("Built-in client.")).toBeVisible();
+  await expect(items(section(page, "Roles"))).toHaveText(["admin"]);
+  await expect(page.getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+});
+
+test("roles granted on a user's page reach the user's tokens; revoking removes them", async ({ page, browser }) => {
+  const client = uniqueName("adm-app");
+  await createClient(page, client);
+  await page.getByLabel("New redirect URI", { exact: true }).fill(callback);
+  await page.getByRole("button", { name: "Add redirect URI", exact: true }).click();
+  await expect(page.getByRole("status").first()).toHaveText(`${callback} added.`);
+  await addRole(page, "viewer");
+  await addRole(page, "editor");
+
+  const username = uniqueName("adm-roles");
+  const link = await createUser(page, username);
+  const other = await freshContext(browser);
+  const userPage = await enrollElsewhere(other, link, username);
+
+  await openUser(page, username);
+  const roles = section(page, "Roles");
+  await expect(roles.getByText("No roles.")).toBeVisible();
+  await page.getByLabel("Role to grant").selectOption({ label: `editor on ${client}` });
+  await page.getByRole("button", { name: "Grant role" }).click();
+  await expect(page.getByRole("status").first()).toHaveText(`${username} now has editor on ${client}.`);
+  await page.getByLabel("Role to grant").selectOption({ label: `viewer on ${client}` });
+  await page.getByRole("button", { name: "Grant role" }).click();
+  await expect(items(roles)).toHaveText([`editor on ${client}`, `viewer on ${client}`]);
+  // A held role is no longer offered; others still are.
+  const choices = page.getByLabel("Role to grant").getByRole("option");
+  await expect(choices.filter({ hasText: "admin on iam" })).toHaveCount(1);
+  await expect(choices.filter({ hasText: ` on ${client}` })).toHaveCount(0);
+
+  let tokens = await codeFlow(userPage, client, { login: false });
+  expect((await verified(page.request, tokens.access_token)).claims.roles).toEqual(["editor", "viewer"]);
+
+  await roles.getByRole("button", { name: `Revoke editor on ${client}` }).click();
+  await expect(page.getByRole("status").first()).toHaveText(`${username} no longer has editor on ${client}.`);
+  await expect(roles.getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: "Roles", exact: true })).toBeFocused();
+  tokens = await codeFlow(userPage, client, { login: false });
+  expect((await verified(page.request, tokens.id_token)).claims.roles).toEqual(["viewer"]);
+
+  // The role's link leads to its client.
+  await roles.getByRole("link", { name: client }).click();
+  await expect(page.getByRole("heading", { name: client, level: 1 })).toBeVisible();
+  await other.close();
+});
+
+test("admin on iam granted in the UI opens the administration at once", async ({ page, browser }) => {
+  const username = uniqueName("adm-promote");
+  const link = await createUser(page, username);
+  const other = await freshContext(browser);
+  const userPage = await enrollElsewhere(other, link, username);
+  await userPage.goto("/admin/clients");
+  await expect(userPage.getByRole("alert")).toHaveText("This needs the admin role on iam.");
+
+  await openUser(page, username);
+  await page.getByLabel("Role to grant").selectOption({ label: "admin on iam" });
+  await page.getByRole("button", { name: "Grant role" }).click();
+  await expect(page.getByRole("status").first()).toHaveText(`${username} now has admin on iam.`);
+  await userPage.reload();
+  await expect(userPage.getByRole("row", { name: /^iam \(built-in\)/ })).toBeVisible();
+
+  await page.getByRole("button", { name: "Revoke admin on iam" }).click();
+  await expect(page.getByRole("status").first()).toHaveText(`${username} no longer has admin on iam.`);
+  await userPage.reload();
+  await expect(userPage.getByRole("alert")).toHaveText("This needs the admin role on iam.");
+  await other.close();
+});
+
+test("delete a client", async ({ page }) => {
+  const client = uniqueName("adm-delete");
+  await createClient(page, client);
+  page.once("dialog", (d) => d.dismiss());
+  await page.getByRole("button", { name: "Delete client" }).click();
+  await expect(page.getByRole("heading", { name: client, level: 1 })).toBeVisible();
+
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Delete client" }).click();
+  await expect(page.getByRole("heading", { name: "Clients and roles" })).toBeVisible();
+  await expect(page.getByRole("status").first()).toHaveText(`${client} deleted.`);
+  await expect(page.getByRole("link", { name: client, exact: true })).toBeHidden();
+  await page.goto(`/admin/clients/${client}`);
+  await expect(page.getByRole("heading", { name: "Client not found" })).toBeVisible();
+});
+
+test("granting a role keeps an issued link on screen", async ({ page }) => {
+  const client = uniqueName("adm-keep");
+  await createClient(page, client);
+  await addRole(page, "viewer");
+  const username = uniqueName("adm-keep");
+  await createUser(page, username);
+  await openUser(page, username);
+  await page.getByRole("button", { name: "Issue enrollment link" }).click();
+  const link = await page.getByLabel("Link", { exact: true }).inputValue();
+  await page.getByLabel("Role to grant").selectOption({ label: `viewer on ${client}` });
+  await page.getByRole("button", { name: "Grant role" }).click();
+  await expect(page.getByRole("status").first()).toHaveText(`${username} now has viewer on ${client}.`);
+  await expect(page.getByLabel("Link", { exact: true })).toHaveValue(link);
+  await page.getByRole("button", { name: `Revoke viewer on ${client}` }).click();
+  await expect(page.getByRole("status").first()).toHaveText(`${username} no longer has viewer on ${client}.`);
+  await expect(page.getByLabel("Link", { exact: true })).toHaveValue(link);
 });

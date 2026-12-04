@@ -86,6 +86,7 @@ func TestAdminClients(t *testing.T) {
 		{"uppercase", map[string]string{"client_id": "App"}, http.StatusBadRequest, msgInvalidClientID},
 		{"slash", map[string]string{"client_id": "a/b"}, http.StatusBadRequest, msgInvalidClientID},
 		{"empty", map[string]string{"client_id": ""}, http.StatusBadRequest, msgInvalidClientID},
+		{"dot segment", map[string]string{"client_id": ".."}, http.StatusBadRequest, msgInvalidClientID},
 		{"too long", map[string]string{"client_id": strings.Repeat("a", 65)}, http.StatusBadRequest, msgInvalidClientID},
 		{"unknown field", map[string]string{"client_id": "x", "secret": "s"}, http.StatusBadRequest, "invalid request body"},
 	} {
@@ -216,6 +217,7 @@ func TestAdminRolesAndAssignments(t *testing.T) {
 		{"app", "Viewer", http.StatusBadRequest, msgInvalidRoleName},
 		{"app", "", http.StatusBadRequest, msgInvalidRoleName},
 		{"app", "a b", http.StatusBadRequest, msgInvalidRoleName},
+		{"app", ".", http.StatusBadRequest, msgInvalidRoleName},
 		{rbac.IAMClient, "auditor", http.StatusConflict, msgBuiltIn},
 		{"nope", "viewer", http.StatusNotFound, msgNotFound},
 	} {
@@ -238,6 +240,7 @@ func TestAdminRolesAndAssignments(t *testing.T) {
 	// Rename: the assignment follows the role.
 	wantStatus(t, role(e.api.RenameRole, "PUT", "app", "viewer", map[string]string{"name": "editor"}), http.StatusConflict, msgExists)
 	wantStatus(t, role(e.api.RenameRole, "PUT", "app", "viewer", map[string]string{"name": "Reader"}), http.StatusBadRequest, msgInvalidRoleName)
+	wantStatus(t, role(e.api.RenameRole, "PUT", "app", "viewer", map[string]string{"name": ".."}), http.StatusBadRequest, msgInvalidRoleName)
 	wantStatus(t, role(e.api.RenameRole, "PUT", "app", "nope", map[string]string{"name": "reader"}), http.StatusNotFound, msgNotFound)
 	wantStatus(t, role(e.api.RenameRole, "PUT", "app", "viewer", map[string]string{"name": "reader"}), http.StatusNoContent, "")
 	if got := rolesOf(ivy); !slices.Equal(got, []assignmentJSON{{"app", "reader"}}) {

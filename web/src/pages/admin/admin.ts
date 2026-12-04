@@ -1,5 +1,5 @@
 // Types and helpers shared by the admin pages (PRD §5.7). They mirror the
-// JSON of internal/api/admin_users.go.
+// JSON of internal/api/admin_users.go and admin_clients.go.
 import { ApiError } from "../../api";
 
 export type Status = "invited" | "active" | "disabled";
@@ -21,6 +21,35 @@ export function userPath(sub: string): string {
 
 export function apiUserPath(sub: string): string {
   return `/api${userPath(sub)}`;
+}
+
+// Client is a registered public client (PRD §5.1, §5.4, §5.6). The
+// built-in client iam is only a role namespace: it has no URIs, and it and
+// its admin role can't be changed.
+export type Client = {
+  client_id: string;
+  redirect_uris: string[];
+  post_logout_redirect_uris: string[];
+  roles: string[];
+};
+
+// Assignment is a role a user holds on a client.
+export type Assignment = { client_id: string; role: string };
+
+export const builtInClient = "iam";
+
+export const clientsPath = "/admin/clients";
+export const apiClientsPath = `/api${clientsPath}`;
+
+// Client IDs and role names are [a-z0-9._-] and never "." or ".."
+// (rbac.ValidClientID), so they are safe path segments; encoding is
+// belt and braces.
+export function clientPath(id: string): string {
+  return `${clientsPath}/${encodeURIComponent(id)}`;
+}
+
+export function apiClientPath(id: string): string {
+  return `/api${clientPath(id)}`;
 }
 
 // errorText is the message to show for a failed request: the server's,

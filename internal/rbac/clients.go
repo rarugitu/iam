@@ -23,21 +23,27 @@ const (
 const maxURILength = 2048
 
 var (
-	ErrInvalidClientID    = errors.New("rbac: client_id must be 1-64 characters of a-z 0-9 . _ -")
-	ErrInvalidRoleName    = errors.New("rbac: role name must be 1-64 characters of a-z 0-9 . _ -")
+	ErrInvalidClientID    = errors.New("rbac: client_id must be 1-64 characters of a-z 0-9 . _ -, not . or ..")
+	ErrInvalidRoleName    = errors.New("rbac: role name must be 1-64 characters of a-z 0-9 . _ -, not . or ..")
 	ErrInvalidRedirectURI = errors.New("rbac: redirect URI must be an absolute https URI, or http on 127.0.0.1, [::1] or localhost, without user info, fragment or wildcard")
 	ErrExists             = errors.New("rbac: already exists")
 	ErrBuiltIn            = errors.New("rbac: the built-in client iam and its admin role can't be changed")
 )
 
 // ValidClientID reports whether id is a client_id slug: the same
-// lowercase [a-z0-9._-]{1,64} rule as usernames (PRD §5.1). It ends up in
-// token aud claims and URLs, so it stays plain ASCII.
-func ValidClientID(id string) bool { return validName(id) }
+// lowercase [a-z0-9._-]{1,64} rule as usernames (PRD §5.1), except "."
+// and "..". It ends up in token aud claims and as a path segment of the
+// admin API and UI, so it stays plain ASCII and can't be a dot segment
+// (browsers resolve those, even percent-encoded, so it couldn't be
+// managed).
+func ValidClientID(id string) bool { return validSegment(id) }
 
 // ValidRoleName reports whether name is a role name. Role names appear in
-// the roles claim (PRD §5.5), so they follow the same rule.
-func ValidRoleName(name string) bool { return validName(name) }
+// the roles claim (PRD §5.5) and in admin API paths, so they follow the
+// client_id rule.
+func ValidRoleName(name string) bool { return validSegment(name) }
+
+func validSegment(s string) bool { return validName(s) && s != "." && s != ".." }
 
 // CreateClient registers a public client with an admin-chosen client_id
 // (PRD §5.1, §5.4). client_id never changes afterwards: nothing renames it.

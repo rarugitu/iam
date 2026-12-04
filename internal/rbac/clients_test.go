@@ -12,12 +12,12 @@ import (
 )
 
 func TestValidClientIDAndRoleName(t *testing.T) {
-	for _, s := range []string{"a", "app", "my-app.v2_x", strings.Repeat("z", 64)} {
+	for _, s := range []string{"a", "app", "my-app.v2_x", "...", ".a", strings.Repeat("z", 64)} {
 		if !ValidClientID(s) || !ValidRoleName(s) {
 			t.Errorf("%q rejected", s)
 		}
 	}
-	for _, s := range []string{"", strings.Repeat("z", 65), "App", "a b", "a/b", "a:b", "é", "a\x00", "a*"} {
+	for _, s := range []string{"", strings.Repeat("z", 65), "App", "a b", "a/b", "a:b", "é", "a\x00", "a*", ".", ".."} {
 		if ValidClientID(s) || ValidRoleName(s) {
 			t.Errorf("%q accepted", s)
 		}

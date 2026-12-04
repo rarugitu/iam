@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link as RouterLink, useLocation, useNavigate } from "react-router";
 import { get, post } from "../../api";
 import { Page } from "../Page";
+import { AdminNav } from "./AdminNav";
 import { errorText, statusLabel, userPath, type Link, type User } from "./admin";
 import { LinkPanel } from "./LinkPanel";
 
@@ -61,6 +62,7 @@ export function Users() {
 
   return (
     <Page title="Users" error={error} wide>
+      <AdminNav />
       <form onSubmit={create} className="inline-form">
         <label htmlFor="new-username">New user's username</label>
         <p className="muted" id="username-rule">

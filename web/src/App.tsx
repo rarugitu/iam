@@ -1,5 +1,5 @@
 // Client routes (PRD §5.7): login, enrollment, logout confirmation, signed
-// out, error, My passkeys and the admin (users so far). /sign-out
+// out, error, My passkeys and the admin (users, clients and roles). /sign-out
 // and /signed-out are oidc.ConfirmLogoutPath and oidc.SignedOutPath.
 // Passkey and admin routes load lazily, so the login route stays small
 // (PRD §7).
@@ -14,6 +14,8 @@ import { SignOut } from "./pages/SignOut";
 const MyPasskeys = lazy(() => import("./pages/MyPasskeys").then((m) => ({ default: m.MyPasskeys })));
 const Users = lazy(() => import("./pages/admin/Users").then((m) => ({ default: m.Users })));
 const UserPage = lazy(() => import("./pages/admin/User").then((m) => ({ default: m.UserPage })));
+const Clients = lazy(() => import("./pages/admin/Clients").then((m) => ({ default: m.Clients })));
+const ClientPage = lazy(() => import("./pages/admin/Client").then((m) => ({ default: m.ClientPage })));
 
 export function App() {
   return (
@@ -44,6 +46,22 @@ export function App() {
           element={
             <Suspense>
               <UserPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/admin/clients"
+          element={
+            <Suspense>
+              <Clients />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/admin/clients/:client"
+          element={
+            <Suspense>
+              <ClientPage />
             </Suspense>
           }
         />

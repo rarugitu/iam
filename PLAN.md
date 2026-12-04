@@ -69,7 +69,7 @@ Ordered tasks for PRD §10 milestones M1–M4. 1.0 (external review, restore dri
 
 - [x] **M3.01 My passkeys.** API + page: list, add (`excludeCredentials`, max 10), rename, remove (not the last); single-passkey nudge; audited. deps: M2.99. PRD §5.2, §5.7. Check: Go tests + `passkeys.spec.ts`.
 - [x] **M3.02 Admin users UI.** Create, edit description, disable, re-enable, delete, issue link with copy + QR (pick one zero-dependency QR encoder; record the choice and why in the PR), list/remove passkeys, end sessions; admin routes `React.lazy`, QR only in the admin chunk. deps: M2.99. PRD §5.7, §7. Check: `npm run build`; login bundle gate still passes.
-- [ ] **M3.03 Admin clients and roles UI.** Clients with redirect and post-logout URIs; roles per client; assignments. deps: M3.02. PRD §5.6, §5.7. Check: build + `admin.spec.ts`.
+- [x] **M3.03 Admin clients and roles UI.** Clients with redirect and post-logout URIs; roles per client; assignments. deps: M3.02. PRD §5.6, §5.7. Check: build + `admin.spec.ts`.
 - [ ] **M3.04 Audit viewer.** Paginated API + page with chain-verification status and the "cannot detect" notes from §5.8. deps: M3.02. PRD §5.7, §5.8. Check: tests + E2E.
 - [ ] **M3.05 Incremental verification and pruning.** Verification from the last verified checkpoint; daily pruning of entries older than 1 year with an `audit.pruned` anchor; verification starts from the anchor. deps: M3.04. PRD §5.8. Check: injected-clock tests.
 - [ ] **M3.06 Remaining E2E.** `security.spec.ts` (CSRF, CSP on every page including QR), admin flows from the `passkey-e2e` coverage table, firefox and webkit projects. deps: M3.01, M3.03, M3.05. PRD §6, §9. Check: all installed browsers green.

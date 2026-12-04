@@ -24,8 +24,8 @@ const (
 	msgLinkDisabled    = "Disabled users can't get a link. Re-enable the user first."
 	msgExists          = "That already exists."
 	msgBuiltIn         = "The built-in client iam and its admin role can't be changed."
-	msgInvalidClientID = "A client_id is 1-64 characters: lowercase letters, digits, dot, underscore and hyphen."
-	msgInvalidRoleName = "A role name is 1-64 characters: lowercase letters, digits, dot, underscore and hyphen."
+	msgInvalidClientID = "A client_id is 1-64 characters: lowercase letters, digits, dot, underscore and hyphen; not . or .."
+	msgInvalidRoleName = "A role name is 1-64 characters: lowercase letters, digits, dot, underscore and hyphen; not . or .."
 	msgInvalidURI      = "A redirect URI must be an absolute https URI with a lowercase host, or http on 127.0.0.1, [::1] or localhost; no user info, fragment, wildcard or spaces."
 )
 
