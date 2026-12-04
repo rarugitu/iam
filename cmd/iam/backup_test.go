@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -381,33 +382,98 @@ func TestBackupDirFailedDeletesNothing(t *testing.T) {
 
 // Pruning never deletes the live database, even when IAM_DB sits in the
 // backup directory under an old dated name, and always keeps the copy it
-// just wrote, even when the directory holds newer (future-dated) copies.
+// just wrote.
 func TestBackupDirKeepsLiveAndNew(t *testing.T) {
 	e := newCLIEnv(t)
 	dir := t.TempDir()
 	e.dbPath = filepath.Join(dir, "iam-2000-01-01.db")
 	e.vars[envDB] = e.dbPath
 	e.token(e.run("admin", "create", "alice"))
-	fillBackups(t, dir, 2, 30) // 29 copies, some after the run's day
-	e.now = func() time.Time { return backupDay(1) }
+	fillBackups(t, dir, 1, 25) // 25 copies, five after the run's day
+	e.now = func() time.Time { return backupDay(20) }
 
 	r := e.run("backup", dir)
 	if r.code != exitOK {
 		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
 	}
-	var want []string
-	want = append(want, "iam-2000-01-01.db", dated(1))
-	for day := 30 - (backupsKept - 1) + 1; day <= 30; day++ {
+	want := []string{"iam-2000-01-01.db"}
+	for day := 20 - backupsKept + 1; day <= 25; day++ {
 		want = append(want, dated(day))
 	}
-	slices.Sort(want)
 	if got := dirNames(t, dir); !slices.Equal(got, want) {
 		t.Errorf("dir = %v\nwant %v", got, want)
 	}
 	if status, _ := e.user("alice"); status != "invited" {
 		t.Errorf("live database lost alice: %q", status)
 	}
-	e.checkCopy(filepath.Join(dir, dated(1)))
+	e.checkCopy(filepath.Join(dir, dated(20)))
+	e.verify()
+}
+
+// Copies dated after today (a node clock that ran ahead) are not counted
+// toward the 14 and never deleted, so they can't crowd out real copies
+// (PRD §8); each run reports them on stdout and in backup.written.
+func TestBackupDirFutureDated(t *testing.T) {
+	e := newCLIEnv(t)
+	e.token(e.run("admin", "create", "alice"))
+	dir := t.TempDir()
+	var future []string
+	for d := 1; d <= 13; d++ {
+		name := fmt.Sprintf("iam-2099-01-%02d.db", d)
+		future = append(future, name)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("future"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fillBackups(t, dir, 1, 12) // 12 real copies before the runs
+
+	var kept string
+	for _, name := range future {
+		kept += "kept future-dated backup " + filepath.Join(dir, name) + " (not counted or deleted; check the node clock)\n"
+	}
+	for day := 13; day <= 15; day++ {
+		e.now = func() time.Time { return backupDay(day) }
+		r := e.run("backup", dir)
+		if r.code != exitOK {
+			t.Fatalf("day %d: exit %d, stderr %q", day, r.code, r.stderr)
+		}
+		want := "backup written to " + filepath.Join(dir, dated(day)) + "\n"
+		if day == 15 {
+			want += "removed old backup " + filepath.Join(dir, dated(1)) + "\n"
+		}
+		if want += kept; r.stdout != want {
+			t.Errorf("day %d: stdout = %q, want %q", day, r.stdout, want)
+		}
+		os.Remove(filepath.Join(dir, dated(day)) + "-wal")
+		os.Remove(filepath.Join(dir, dated(day)) + "-shm")
+	}
+
+	var want []string
+	for day := 2; day <= 15; day++ { // 14 real copies, the 3 new ones included
+		want = append(want, dated(day))
+	}
+	want = append(want, future...)
+	if got := dirNames(t, dir); !slices.Equal(got, want) {
+		t.Errorf("dir = %v\nwant %v", got, want)
+	}
+	for _, name := range future {
+		if b, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(b) != "future" {
+			t.Errorf("%s changed: %q, %v", name, b, err)
+		}
+	}
+
+	var details string
+	s, _ := e.open()
+	if err := s.Read(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), `SELECT details FROM audit_log WHERE action = 'backup.written' ORDER BY seq DESC LIMIT 1`).Scan(&details)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	wantDetails := "file=" + filepath.Join(dir, dated(15)) + " removed=" + dated(1) + " future=" + strings.Join(future, ",")
+	if details != wantDetails {
+		t.Errorf("backup.written = %q, want %q", details, wantDetails)
+	}
 	e.verify()
 }
 

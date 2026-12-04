@@ -28,7 +28,7 @@ var datedBackup = regexp.MustCompile(`^iam-([0-9]{4}-[0-9]{2}-[0-9]{2})\.db$`)
 // exists. An existing directory gets `iam-<UTC date>.db` (a second run on
 // the same day replaces that day's copy), and once the copy is in place
 // the oldest dated copies beyond backupsKept are deleted; a failed copy
-// deletes nothing.
+// deletes nothing. Copies dated after today are left alone and reported.
 //
 // The command is audited like every CLI action (PRD §5.8): backup.started
 // is written first, so a copy is never made without a record and every
@@ -68,12 +68,15 @@ func backupCmd(ctx context.Context, cmd command, env env) error {
 		return err
 	}
 	details := "file=" + target
-	var removed []string
+	var removed, future []string
 	var pruneErr error
 	if dir != "" {
-		removed, pruneErr = pruneBackups(dir, filepath.Base(target), cfg.db)
+		removed, future, pruneErr = pruneBackups(dir, filepath.Base(target), cfg.db)
 		if len(removed) > 0 {
 			details += " removed=" + strings.Join(removed, ",")
+		}
+		if len(future) > 0 {
+			details += " future=" + strings.Join(future, ",")
 		}
 	}
 	err = log.Write(ctx, s, func(tx *audit.Tx) error {
@@ -90,6 +93,11 @@ func backupCmd(ctx context.Context, cmd command, env env) error {
 			return err
 		}
 	}
+	for _, name := range future {
+		if _, err := fmt.Fprintf(env.stdout, "kept future-dated backup %s (not counted or deleted; check the node clock)\n", filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
 	if pruneErr != nil {
 		return fmt.Errorf("backup written to %s, but old copies not pruned: %w", target, pruneErr)
 	}
@@ -101,11 +109,17 @@ func backupCmd(ctx context.Context, cmd command, env env) error {
 // considers only regular files whose whole name is `iam-<valid date>.db`,
 // never the live database (live, as named by IAM_DB), and returns the
 // names it removed, oldest first.
-func pruneBackups(dir, current, live string) ([]string, error) {
+//
+// Copies dated after current (left by a node clock that ran ahead) are
+// neither counted nor deleted: counting them would crowd out the real
+// copies, and deleting them would drop backups whose real age is unknown.
+// They are returned as future so the run can report them.
+func pruneBackups(dir, current, live string) (removed, future []string, err error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	today := datedBackup.FindStringSubmatch(current)[1]
 	var older []string // ReadDir sorts by name, and so by date
 	for _, e := range entries {
 		m := datedBackup.FindStringSubmatch(e.Name())
@@ -118,13 +132,16 @@ func pruneBackups(dir, current, live string) ([]string, error) {
 		if sameFile(filepath.Join(dir, e.Name()), live) {
 			continue
 		}
+		if m[1] > today { // both YYYY-MM-DD, so string order is date order
+			future = append(future, e.Name())
+			continue
+		}
 		older = append(older, e.Name())
 	}
 	excess := len(older) - (backupsKept - 1)
 	if excess <= 0 {
-		return nil, nil
+		return nil, future, nil
 	}
-	var removed []string
 	var errs []error
 	for _, name := range older[:excess] {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil {
@@ -133,7 +150,7 @@ func pruneBackups(dir, current, live string) ([]string, error) {
 		}
 		removed = append(removed, name)
 	}
-	return removed, errors.Join(errs...)
+	return removed, future, errors.Join(errs...)
 }
 
 // sameFile reports whether a and b name the same existing file.

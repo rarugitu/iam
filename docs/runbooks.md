@@ -158,7 +158,7 @@ An active user's last passkey can't be removed, by the user or by an admin (§5.
 
 The CronJob `iam-backup` runs `/iam backup /backup` daily (`backup.schedule`). It runs on iam's node, because the database volume is ReadWriteOnce. The copy is made with `VACUUM INTO` while the server runs, and it is a single self-contained SQLite file (no `-wal`). Each run is audited as `backup.started` (the copy contains this entry) and `backup.written`, which also names the old copies the run deleted.
 
-Each run writes `/backup/iam-<UTC date>.db`, for example `/backup/iam-2026-12-04.db`; a second run on the same UTC day replaces that day's copy. The copy is written to a temporary file and renamed into place, so a failed run keeps the earlier copies. Once the new copy is in place, the run deletes the oldest dated copies so that 14 remain, the new one included (§8, §12.1). It deletes only regular files named exactly `iam-YYYY-MM-DD.db`; other files on the backup volume stay. The volume holds 15 copies at a time (14 plus the one being written): the default `backup.size` of 16Gi fits a database of up to about 1 GB (3,000 users and a year of audit entries take about 411 MB). Getting copies off the cluster is the job of the cluster's backup tooling (§8).
+Each run writes `/backup/iam-<UTC date>.db`, for example `/backup/iam-2026-12-04.db`; a second run on the same UTC day replaces that day's copy. The copy is written to a temporary file and renamed into place, so a failed run keeps the earlier copies. Once the new copy is in place, the run deletes the oldest dated copies so that 14 remain, the new one included (§8, §12.1). It deletes only regular files named exactly `iam-YYYY-MM-DD.db`; other files on the backup volume stay. Copies dated after the run's UTC date (left by a node clock that ran ahead) are not counted toward the 14 and never deleted; each run lists them as `kept future-dated backup` lines and in `backup.written` (`future=`). They also take space on the volume, so once the clock is right, check them and delete them by hand. The volume holds 15 copies at a time (14 plus the one being written): the default `backup.size` of 16Gi fits a database of up to about 1 GB (3,000 users and a year of audit entries take about 411 MB). Getting copies off the cluster is the job of the cluster's backup tooling (§8).
 
 Charts before PRD v3.2 wrote one fixed file, `/backup/iam.db`. The dated runs leave it alone; delete it by hand once dated copies exist.
 
@@ -168,7 +168,7 @@ Back up on demand, e.g. before an upgrade. A manual run replaces that day's copy
 kubectl -n iam get jobs
 kubectl -n iam create job --from=cronjob/iam-backup iam-backup-manual
 kubectl -n iam wait --for=condition=Complete job/iam-backup-manual --timeout=30m
-kubectl -n iam logs job/iam-backup-manual      # "backup written to /backup/iam-<date>.db", any "removed old backup" lines, and the audit JSON
+kubectl -n iam logs job/iam-backup-manual      # "backup written to /backup/iam-<date>.db", any "removed old backup" and "kept future-dated backup" lines, and the audit JSON
 kubectl -n iam delete job iam-backup-manual
 ```
 
