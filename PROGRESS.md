@@ -8,6 +8,11 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M2.R2 Long state values (58e56a4)
+- Done: `maxEchoed` (state and nonce, `internal/oidc/authorize.go`) is now 4096 bytes; /logout and /api/logout share it through `postLogout`. Pending store also caps total bytes: `MaxPendingBytes` = 32 MiB, `entrySize` = strings + 256 B overhead, oldest evicted until the new entry fits both caps; `pendingStore.size()` for tests. Worst-case entry ~10.5 KB, so the byte cap applies at ~3,000 large entries.
+- Tests in new `internal/oidc/longstate_test.go` (`longValue(n)`, `bigRequest()`): 2,000-byte state round-trips on direct code, Resume, /logout (hint, no session incl. POST→GET 303, confirmation page), `/api/logout` case in `TestLogoutConfirm`; byte accounting; `TestAuthorizeFloodBytes`. Go-only change, no E2E added; `npm run build` green, login bundle 85.67 KB gz.
+- PROGRESS line 54/79 notes about "512 B" are now stale (cap is 4096). Next: M2.R3 bind pending requests to the browser (`__Host-` cookie, like WebAuthn ceremonies); note `Resume`'s doc comment currently argues binding adds nothing, so rewrite it.
+
 ### 2026-12-04 M3.02 Admin users UI (e520e5f)
 - Done: the admin API already existed (M2), so this was UI only. `web/src/pages/admin/`: `Users.tsx` (`/admin/users`: list + create, then shows the link), `User.tsx` (`/admin/users/:sub`: description, link, passkeys, end sessions, disable/re-enable, delete; `UserPage` wraps `UserDetails key={sub}`), `LinkPanel.tsx` + `Qr.tsx` (lean-qr → SVG path), `admin.ts` (types, `errorText`, `usersPath`/`userPath`/`apiUserPath`). `Page` has a `wide` prop (`.card.wide`). `/admin` redirects to `/admin/users`. The signed-in page links to "Administration (admins only)". Reuse `.list` (table), `.facts` (dl), `.row`, `button.danger` and `h2` CSS in M3.03.
 - QR encoder: `lean-qr` 2.7.4 (reasons in the PR's "Decisions recorded here" section). CI's npm allowlist now has it. It ships only in the admin `LinkPanel` chunk (4.6 KB gz).
