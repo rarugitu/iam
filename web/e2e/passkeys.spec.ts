@@ -28,7 +28,7 @@ function names(page: Page) {
 async function openMyPasskeys(page: Page, username: string) {
   await page.goto("/passkeys");
   await expect(page.getByRole("heading", { name: "My passkeys" })).toBeVisible();
-  await expect(page.getByText(`Signed in as ${username}`)).toBeVisible();
+  await expect(page.getByRole("main").getByText(`Signed in as ${username}`)).toBeVisible();
 }
 
 // addFromAnotherDevice adds a second passkey as if on another device: the
@@ -52,7 +52,7 @@ test("a user with one passkey is nudged to add another and can't remove it", asy
   await page.getByRole("link", { name: "Add a second passkey" }).click();
   await expect(page).toHaveURL("/passkeys");
   await expect(page.getByRole("heading", { name: "My passkeys" })).toBeVisible();
-  await expect(page.getByText(`Signed in as ${username}`)).toBeVisible();
+  await expect(page.getByRole("main").getByText(`Signed in as ${username}`)).toBeVisible();
 
   const rows = page.getByRole("listitem");
   await expect(rows).toHaveCount(1);
@@ -68,7 +68,7 @@ test("signing in on iam opens My passkeys (NAV §5.1)", async ({ page }) => {
   const username = await enroll(page, "link");
   await signIn(page);
   await expect(page).toHaveURL("/passkeys");
-  await expect(page.getByText(`Signed in as ${username}`)).toBeVisible();
+  await expect(page.getByRole("main").getByText(`Signed in as ${username}`)).toBeVisible();
 });
 
 test("without a session, My passkeys sends you to sign in", async ({ page, context }) => {

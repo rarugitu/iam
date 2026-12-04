@@ -13,6 +13,7 @@ import { Login } from "./pages/Login";
 import { SignedOut } from "./pages/SignedOut";
 import { SignOut } from "./pages/SignOut";
 
+const SignedIn = lazy(() => import("./pages/SignedIn").then((m) => ({ default: m.SignedIn })));
 const MyPasskeys = lazy(() => import("./pages/MyPasskeys").then((m) => ({ default: m.MyPasskeys })));
 const Users = lazy(() => import("./pages/admin/Users").then((m) => ({ default: m.Users })));
 const UserPage = lazy(() => import("./pages/admin/User").then((m) => ({ default: m.UserPage })));
@@ -27,55 +28,64 @@ export function App() {
         <Route path="/" element={<Home />} />
         <Route path="/login" element={<Login />} />
         <Route path="/enroll" element={<Enroll />} />
+        {/* The signed-in pages share the top bar (NAV §5.2). */}
         <Route
-          path="/passkeys"
           element={
             <Suspense>
-              <MyPasskeys />
+              <SignedIn />
             </Suspense>
           }
-        />
-        <Route path="/admin" element={<Navigate to="/admin/users" replace />} />
-        <Route
-          path="/admin/users"
-          element={
-            <Suspense>
-              <Users />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/admin/users/:sub"
-          element={
-            <Suspense>
-              <UserPage />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/admin/clients"
-          element={
-            <Suspense>
-              <Clients />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/admin/clients/:client"
-          element={
-            <Suspense>
-              <ClientPage />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/admin/audit"
-          element={
-            <Suspense>
-              <Audit />
-            </Suspense>
-          }
-        />
+        >
+          <Route
+            path="/passkeys"
+            element={
+              <Suspense>
+                <MyPasskeys />
+              </Suspense>
+            }
+          />
+          <Route path="/admin" element={<Navigate to="/admin/users" replace />} />
+          <Route
+            path="/admin/users"
+            element={
+              <Suspense>
+                <Users />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/admin/users/:sub"
+            element={
+              <Suspense>
+                <UserPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/admin/clients"
+            element={
+              <Suspense>
+                <Clients />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/admin/clients/:client"
+            element={
+              <Suspense>
+                <ClientPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/admin/audit"
+            element={
+              <Suspense>
+                <Audit />
+              </Suspense>
+            }
+          />
+        </Route>
         <Route path="/sign-out" element={<SignOut />} />
         <Route path="/signed-out" element={<SignedOut />} />
         <Route path="/error" element={<ErrorPage />} />

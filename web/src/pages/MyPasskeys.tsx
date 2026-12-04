@@ -11,7 +11,9 @@
 // falls to the page body (WCAG 2.4.3): buttons stay focusable while a
 // request runs (BusyButton), and after a removal, whose button is gone,
 // focus moves to the list's heading. Loaded lazily
-// (App.tsx): the login route stays small (PRD §7).
+// (App.tsx): the login route stays small (PRD §7). Below the list it says
+// when the session ends at the latest, from the top bar's /api/me answer
+// (NAV §5.9): a fixed line, no timer and no extra request.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { del, get, post, put } from "../api";
 import { useCeremony } from "../ceremony";
@@ -19,14 +21,18 @@ import { passkeyError, registerPasskey, type CreationOptionsJSON } from "../weba
 import { BusyButton } from "./BusyButton";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Page } from "./Page";
+import { useMe } from "./SignedIn";
 
 type Passkey = { id: number; name: string; created_at: number };
 type ListResponse = { username: string; passkeys: Passkey[] };
 type BeginResponse = { options: CreationOptionsJSON };
 
 const dateFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
+// The admin pages' date-time format (NAV §5.9).
+const dateTimeFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
 
 export function MyPasskeys() {
+  const me = useMe();
   const [account, setAccount] = useState<ListResponse>();
   const [busy, setBusy] = useState<"add" | "change">();
   const [editing, setEditing] = useState<number>();
@@ -230,6 +236,19 @@ export function MyPasskeys() {
       <p className="status" role="status">
         {status}
       </p>
+      {me && <SessionEnd endsAt={me.session_ends_at} />}
     </Page>
+  );
+}
+
+// SessionEnd is the session's latest end (PRD §5.3): sign-in plus 7 days.
+// The 8 hours are the idle timeout.
+function SessionEnd({ endsAt }: { endsAt: number }) {
+  const end = new Date(endsAt * 1000);
+  return (
+    <p className="muted session-end">
+      Signed in until <time dateTime={end.toISOString()}>{dateTimeFormat.format(end)}</time>. 8 hours without activity
+      signs you out sooner.
+    </p>
   );
 }
