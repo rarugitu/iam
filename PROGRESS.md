@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M1.R4 Cheap /readyz (1997b16)
+- Done: `internal/server/ready.go`: `readiness` (`newReadiness(check, now, logger)`, an `http.Handler`) runs `check` at most once per `readyInterval` (5 s); concurrent callers wait on its mutex and share the result, 503s included. The check ctx is detached from the request (`WithoutCancel` + `readyTimeout` 2 s). "not ready" is logged once per check, not per request. The old `readyz` func in server.go is gone.
+- M2.03: add the active-key check by passing a combined `func(ctx) error` (CheckWritable, then active key) to `newReadiness` in `routes`; keep the 503 body generic or extend it. Note: a /readyz can lag a fixed DB or a new key by up to 5 s.
+- Tests: `internal/server/ready_test.go`: 100-call bursts with a fake clock (1 check, 1 write seen via `PRAGMA data_version` on a second `store.Store`; 0 within the interval), routes wiring cached, failure cached then recovers, hung-up caller. Mutations (no cache; unlock before check) fail them.
+- For M4.02 chart: `readyTimeout` is 2 s but kubelet's default probe `timeoutSeconds` is 1 s; set the readiness probe timeout ≥ 3 s. Next: M2.02b Admin API: clients, redirect URIs, roles, assignments (M2.03 and M2.10 also unblocked).
+
 ### 2026-12-04 M1.R3 Re-enroll rollback tests (18f1c43)
 - Done (tests only, no production change): `TestReenrollRefusedRollsBack` (internal/authn) and `TestReenrollFinishRefused` (internal/api), for bob and carol, both active with 2 passkeys and 2 sessions. Failures tested: a credential ID registered to carol, a link expired mid-ceremony, and carol's link. Users, passkeys, sessions, invites and the audit head are byte-equal afterwards (`dump()` helper in both test packages), no `"msg":"audit"` line reaches slog, sessions stay signed in, and the old passkey and the link still work.
 - Only the credential-ID failure reaches the deletes; the other two fail earlier (ConsumeLink and the sub check). The authn test probes counts inside the transaction to prove that, so it can't pass vacuously. Mutation check: committing on error in `store.Write` fails both tests.
