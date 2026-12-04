@@ -17,10 +17,16 @@ import (
 // the stored keys, and otherwise runs the first Maintain (on first run,
 // creating the key that signs).
 func startKeys(ctx context.Context, k *keys.Keys, log *audit.Log, s *store.Store) error {
-	if err := s.Read(ctx, func(tx *sql.Tx) error { return k.Check(ctx, tx) }); err != nil {
+	if err := checkKeys(ctx, k, s); err != nil {
 		return err
 	}
 	return log.Write(ctx, s, func(tx *audit.Tx) error { return k.Maintain(ctx, tx, time.Now()) })
+}
+
+// checkKeys fails with keys.ErrUndecryptable when the master key can't
+// open the stored keys (PRD §5.5).
+func checkKeys(ctx context.Context, k *keys.Keys, s *store.Store) error {
+	return s.Read(ctx, func(tx *sql.Tx) error { return k.Check(ctx, tx) })
 }
 
 // maintainKeys runs Maintain every interval until stop (automatic 90-day

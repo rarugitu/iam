@@ -2,8 +2,10 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -134,4 +136,71 @@ func TestMaintainKeysLoop(t *testing.T) {
 	if n := keyCount(t, s); n != 2 {
 		t.Fatalf("%d keys, want 2", n)
 	}
+}
+
+// A start refused because the master key can't open the stored keys
+// writes no witness line: otherwise each crash-loop restart under a
+// replaced key would log the chain head with the new key's
+// master_key_fingerprint, and the lost-key runbook's fingerprint check
+// would read "not replaced" (PRD §5.5, §5.8). The same start under the
+// right key does log the head.
+func TestRunRefusedStartWitnessesNothing(t *testing.T) {
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
+	writeCert(t, certFile, keyFile)
+	s := openStore(t, filepath.Join(dir, "iam.db"))
+	if err := startKeys(t.Context(), mustKeys(t, 1), mustLog(t, 1, testLogger(t)), s); err != nil {
+		t.Fatal(err)
+	}
+	cfg := func(master byte, out *syncBuffer) Config {
+		return Config{
+			Listen: "127.0.0.1:0", TLSCert: certFile, TLSKey: keyFile,
+			Issuer: "https://localhost", Store: s,
+			Audit: mustLog(t, master, slog.New(slog.NewJSONHandler(out, nil))),
+			Keys:  mustKeys(t, master), Logger: testLogger(t),
+		}
+	}
+
+	var refused syncBuffer
+	if err := Run(t.Context(), cfg(2, &refused)); !errors.Is(err, keys.ErrUndecryptable) {
+		t.Fatalf("other master key: Run = %v, want ErrUndecryptable", err)
+	}
+	if strings.Contains(refused.String(), `"msg":"audit"`) {
+		t.Fatalf("refused start wrote a witness line:\n%s", refused.String())
+	}
+
+	var started syncBuffer
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, cfg(1, &started)) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(started.String(), `"msg":"audit"`) {
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatalf("right master key: no witness line for the head within 5 s (Run: %v)", <-done)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("right master key: Run = %v", err)
+	}
+}
+
+func mustKeys(t *testing.T, master byte) *keys.Keys {
+	t.Helper()
+	k, err := keys.New(bytes.Repeat([]byte{master}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+func mustLog(t *testing.T, master byte, logger *slog.Logger) *audit.Log {
+	t.Helper()
+	log, err := audit.New(bytes.Repeat([]byte{master}, 32), logger, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return log
 }

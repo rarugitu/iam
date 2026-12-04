@@ -75,14 +75,22 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
+	// PRD §5.5: refuse to start when the master key can't open the stored
+	// keys. Check before the witness emits the chain head: a refused start
+	// under a replaced key must not add a line for the head entry with the
+	// new key's master_key_fingerprint, which the lost-key runbook compares
+	// with the fingerprint --emergency prints (PRD §5.8).
+	if err := checkKeys(ctx, cfg.Keys, cfg.Store); err != nil {
+		return err
+	}
 	// The container log witnesses CLI-written entries too (PRD §5.8).
 	stopWitness, err := cfg.Audit.Witness(ctx, cfg.Store, audit.WitnessPoll)
 	if err != nil {
 		return err
 	}
 	defer stopWitness()
-	// PRD §5.5: refuse to start when the master key can't open the stored
-	// keys, create the first key on first run, then rotate automatically.
+	// PRD §5.5: check again (a CLI command may have run since), create the
+	// first key on first run, then rotate automatically.
 	if err := startKeys(ctx, cfg.Keys, cfg.Audit, cfg.Store); err != nil {
 		return err
 	}
