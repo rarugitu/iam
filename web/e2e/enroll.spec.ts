@@ -1,5 +1,5 @@
 // Enrollment and re-enrollment links (PRD §5.1, §5.2).
-import { expect, freshContext, session, test, uniqueName } from "./fixtures";
+import { expect, freshContext, replay, session, test, uniqueName } from "./fixtures";
 import { createUser, reenroll } from "./iam";
 import type { Page } from "@playwright/test";
 
@@ -54,11 +54,13 @@ test("a link that was never issued is rejected", async ({ page }) => {
   await expectLinkRejected(page, "/enroll#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
 });
 
-test("re-enrolling replaces the old passkeys", async ({ page, context, browser }) => {
+test("re-enrolling replaces the old passkeys and ends the old sessions", async ({ page, context, browser }) => {
   const username = uniqueName("reenroll");
   await enroll(page, createUser(username), username);
   const [old] = await context.credentials.get();
   expect(old).toBeDefined();
+  const oldSession = (await session(context))!;
+  expect(await replay(browser, oldSession)).toBe(200);
 
   // The user lost the device: an admin issues a re-enroll link, used on a
   // new device.
@@ -79,7 +81,10 @@ test("re-enrolling replaces the old passkeys", async ({ page, context, browser }
     await device.close();
   }
 
-  // The old one no longer does.
+  // The session the old passkey started is gone at iam (PRD §5.2).
+  expect(await replay(browser, oldSession)).toBe(401);
+
+  // The old passkey no longer signs in.
   await context.clearCookies();
   await page.goto("/login");
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();

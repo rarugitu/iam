@@ -1,13 +1,15 @@
 // RP-initiated logout (PRD §5.3, §5.7): iam's own pages, and the flow
 // from an app with id_token_hint, post_logout_redirect_uri and state.
-import { afterLogout, appRedirect, codeFlow, expect, registerApp, session, signIn, test } from "./fixtures";
+import { afterLogout, appRedirect, codeFlow, expect, registerApp, replay, session, signIn, test } from "./fixtures";
 import { issuer } from "./iam";
 
-test("/logout without a hint asks first, then signs out", async ({ page, context, admin }) => {
+test("/logout without a hint asks first, then signs out", async ({ page, context, admin, browser }) => {
   expect(admin).toBeDefined();
   await page.goto("/login");
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
   await expect(page.getByRole("heading", { name: "Signed in" })).toBeVisible();
+  const cookie = (await session(context))!;
+  expect(await replay(browser, cookie)).toBe(200);
 
   await page.goto("/logout");
   await expect(page).toHaveURL("/sign-out");
@@ -18,6 +20,9 @@ test("/logout without a hint asks first, then signs out", async ({ page, context
   await expect(page).toHaveURL("/signed-out");
   await expect(page.getByRole("heading", { name: "Signed out" })).toBeVisible();
   expect(await session(context)).toBeUndefined();
+  // The session ended at iam, not just in this browser: a copy of the old
+  // cookie is refused (PRD §5.3).
+  expect(await replay(browser, cookie)).toBe(401);
 });
 
 test("/logout without a session goes straight to the signed-out page", async ({ page, context }) => {

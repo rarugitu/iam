@@ -7,6 +7,7 @@ import {
   exchange,
   expect,
   freshContext,
+  logLines,
   pkce,
   registerApp,
   session,
@@ -64,6 +65,8 @@ test("no passkey on this device: an announced error and no session", async ({ pa
   expect(await session(context)).toBeUndefined();
 });
 
+const cloneWarning = "passkey sign counter did not increase; possible cloned authenticator";
+
 test("a decreasing signature counter is logged, not blocked", async ({ page, context }) => {
   // Its own user, so the admin passkey's saved counter stays in step.
   const username = uniqueName("counter");
@@ -75,12 +78,20 @@ test("a decreasing signature counter is logged, not blocked", async ({ page, con
   const [cred] = await context.credentials.get();
   expect(cred?.signCount).toBeGreaterThanOrEqual(2);
 
+  // iam's user handle is the user's sub (PRD §5.1).
+  const sub = Buffer.from(cred!.userHandle, "base64url").toString();
+  const warnings = () =>
+    logLines().filter((l) => l.msg === cloneWarning && l.user === sub && l.level === "WARN");
+  expect(warnings()).toEqual([]);
+
   // Restore the passkey with a counter behind what iam has stored.
   await context.credentials.delete(cred!.id);
   await context.credentials.create(cred!.rpId, { ...cred!, signCount: 0 });
   await context.clearCookies();
   await signIn(page);
   expect(await session(context)).toBeDefined();
+  // ...and iam logged it, naming the user and the counter it had stored.
+  await expect.poll(() => warnings().map((l) => l.stored)).toEqual([cred!.signCount]);
 });
 
 // /authorize sends a browser that must sign in to /login?request=<id>; the

@@ -7,7 +7,7 @@ import { createServer } from "node:https";
 import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import type { Page, Response } from "@playwright/test";
-import { expect, rp, signIn, test, uniqueName } from "./fixtures";
+import { expect, flushCSP, rp, signIn, test, uniqueName } from "./fixtures";
 import { iamEnv } from "./iam";
 
 // sibling is another origin on iam's site (same host, another port), the
@@ -60,7 +60,7 @@ test.describe("CSRF", () => {
     ["another origin on the same site", sibling],
     ["a cross-site app", rp],
   ] as const) {
-    test(`a fetch or form POST to /api from ${name} is refused`, async ({ page, context, baseURL }) => {
+    test(`a fetch or form POST to /api from ${name} is refused`, async ({ page, context, baseURL, csp: violations }) => {
       const sub = await createUser(page);
       const target = `${baseURL}/api/admin/users/${sub}/disable`;
       const attacker = await context.newPage();
@@ -85,7 +85,17 @@ test.describe("CSRF", () => {
         form.submit();
       }, target);
       expect((await posted).status()).toBe(403);
+      // The browser shows the 403's body as a text document under iam's
+      // CSP. WebKit's built-in text view styles it inline (a <pre style>),
+      // which the policy blocks: reports for this URL that are the
+      // browser's doing, not iam's. Only those are dropped.
+      await attacker.waitForURL(target);
+      await flushCSP();
       await attacker.close();
+      const viewer = (v: (typeof violations)[number]) =>
+        v.url === target &&
+        (v.source === "event" ? v.directive.startsWith("style-src") : /\bstyle/i.test(v.text));
+      violations.splice(0, violations.length, ...violations.filter((v) => !viewer(v)));
       expect(await status(page, sub)).toBe("invited");
 
       // The same request from iam's own page goes through: only the origin
@@ -110,8 +120,13 @@ test.describe("CSP", () => {
       return (window as unknown as { __inlineRan?: boolean }).__inlineRan ?? false;
     });
     expect(ran).toBe(false);
-    await expect.poll(() => violations.length).toBeGreaterThan(0);
-    expect(violations[0]!.directive).toMatch(/^script-src/);
+    const from = (source: string) => violations.filter((v) => v.source === source);
+    await expect.poll(() => from("event")).toEqual([
+      expect.objectContaining({ directive: expect.stringMatching(/^script-src/) }),
+    ]);
+    // Both report channels work: every engine also logs it on the console.
+    await expect.poll(() => from("console").length).toBe(1);
+    await flushCSP();
     violations.length = 0;
   });
 

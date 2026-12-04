@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { authDir, issuer } from "./iam";
+import { authDir, issuer, serverLog } from "./iam";
 
 export { expect };
 
@@ -38,25 +38,69 @@ export function uniqueName(prefix: string): string {
 // ---- CSP (PRD §6) ----
 //
 // Every context a test opens reports Content-Security-Policy violations
-// through the DOM's securitypolicyviolation event, which all three engines
-// fire (Firefox doesn't pass CSP reports to the console Playwright sees).
-// The csp fixture holds the running test's list and fails the test if it
-// isn't empty at the end. Tests in a worker run one at a time, so one
-// module-level list is enough.
-export type Violation = { directive: string; blocked: string; url: string };
+// two ways: the DOM's securitypolicyviolation event and CSP messages on the
+// console. All three engines send both (checked with Playwright 1.65), and
+// either alone fails a test. The csp fixture holds the running test's list
+// and fails the test if it isn't empty at the end. Both reports reach the
+// test asynchronously, so every open page is flushed before its context
+// closes (flushContext), so that a report still in flight isn't lost with
+// the context. The flush is best-effort: a report the browser raises after
+// it (say, from a navigation still under way) can still be lost. Tests in a worker run one at a time, so one module-level list is
+// enough.
+export type Violation =
+  | { source: "event"; directive: string; blocked: string; url: string }
+  | { source: "console"; text: string; url: string };
 
 let violations: Violation[] | undefined;
+const watched = new Set<BrowserContext>();
+
+// cspConsole matches the engines' console messages for a blocked load or
+// inline code ("... violates the following Content Security Policy
+// directive ..." and similar).
+const cspConsole = /Content[ -]Security[ -]Policy/i;
 
 async function watchCSP(context: BrowserContext) {
-  await context.exposeBinding("__iamCSPViolation", (_source, v: Violation) => {
-    violations?.push(v);
+  await context.exposeBinding("__iamCSPViolation", (_source, v: { directive: string; blocked: string; url: string }) => {
+    violations?.push({ source: "event", ...v });
   });
   await context.addInitScript(() => {
-    const report = (window as unknown as { __iamCSPViolation(v: Violation): void }).__iamCSPViolation;
+    const report = (window as unknown as { __iamCSPViolation(v: object): void }).__iamCSPViolation;
     document.addEventListener("securitypolicyviolation", (e) =>
       report({ directive: e.effectiveDirective, blocked: e.blockedURI, url: e.documentURI }),
     );
   });
+  context.on("console", (msg) => {
+    if ((msg.type() === "error" || msg.type() === "warning") && cspConsole.test(msg.text())) {
+      violations?.push({ source: "console", text: msg.text(), url: msg.location().url });
+    }
+  });
+  watched.add(context);
+  context.on("close", () => watched.delete(context));
+  // A context the test closes itself is flushed first.
+  const close = context.close.bind(context);
+  context.close = async (options) => {
+    await flushContext(context);
+    return close(options);
+  };
+}
+
+// flushContext waits until every page of context has run a task queued
+// after the test's last step (violation events are queued tasks too) and
+// Playwright has received what the page sent before (bindings and console
+// messages arrive in order).
+async function flushContext(context: BrowserContext) {
+  for (const page of context.pages()) {
+    if (!page.isClosed()) {
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0))).catch(() => {});
+    }
+  }
+}
+
+// flushCSP flushes every watched context that is still open.
+export async function flushCSP() {
+  for (const context of watched) {
+    await flushContext(context);
+  }
 }
 
 // freshContext is a second browser or device: no cookies, and an
@@ -73,6 +117,27 @@ export async function session(context: BrowserContext): Promise<Cookie | undefin
   return (await context.cookies(issuer)).find((c) => c.name === sessionCookie);
 }
 
+// replay presents cookie, and nothing else, from a new browser and returns
+// the status of a request that needs a live session (GET /api/passkeys):
+// 200 while the session lives, 401 once its row is gone (PRD §5.3).
+export async function replay(browser: Browser, cookie: Cookie): Promise<number> {
+  const context = await browser.newContext({ baseURL: issuer, ignoreHTTPSErrors: true });
+  try {
+    await context.addCookies([cookie]);
+    return (await context.request.get("/api/passkeys")).status();
+  } finally {
+    await context.close();
+  }
+}
+
+// logLines returns the JSON lines iam has logged so far (slog on stderr,
+// written to serverLog by playwright.config.ts). The text after the last
+// newline may be a line iam is still writing, so it is left out.
+export function logLines(): Record<string, unknown>[] {
+  const lines = readFileSync(serverLog, "utf8").split("\n").slice(0, -1);
+  return lines.filter((line) => line.startsWith("{")).map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
 export const test = base.extend<{ admin: Credential; csp: Violation[] }>({
   // csp is this test's list of CSP violations, from every context it
   // opens; it must be empty when the test ends. A test that provokes a
@@ -82,7 +147,11 @@ export const test = base.extend<{ admin: Credential; csp: Violation[] }>({
       const list: Violation[] = [];
       violations = list;
       await use(list);
+      // Contexts still open (the test's own one is flushed by the context
+      // fixture before it closes).
+      await flushCSP();
       violations = undefined;
+      watched.clear(); // a context left open isn't the next test's
       expect(list, "CSP violations (PRD §6)").toEqual([]);
     },
     { auto: true },
@@ -95,6 +164,7 @@ export const test = base.extend<{ admin: Credential; csp: Violation[] }>({
     await watchCSP(context);
     await context.credentials.install();
     await use(context);
+    await flushContext(context);
   },
 
   // admin seeds this slot's admin passkey into the context. Teardown writes

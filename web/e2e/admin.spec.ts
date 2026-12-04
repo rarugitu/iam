@@ -1,8 +1,9 @@
-// Admin users (PRD §5.1, §5.2, §5.3, §5.7): create with link and QR,
-// enroll through it, edit the description, disable (sessions end, login
-// fails), re-enable, end sessions, re-enroll link, remove a passkey
+// Admin users (PRD §5.1, §5.2, §5.3, §5.7): create with link and QR (the
+// QR decodes to the link), enroll through it, edit the description, disable
+// (sessions end, login fails, no cookie), re-enable, end sessions, re-enroll
+// link, delete (the user's session and passkey stop working), remove a passkey
 // (not an active user's only one; the dialog says signed-in browsers stay
-// signed in), delete; non-admins are refused. Admin clients and roles (PRD §5.4,
+// signed in; the removed one no longer signs in); non-admins are refused. Admin clients and roles (PRD §5.4,
 // §5.6, §5.7): register a client with its URIs, create, rename and delete
 // roles, grant and revoke them on a user's page (tokens follow), delete
 // the client; the built-in iam is read-only. The admin signs in with this slot's
@@ -14,12 +15,14 @@ import {
   expect,
   freshContext,
   session,
+  sessionCookie,
   signIn,
   test,
   uniqueName,
   verified,
 } from "./fixtures";
-import type { BrowserContext, Page } from "@playwright/test";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
+import { decodeQRPath } from "./qr";
 
 // createUser creates a user in the admin UI and returns the enrollment
 // link it shows, after checking the panel and its QR code.
@@ -29,11 +32,20 @@ async function createUser(page: Page, username: string): Promise<string> {
   await page.getByLabel("New user's username").fill(username);
   await page.getByRole("button", { name: "Create user" }).click();
   await expect(page.getByRole("heading", { name: `Enrollment link for ${username}` })).toBeVisible();
-  await expect(page.getByRole("img", { name: `QR code of the enrollment link for ${username}` })).toBeVisible();
+  const qr = page.getByRole("img", { name: `QR code of the enrollment link for ${username}` });
+  await expect(qr).toBeVisible();
   await expect(page.getByRole("link", { name: username, exact: true })).toBeVisible();
   const link = await page.getByLabel("Link", { exact: true }).inputValue();
   expect(link).toMatch(/^https:\/\/localhost:8443\/enroll#[A-Za-z0-9_-]{43}$/);
+  expect(await qrText(qr), "the QR code carries the link").toBe(link);
   return link;
+}
+
+// qrText decodes the QR code an <svg> draws (src/pages/admin/Qr.tsx).
+async function qrText(svg: Locator): Promise<string> {
+  const viewBox = await svg.getAttribute("viewBox");
+  const d = await svg.locator("path").getAttribute("d");
+  return decodeQRPath(viewBox ?? "", d ?? "");
 }
 
 // enrollElsewhere registers the user's first passkey in a fresh browser,
@@ -52,6 +64,8 @@ async function openUser(page: Page, username: string) {
   await page.getByRole("link", { name: username, exact: true }).click();
   await expect(page.getByRole("heading", { name: username })).toBeVisible();
 }
+
+const passkeyRejected = "This passkey could not be verified. Use a passkey registered with iam.";
 
 function statusOf(page: Page) {
   return page.locator(".facts dd").first();
@@ -147,8 +161,11 @@ test("disable ends the user's session and blocks login; re-enable lets them back
 
   await userPage.goto("/passkeys");
   await expect(userPage).toHaveURL(/\/login$/);
+  // Without the dead cookie, the refused login must not set a new one.
+  await other.clearCookies({ name: sessionCookie });
   await userPage.getByRole("button", { name: "Sign in with a passkey" }).click();
   await expect(userPage.getByRole("alert")).toHaveText("This account is not active. Ask an administrator.");
+  expect(await session(other)).toBeUndefined();
 
   await page.getByRole("button", { name: "Re-enable user" }).click();
   await expect(statusOf(page)).toHaveText("Active");
@@ -174,13 +191,17 @@ test("a re-enroll link, then deleting the user", async ({ page, browser }) => {
   const username = uniqueName("adm-reenroll");
   const link = await createUser(page, username);
   const other = await freshContext(browser);
-  await enrollElsewhere(other, link, username);
-  await other.close();
+  const userPage = await enrollElsewhere(other, link, username);
 
   await openUser(page, username);
   await page.getByRole("button", { name: "Issue re-enroll link" }).click();
   await expect(page.getByRole("heading", { name: `Re-enroll link for ${username}` })).toBeVisible();
-  await expect(page.getByRole("img", { name: `QR code of the re-enroll link for ${username}` })).toBeVisible();
+  const qr = page.getByRole("img", { name: `QR code of the re-enroll link for ${username}` });
+  await expect(qr).toBeVisible();
+  const reenrollLink = await page.getByLabel("Link", { exact: true }).inputValue();
+  expect(reenrollLink).toMatch(/^https:\/\/localhost:8443\/enroll#[A-Za-z0-9_-]{43}$/);
+  expect(reenrollLink).not.toBe(link);
+  expect(await qrText(qr), "the QR code carries the link").toBe(reenrollLink);
 
   // An active user's only passkey can't be removed (PRD §5.1): the page
   // points to the re-enroll link instead.
@@ -192,6 +213,10 @@ test("a re-enroll link, then deleting the user", async ({ page, browser }) => {
   await expect(page.getByRole("status").first()).toHaveText(`${username}'s sessions ended.`);
   await expect(page.getByRole("heading", { name: `Re-enroll link for ${username}` })).toBeHidden();
 
+  // The user signs in again before the deletion.
+  await signIn(userPage);
+  expect((await userPage.request.get("/api/passkeys")).status()).toBe(200);
+
   page.once("dialog", (d) => d.dismiss());
   await page.getByRole("button", { name: "Delete user" }).click();
   await expect(page.getByRole("heading", { name: username })).toBeVisible();
@@ -201,6 +226,15 @@ test("a re-enroll link, then deleting the user", async ({ page, browser }) => {
   await expect(page.getByRole("heading", { name: "Users" })).toBeVisible();
   await expect(page.getByRole("status").first()).toHaveText(`${username} deleted.`);
   await expect(page.getByRole("link", { name: username, exact: true })).toBeHidden();
+
+  // The deleted user's session and passkey are gone with them (PRD §5.1).
+  expect((await userPage.request.get("/api/passkeys")).status()).toBe(401);
+  await other.clearCookies({ name: sessionCookie });
+  await userPage.goto("/login");
+  await userPage.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await expect(userPage.getByRole("alert")).toHaveText(passkeyRejected);
+  expect(await session(other)).toBeUndefined();
+  await other.close();
 });
 
 test("removing a passkey asks first and says signed-in browsers stay signed in", async ({ page, browser }) => {
@@ -260,6 +294,19 @@ test("removing a passkey asks first and says signed-in browsers stay signed in",
   // As the dialog says, the user's browser is still signed in.
   await userPage.goto("/passkeys");
   await expect(userPage.getByText(`Signed in as ${username}`)).toBeVisible();
+
+  // The removed passkey (the first in the list: the enrolled one) no
+  // longer signs in anywhere (PRD §5.2); the other one still does.
+  const holder = await freshContext(browser);
+  await holder.credentials.create(first!.rpId, first!);
+  const holderPage = await holder.newPage();
+  await holderPage.goto("/login");
+  await holderPage.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await expect(holderPage.getByRole("alert")).toHaveText(passkeyRejected);
+  expect(await session(holder)).toBeUndefined();
+  await holder.close();
+  await other.clearCookies();
+  await signIn(userPage);
   await other.close();
 });
 
