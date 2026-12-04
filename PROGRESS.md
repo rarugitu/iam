@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M5.R2 Honest witness check in the lost-key runbook (a52569d)
+- Done: `--emergency`'s anchor message (cmd/iam/keys.go) and runbook "Lost master key" step 3 + "Afterwards" now say a matching `last_hash` (and no witness entry after N) only shows nothing was removed from the end; a DB writer without the key can change entries 1..N and keep their hashes, so trust one only after comparing it with its witness line (seq, time, actor, action, target, client_ip, details).
+- Tests: new `TestRekeyHidesChangedContents` (internal/audit) documents the limit (anchor last_hash = entry 5's original hash after every entry's details got ' forged'); `TestKeysWrongMasterKey` asserts the four new phrases and fails against the old keys.go. No code behaviour change, no E2E.
+- Checks: go vet/test, web build (login 87.19 KB gz). Clean start: tree was clean, nothing reset.
+- Next: M5.R3 prune by a trustworthy time below a rekeyed anchor (`internal/audit/prune.go`, security package: negative test with an entry dated 2100 below the anchor).
+
 ### 2026-12-04 M5.R1 `--emergency` explains a missing anchor (92e2e15)
 - Done: when `keys rotate --emergency` appends no `audit.rekeyed`, `explainBroken` (cmd/iam/keys.go) runs a full `Log.Check` and, if broken, prints "audit log: verification fails at entry M (<reason>) … see \"Lost master key\" in docs/runbooks.md"; the silent case (newest entry verifies: a command ran under the new key first) gets its own line naming the daily `iam backup`. Nothing printed when the chain verifies (existing "second --emergency" assertion still holds).
 - Runbook "Lost master key": step 1 suspends `iam-backup`, step 4 resumes it; the no-anchor paragraph now lists the three cases correctly (only way back after a new-key command: restore a pre-loss backup and run step 3 first). Command refusals unchanged (BLOCKED.md M5-review item 3 pending).
