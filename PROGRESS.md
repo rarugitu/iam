@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M5.R4 Future-dated backups don't crowd out real copies (16614da)
+- Done: `pruneBackups` (cmd/iam/backup.go) now returns `(removed, future, err)`; names dated after the run's UTC date are neither counted toward `backupsKept` nor deleted, and are reported as stdout `kept future-dated backup <path> (not counted or deleted; check the node clock)` lines and `future=<names>` in `backup.written` details (after `removed=`). Runbook Backups section says to delete them by hand once the clock is right (they still use volume space).
+- Tests: new `TestBackupDirFutureDated` (13 × `iam-2099-01-DD.db` + 12 real, 3 runs → 14 real, 2099 files untouched); `TestBackupDirKeepsLiveAndNew` reworked (it used to expect future copies to be pruned). Two mutations each fail both tests.
+- Checks: go vet/test, web build (login 87.19 KB gz). No E2E (CLI only). Clean start: tree was clean, nothing reset.
+- Next: M5.R5 master-key fingerprint on witness lines (internal/audit + keys --emergency output + runbook; security package: negative tests that the fingerprint differs from/isn't the audit or sealing keys).
+
 ### 2026-12-04 M5.R3 Prune by a trustworthy time below a rekeyed anchor (7d87c2b)
 - Done: `pruneBatchTx` (internal/audit/prune.go) reads the anchor first; when it is an `audit.rekeyed` one whose own (verified) `time` is older than the cutoff, entries up to its `last_seq` count as old whatever their stored time (age = earlier of stored and anchor time). `anchor.at` holds the anchor entry's time. A young anchor changes nothing.
 - Test: `TestPruneAfterRekeyFutureTime` (entry 2 dated 2100 below the anchor: kept while the anchor is young, deleted a year after it, chain clean). Two mutations each caught. This resolves the M5.04 "far-future time stalls pruning" note listed for M5.99/R99's PR body.
