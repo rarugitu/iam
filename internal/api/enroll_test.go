@@ -300,9 +300,75 @@ func TestEnroll(t *testing.T) {
 	if w, _ := b.begin(token); w.Code != http.StatusNotFound || errorMessage(t, w) != msgInvalidLink {
 		t.Errorf("begin after use: %d %s", w.Code, w.Body)
 	}
-	if w := b.finish(token, k.Create(t, &resp.Options, testIssuer)); w.Code != http.StatusNotFound {
+	if w := b.finish(token, authntest.New(t, []byte(alice)).Create(t, &resp.Options, testIssuer)); w.Code != http.StatusNotFound {
 		t.Errorf("finish after use: %d %s", w.Code, w.Body)
 	}
+}
+
+// The same finish request sent again after it was stored (a lost response
+// the browser or a proxy resends) gets 409, not the used-up link's 404 or
+// the used-up ceremony's 400: the page tells the device to drop a passkey
+// refused with those (PRD §5.2, M4.R5), which would lock the user out.
+func TestEnrollFinishResent(t *testing.T) {
+	for _, kind := range []string{authn.LinkEnroll, authn.LinkReenroll} {
+		t.Run(kind, func(t *testing.T) {
+			e := newTestEnv(t)
+			sub, token := e.invite("alice")
+			if kind == authn.LinkReenroll {
+				e.browser().enroll(token, authntest.New(t, []byte(sub)))
+				token = e.issue(sub)
+			}
+			b := e.browser()
+			_, resp := b.begin(token)
+			if resp == nil {
+				t.Fatal("begin failed")
+			}
+			ceremony := b.cookies[authn.CeremonyCookieName]
+			cred := authntest.New(t, []byte(sub)).Create(t, &resp.Options, testIssuer)
+			if w := b.finish(token, cred); w.Code != http.StatusNoContent {
+				t.Fatalf("finish: %d %s", w.Code, w.Body)
+			}
+			before := e.count(`SELECT count(*) FROM audit_log`)
+
+			// Resent with the ceremony cookie the first one carried.
+			b.cookies[authn.CeremonyCookieName] = ceremony
+			wantStatus(t, b.finish(token, cred), http.StatusConflict, msgPasskeyExists)
+			// Or without it (another resend): still 409.
+			delete(b.cookies, authn.CeremonyCookieName)
+			wantStatus(t, b.finish(token, cred), http.StatusConflict, msgPasskeyExists)
+
+			if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, sub); n != 1 {
+				t.Errorf("alice has %d passkeys, want 1", n)
+			}
+			if !b.signedIn(sub) {
+				t.Error("the resend ended the session")
+			}
+			if n := e.count(`SELECT count(*) FROM audit_log`); n != before {
+				t.Errorf("resends wrote %d audit entries", n-before)
+			}
+		})
+	}
+}
+
+// Negative: with a live link but no ceremony, an unstored passkey (or a
+// response whose rawId can't be read) still gets 400, and with an unusable
+// link, 404.
+func TestEnrollFinishRefusedUnstored(t *testing.T) {
+	e := newTestEnv(t)
+	sub, token := e.invite("alice")
+	b := e.browser()
+	_, resp := b.begin(token)
+	if resp == nil {
+		t.Fatal("begin failed")
+	}
+	cred := authntest.New(t, []byte(sub)).Create(t, &resp.Options, testIssuer)
+	delete(b.cookies, authn.CeremonyCookieName)
+	wantStatus(t, b.finish(token, cred), http.StatusBadRequest, msgStartAgain)
+	for _, bad := range []string{`{"rawId":"!!"}`, `{"rawId":""}`, `[]`} {
+		wantStatus(t, b.finish(token, []byte(bad)), http.StatusBadRequest, msgStartAgain)
+		wantStatus(t, b.finish(strings.Repeat("A", 43), []byte(bad)), http.StatusNotFound, msgInvalidLink)
+	}
+	wantStatus(t, b.finish(strings.Repeat("A", 43), cred), http.StatusNotFound, msgInvalidLink)
 }
 
 // Re-enrollment replaces the user's passkeys and ends all their sessions,

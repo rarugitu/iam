@@ -108,7 +108,8 @@ type addPasskeyFinishRequest struct {
 // passkey against the ceremony bound to this browser, which must have been
 // started for this user, stores it and answers 201 {passkey} (PRD §5.2).
 // 400 when the ceremony is missing or expired or the passkey is rejected,
-// 409 for a passkey already registered or one too many.
+// 409 for a passkey already registered (even when its ceremony is used
+// up: refuseUnlessStored) or one too many.
 func (a *API) AddPasskeyFinish(w http.ResponseWriter, r *http.Request, by audit.Actor) {
 	var req addPasskeyFinishRequest
 	if !decodeJSON(w, r, &req) {
@@ -121,6 +122,10 @@ func (a *API) AddPasskeyFinish(w http.ResponseWriter, r *http.Request, by audit.
 		return
 	}
 	cred, err := a.ceremonies.FinishRegistration(w, r, u, req.Credential)
+	if errors.Is(err, authn.ErrNoCeremony) {
+		a.refuseUnlessStored(w, r, req.Credential, http.StatusBadRequest, msgStartAgain)
+		return
+	}
 	if err != nil {
 		a.selfError(w, r, err)
 		return

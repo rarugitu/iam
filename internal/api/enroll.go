@@ -85,8 +85,9 @@ func (a *API) EnrollBegin(w http.ResponseWriter, r *http.Request) {
 // cookie.
 //
 // 404 for an unusable link, 400 when the ceremony is missing or expired or
-// the passkey is rejected, 409 for a passkey already registered. On every
-// error the link stays usable.
+// the passkey is rejected, 409 for a passkey already registered, also in
+// place of the 404 or the missing-ceremony 400 (refuseUnlessStored). On
+// every error the link stays usable.
 func (a *API) EnrollFinish(w http.ResponseWriter, r *http.Request) {
 	var req enrollFinishRequest
 	if !decodeJSON(w, r, &req) {
@@ -95,7 +96,7 @@ func (a *API) EnrollFinish(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	l, err := a.lookupLink(ctx, req.Token)
 	if errors.Is(err, authn.ErrInvalidLink) {
-		writeError(w, http.StatusNotFound, msgInvalidLink)
+		a.refuseUnlessStored(w, r, req.Credential, http.StatusNotFound, msgInvalidLink)
 		return
 	}
 	if err != nil {
@@ -107,7 +108,7 @@ func (a *API) EnrollFinish(w http.ResponseWriter, r *http.Request) {
 	cred, err := a.ceremonies.FinishRegistration(w, r, &authn.User{Sub: l.UserSub, Username: l.Username}, req.Credential)
 	switch {
 	case errors.Is(err, authn.ErrNoCeremony):
-		writeError(w, http.StatusBadRequest, msgStartAgain)
+		a.refuseUnlessStored(w, r, req.Credential, http.StatusBadRequest, msgStartAgain)
 		return
 	case errors.Is(err, authn.ErrCeremonyFailed):
 		// Not audited: whoever holds the link isn't authenticated yet
@@ -149,6 +150,29 @@ func (a *API) EnrollFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, session.Cookie(id, now))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// refuseUnlessStored answers a finish request whose ceremony or link is
+// used up with status and msg, unless the passkey it carries is already
+// stored: then 409, as for any registered passkey. That is the same request
+// sent twice after the first was stored (a lost response the browser or a
+// proxy resends), and the page tells the device to drop a passkey refused
+// with 400 or 404 (PRD §5.2), which would lock its user out.
+func (a *API) refuseUnlessStored(w http.ResponseWriter, r *http.Request, credential json.RawMessage, status int, msg string) {
+	var stored bool
+	err := a.store.Read(r.Context(), func(tx *sql.Tx) error {
+		var err error
+		stored, err = authn.CredentialStored(r.Context(), tx, credential)
+		return err
+	})
+	switch {
+	case err != nil:
+		a.internalError(w, r, err)
+	case stored:
+		writeError(w, http.StatusConflict, msgPasskeyExists)
+	default:
+		writeError(w, status, msg)
+	}
 }
 
 func (a *API) lookupLink(ctx context.Context, token string) (authn.Link, error) {

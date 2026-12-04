@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { post } from "../api";
 import { useCeremony } from "../ceremony";
-import { createPasskey, passkeyError, type CreationOptionsJSON } from "../webauthn";
+import { passkeyError, registerPasskey, type CreationOptionsJSON } from "../webauthn";
 import { BusyButton } from "./BusyButton";
 import { Page } from "./Page";
 
@@ -53,8 +53,9 @@ export function SecondPasskey({ request }: { request: string }) {
     setBusy("add");
     setError("");
     try {
-      const credential = await createPasskey(ceremony.take() ?? (await ceremony.fresh()));
-      await post("/api/passkeys/finish", { credential });
+      await registerPasskey(ceremony.take() ?? (await ceremony.fresh()), (credential) =>
+        post("/api/passkeys/finish", { credential }),
+      );
     } catch (err) {
       setError(passkeyError(err));
       ceremony.begin().catch(() => {});

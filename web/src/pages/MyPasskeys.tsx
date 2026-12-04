@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { del, get, post, put } from "../api";
 import { useCeremony } from "../ceremony";
-import { createPasskey, passkeyError, type CreationOptionsJSON } from "../webauthn";
+import { passkeyError, registerPasskey, type CreationOptionsJSON } from "../webauthn";
 import { BusyButton } from "./BusyButton";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Page } from "./Page";
@@ -74,8 +74,9 @@ export function MyPasskeys() {
     setBusy("add");
     await change(async () => {
       try {
-        const credential = await createPasskey(ceremony.take() ?? (await ceremony.fresh()));
-        await post("/api/passkeys/finish", { credential });
+        await registerPasskey(ceremony.take() ?? (await ceremony.fresh()), (credential) =>
+          post("/api/passkeys/finish", { credential }),
+        );
         await load();
       } finally {
         ceremony.begin().catch(() => {});

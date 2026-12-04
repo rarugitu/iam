@@ -211,6 +211,33 @@ func TestAddPasskeyRefused(t *testing.T) {
 	}
 }
 
+// The same add request sent again after it was stored (a lost response
+// the browser or a proxy resends) finds its ceremony used up, but gets 409,
+// not 400: the page tells the device to drop a passkey refused with 400
+// (PRD §5.2, M4.R5). The negative, an unstored passkey with no ceremony,
+// is TestAddPasskeyRefused's "no ceremony".
+func TestAddPasskeyResent(t *testing.T) {
+	e := newTestEnv(t)
+	sub, _, b := e.enrolled("alice")
+	opts := b.addBegin()
+	ceremony := b.cookies[authn.CeremonyCookieName]
+	cred := authntest.New(t, []byte(sub)).Create(t, opts, testIssuer)
+	if w := b.addFinish(cred); w.Code != http.StatusCreated {
+		t.Fatalf("add finish: %d %s", w.Code, w.Body)
+	}
+	before := e.count(`SELECT count(*) FROM audit_log`)
+	b.cookies[authn.CeremonyCookieName] = ceremony
+	wantStatus(t, b.addFinish(cred), http.StatusConflict, msgPasskeyExists)
+	delete(b.cookies, authn.CeremonyCookieName)
+	wantStatus(t, b.addFinish(cred), http.StatusConflict, msgPasskeyExists)
+	if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, sub); n != 2 {
+		t.Errorf("alice has %d passkeys, want 2", n)
+	}
+	if n := e.count(`SELECT count(*) FROM audit_log`); n != before {
+		t.Errorf("resends wrote %d audit entries", n-before)
+	}
+}
+
 // PRD §5.1: at most 10 passkeys. begin refuses the 11th; so does finish
 // when one was added meanwhile.
 func TestAddPasskeyMax(t *testing.T) {

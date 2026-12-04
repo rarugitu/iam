@@ -31,9 +31,13 @@ function cancelled(): DOMException {
   return new DOMException("no credential", "NotAllowedError");
 }
 
+// The credential from navigator.credentials.create as JSON for the finish
+// endpoints; id is its credential ID, base64url.
+export type CreatedPasskey = { id: string } & Record<string, unknown>;
+
 // createPasskey runs navigator.credentials.create and returns the
-// credential as JSON for /api/enroll/finish.
-export async function createPasskey(opts: CreationOptionsJSON): Promise<unknown> {
+// credential as JSON for /api/enroll/finish or /api/passkeys/finish.
+async function createPasskey(opts: CreationOptionsJSON): Promise<CreatedPasskey> {
   const pk = opts.publicKey;
   const cred = await navigator.credentials.create({
     publicKey: {
@@ -59,6 +63,48 @@ export async function createPasskey(opts: CreationOptionsJSON): Promise<unknown>
       transports: res.getTransports(),
     },
   };
+}
+
+// registerPasskey creates a passkey with opts and hands it to finish, the
+// API call that stores it (PRD §5.2). The device keeps the passkey as soon
+// as it is made, so when the server refuses it (for instance its ceremony
+// was lost to a restart: ceremonies live in memory) the device would offer
+// a passkey iam doesn't know. Then it tells the device to drop it with
+// PublicKeyCredential.signalUnknownCredential, where the browser has it.
+// Only answers that mean nothing was stored count: 400 (ceremony missing
+// or expired, passkey rejected), 401 (signed out) and 404 (link
+// unusable). Never a 409, iam's answer for a passkey it has stored (also
+// to the same finish sent again after it was stored: the server checks
+// before refusing a used-up ceremony or link), a 5xx or a network error:
+// telling the device to drop a passkey iam does know would lock its user
+// out.
+export async function registerPasskey(
+  opts: CreationOptionsJSON,
+  finish: (credential: CreatedPasskey) => Promise<unknown>,
+): Promise<void> {
+  const credential = await createPasskey(opts);
+  try {
+    await finish(credential);
+  } catch (err) {
+    if (err instanceof ApiError && [400, 401, 404].includes(err.status)) {
+      forgetPasskey(opts.publicKey.rp.id ?? window.location.hostname, credential.id);
+    }
+    throw err;
+  }
+}
+
+// forgetPasskey signals that iam doesn't know credentialId, if the
+// browser supports it. Best-effort: the page's error message stands either
+// way.
+function forgetPasskey(rpId: string, credentialId: string) {
+  if (!("signalUnknownCredential" in PublicKeyCredential)) {
+    return;
+  }
+  try {
+    PublicKeyCredential.signalUnknownCredential({ rpId, credentialId }).catch(() => {});
+  } catch {
+    // not supported after all
+  }
 }
 
 // getPasskey runs navigator.credentials.get (usernameless: no

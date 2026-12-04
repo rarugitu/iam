@@ -3,6 +3,8 @@ package authn
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -110,6 +112,33 @@ func Enroll(ctx context.Context, tx *audit.Tx, clientIP string, now time.Time, t
 		return Link{}, err
 	}
 	return l, nil
+}
+
+// CredentialStored reports whether the credential in a registration
+// response (navigator.credentials.create as JSON) is already stored, for
+// any user. A response it can't read isn't. The finish handlers ask before
+// refusing a used-up ceremony or link: the same finish request sent twice
+// (a response lost after the commit, which the browser or a proxy resends)
+// finds both used up by the first, which stored the passkey. The page
+// tells the device to drop a passkey iam refused (PRD §5.2), so a stored
+// one must get ErrPasskeyRegistered's answer instead.
+func CredentialStored(ctx context.Context, tx *sql.Tx, response []byte) (bool, error) {
+	var r struct {
+		RawID string `json:"rawId"`
+	}
+	if json.Unmarshal(response, &r) != nil {
+		return false, nil
+	}
+	id, err := base64.RawURLEncoding.DecodeString(r.RawID)
+	if err != nil || len(id) == 0 {
+		return false, nil
+	}
+	var stored bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM passkeys WHERE credential_id = ?)`, id).Scan(&stored); err != nil {
+		return false, fmt.Errorf("authn: credential stored: %w", err)
+	}
+	return stored, nil
 }
 
 // storePasskey inserts a verified credential for sub and returns its row

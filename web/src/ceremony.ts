@@ -141,7 +141,7 @@ class Ceremony<T> {
 
 // useCeremony keeps one Ceremony for the page. The page calls begin to
 // prefetch (and again after every attempt), and passes
-// `take() ?? (await fresh())` to createPasskey.
+// `take() ?? (await fresh())` to registerPasskey.
 export function useCeremony<T>(fetchOptions: () => Promise<T>) {
   const [ceremony] = useState(() => new Ceremony(fetchOptions));
 
