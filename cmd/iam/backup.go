@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rarugitu/iam/internal/audit"
+	"github.com/rarugitu/iam/internal/keys"
 	"github.com/rarugitu/iam/internal/store"
 )
 
@@ -53,12 +54,19 @@ func backupCmd(ctx context.Context, cmd command, env env) error {
 	if err != nil {
 		return err
 	}
+	k, err := keys.New(cfg.masterKey)
+	if err != nil {
+		return err
+	}
 	s, err := store.Open(ctx, cfg.db)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	err = log.Write(ctx, s, func(tx *audit.Tx) error {
+	// Refuses before copying when the master key can't open the signing
+	// keys (PRD §5.5), so the daily backup fails loudly during a lost-key
+	// incident instead of writing entries under the new key.
+	err = checkedWrite(ctx, log, k, s, func(tx *audit.Tx) error {
 		return tx.Record(ctx, cliActor, "backup.started", "", "file="+target)
 	})
 	if err != nil {

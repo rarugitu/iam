@@ -172,7 +172,7 @@ kubectl -n iam logs job/iam-backup-manual      # "backup written to /backup/iam-
 kubectl -n iam delete job iam-backup-manual
 ```
 
-Check that backups run: `kubectl -n iam get cronjob iam-backup` (LAST SCHEDULE) and `kubectl -n iam get jobs`.
+Check that backups run: `kubectl -n iam get cronjob iam-backup` (LAST SCHEDULE) and `kubectl -n iam get jobs`. A job that fails with "signing keys can't be decrypted with this master key" made no copy and wrote no audit entry: the master key in Secret `iam-master-key` doesn't open the stored signing keys, see [Lost master key](#lost-master-key).
 
 To copy a backup to your machine, use a helper pod that mounts the backup claim read-only. The StatefulSet attaches both of its claims to `iam-0`'s node, so the helper must run there too (pod affinity). It needs a shell and `tar` for `kubectl cp`, so it uses Alpine, pinned by digest:
 
@@ -361,13 +361,13 @@ Sessions and passkeys survive: they are in the database. Sign-ins and authorizat
 
 ## Lost master key
 
-Use this when the master key is lost, or when it leaked: anyone holding it can open the signing keys and forge audit entries (§5.8, §6). If the key is lost, iam refuses to start: the pod restarts again and again, and its log says "signing keys can't be decrypted with this master key; if the master key was lost or replaced, run `iam keys rotate --emergency`; …". If the Secret itself is gone, the pod stays in `ContainerCreating`.
+Use this when the master key is lost, or when it leaked: anyone holding it can open the signing keys and forge audit entries (§5.8, §6). If the key is lost, iam refuses to start: the pod restarts again and again, and its log says "signing keys can't be decrypted with this master key; if the master key was lost or replaced, run `iam keys rotate --emergency`; …". `iam backup`, `iam admin create` and `iam admin reenroll` refuse with the same message and write nothing (§5.5), so the daily backup job fails too until step 3 has run: a failing `iam-backup` job with this message is another sign of a lost key, not a separate problem. If the Secret itself is gone, the pod stays in `ContainerCreating`.
 
 **Only when you lost or replaced the key yourself.** If iam refuses to start with that message although nobody changed Secret `iam-master-key`, someone changed the database: treat it as an incident and [restore](#restore) a backup that opens with the current key; don't follow this procedure. From the database alone, iam can't tell a replaced key from stored signing keys and audit entries that were all changed, so `--emergency` would mark such a changed audit log as re-keyed; only the fingerprint check in step 3 would then show that the key wasn't replaced.
 
 What is lost (§8): the signing keys, so tokens in flight stop verifying, and verification of the audit entries written so far. Users, passkeys, sessions, clients and roles are not encrypted, and they stay. Entries written after the rotation verify as before (§5.8).
 
-1. Stop iam, and suspend the backup CronJob. A server still running with the old key couldn't open keys sealed with the new one, and a backup run with the new key before step 3 would write audit entries that keep step 3 from appending its `audit.rekeyed` entry:
+1. Stop iam, and suspend the backup CronJob. A server still running with the old key couldn't open keys sealed with the new one, and backup runs with the new key fail until step 3 has run, so suspending the job keeps them from piling up as failed jobs:
 
    ```bash
    kubectl -n iam scale sts/iam --replicas=0
@@ -385,7 +385,7 @@ What is lost (§8): the signing keys, so tokens in flight stop verifying, and ve
    kubectl -n iam create secret generic iam-master-key --from-file=master-key=master.key
    ```
 
-3. Run `iam keys rotate --emergency` once, in a pod with iam's image, the database and the new key, before any other iam command runs with the new key. The command deletes every signing key and creates one that signs at once. When the stored signing keys don't open with the new key and no audit entry verifies under it, it first appends an `audit.rekeyed` entry naming the last entry written under the old key, and verification starts there:
+3. Run `iam keys rotate --emergency` once, in a pod with iam's image, the database and the new key. It is the only iam command that runs while the stored signing keys don't open with the master key. The command deletes every signing key and creates one that signs at once. When the stored signing keys don't open with the new key and no audit entry verifies under it, it first appends an `audit.rekeyed` entry naming the last entry written under the old key, and verification starts there:
 
    ```bash
    IMAGE=$(kubectl -n iam get sts iam -o jsonpath='{.spec.template.spec.containers[0].image}')
@@ -439,7 +439,7 @@ What is lost (§8): the signing keys, so tokens in flight stop verifying, and ve
    Passing both checks shows that the key was really replaced and that nothing was removed from the end of the log. It doesn't show that entries 1 to N are unchanged: someone who can write the database but lacks the master key can change the contents of every entry and keep their stored hashes. So trust one of those entries only after comparing it with its witness line (same `seq`, `time`, `actor`, `action`, `target`, `client_ip` and `details`). When an entry matters, for example in an investigation, read it from the witness copy, not from the database or the Audit log page.
 
    If no `audit.rekeyed` entry was appended, the log says why, and then "audit log: verification fails at entry M (<reason>); the Audit log page keeps reporting it and pruning stays skipped". The Audit log page keeps reporting the failure at entry M, and the daily pruning stays skipped, until the log verifies again. Keep the cluster log pipeline's witness copy as the record. The cases:
-   - "the newest entry verifies under this master key, so no audit.rekeyed entry appended, but an older one doesn't": some iam command wrote entries with the new key before this step (a backup run, `iam admin create`, `iam admin reenroll`; their entries say `actor=cli`), so the newest entries verify, or the log was changed outside iam. iam can't tell where the old key's entries end, so it appends nothing. If such a command ran, the only way back to a verifying log is to [restore](#restore) a backup made before the key was lost and run step 3 on it first, which loses every change since that backup. If no such command ran, treat it as an incident.
+   - "the newest entry verifies under this master key, so no audit.rekeyed entry appended, but an older one doesn't": entries were written with the new key before this step, so the newest entries verify, or the log was changed outside iam. iam commands refuse to write while the stored signing keys don't open (§5.5), so they write under a new key only when no signing key was stored yet: the key was replaced before iam first started (after `iam admin create`, say). iam can't tell where the old key's entries end, so it appends nothing. In that case the only way back to a verifying log is to [restore](#restore) a backup made before the key was replaced and run step 3 on it first, which loses every change since that backup. Otherwise, treat it as an incident.
    - "the newest entry doesn't verify under this master key but entry N does": entry N verifies under the new key but a newer one doesn't, so the log was changed outside iam after entry N: treat it as an incident.
    - "no entry verifies under this master key, but the signing keys open with it": the master key wasn't replaced and every audit entry was changed: treat it as an incident.
 

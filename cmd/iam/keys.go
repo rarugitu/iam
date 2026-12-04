@@ -110,9 +110,11 @@ func keysRotate(ctx context.Context, cmd command, env env) error {
 // explainBroken runs a full verification of the audit log after an
 // emergency rotation that appended no audit.rekeyed anchor, and when it
 // fails names the first failing entry on stderr. Rekey stays silent when
-// the newest entry verifies, so that case gets its own explanation: it
-// is what a command run under the new master key before --emergency
-// leaves (PRD §5.8, §8).
+// the newest entry verifies, so that case gets its own explanation. The
+// CLI writers refuse while the signing keys don't open (PRD §5.5, M5.R6),
+// so through iam it happens only when the key was replaced while no
+// signing key was stored yet, which leaves the commands nothing to check
+// (PRD §5.8, §8).
 func explainBroken(ctx context.Context, env env, log *audit.Log, s *store.Store, rk audit.Rekeying) error {
 	st, err := log.Check(ctx, s)
 	if err != nil || st.Broken == nil {
@@ -120,8 +122,8 @@ func explainBroken(ctx context.Context, env env, log *audit.Log, s *store.Store,
 	}
 	if rk == (audit.Rekeying{}) {
 		fmt.Fprintf(env.stderr, "audit log: the newest entry verifies under this master key, so no %s entry appended, "+
-			"but an older one doesn't: either a command (such as the daily iam backup) wrote entries under this master key "+
-			"before this rotation, or the log was changed outside iam\n", audit.ActionRekeyed)
+			"but an older one doesn't: either the master key was replaced before iam stored a signing key, "+
+			"so the commands run since then wrote entries under it, or the log was changed outside iam\n", audit.ActionRekeyed)
 	}
 	fmt.Fprintf(env.stderr, "audit log: verification fails at entry %d (%s); the Audit log page keeps reporting it "+
 		"and pruning stays skipped: see \"Lost master key\" in docs/runbooks.md\n", st.Broken.Seq, st.Broken.Reason)

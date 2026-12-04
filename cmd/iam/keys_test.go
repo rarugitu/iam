@@ -246,25 +246,116 @@ func TestKeysWrongMasterKey(t *testing.T) {
 	}
 }
 
-// A command run under a new master key before --emergency (the daily
-// backup while the server crash-loops) leaves a newest entry that
-// verifies, so no anchor is appended; --emergency must still say that the
-// chain doesn't verify, name the entry and point at the runbook (M5.R1;
-// PRD §5.8, §8).
-func TestKeysEmergencyAfterCommandUnderNewKey(t *testing.T) {
+// useNewKey points the env's master-key file at a new key and returns it.
+func (e *cliEnv) useNewKey() []byte {
+	e.t.Helper()
+	newKey := bytes.Repeat([]byte{7}, 32)
+	keyFile := filepath.Join(e.t.TempDir(), "master.key")
+	if err := os.WriteFile(keyFile, []byte(base64.StdEncoding.EncodeToString(newKey)+"\n"), 0o600); err != nil {
+		e.t.Fatal(err)
+	}
+	e.vars[envMasterKeyFile] = keyFile
+	return newKey
+}
+
+// head returns the newest audit entry's seq and stored hash.
+func (e *cliEnv) head() (int64, []byte) {
+	e.t.Helper()
+	var seq int64
+	var hash []byte
+	e.query([]any{&seq, &hash}, `SELECT seq, hash FROM audit_log ORDER BY seq DESC LIMIT 1`)
+	return seq, hash
+}
+
+// The CLI writers refuse, like iam serve, when the master key can't open
+// the stored signing keys, and write no audit entry, so the newest entry
+// is still the old key's when --emergency runs and the anchor goes on it
+// (M5.R6; PRD §5.5, §5.8, §8).
+func TestCLIWritersRefuseUndecryptableKeys(t *testing.T) {
 	e := newCLIEnv(t)
 	e.token(e.run("admin", "create", "alice"))
 	e.rotated(e.run("keys", "rotate"))
+	seq, hash := e.head()
+	kids := e.kids()
 
-	newKey := bytes.Repeat([]byte{7}, 32)
-	keyFile := filepath.Join(t.TempDir(), "master.key")
-	if err := os.WriteFile(keyFile, []byte(base64.StdEncoding.EncodeToString(newKey)+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+	newKey := e.useNewKey()
+	backupDir := t.TempDir()
+	backupFile := filepath.Join(t.TempDir(), "copy.db")
+	for _, args := range [][]string{
+		{"backup", backupDir},
+		{"backup", backupFile},
+		{"admin", "reenroll", "alice"},
+		{"admin", "create", "bob"},
+	} {
+		r := e.run(args...)
+		if r.code != exitError || r.stdout != "" ||
+			!strings.Contains(r.stderr, "signing keys can't be decrypted with this master key") ||
+			!strings.Contains(r.stderr, "run `iam keys rotate --emergency`") {
+			t.Fatalf("%v under a new master key: exit %d, stdout %q, stderr %q; want a refusal naming --emergency", args, r.code, r.stdout, r.stderr)
+		}
+		if strings.Contains(r.stderr, `"msg":"audit"`) {
+			t.Fatalf("%v witnessed an audit entry: %q", args, r.stderr)
+		}
+		if strings.Contains(r.stderr, base64.StdEncoding.EncodeToString(newKey)) {
+			t.Fatal("master key in the output")
+		}
+		if gotSeq, gotHash := e.head(); gotSeq != seq || !bytes.Equal(gotHash, hash) {
+			t.Fatalf("%v moved the audit head to %d, want %d unchanged", args, gotSeq, seq)
+		}
 	}
-	e.vars[envMasterKeyFile] = keyFile
-	if r := e.run("backup", filepath.Join(t.TempDir(), "copy.db")); r.code != exitOK {
-		t.Fatalf("backup under the new key: exit %d, stderr %q", r.code, r.stderr)
+	if ents, err := os.ReadDir(backupDir); err != nil || len(ents) != 0 {
+		t.Fatalf("backup dir after the refusal: %v, %v; want empty", ents, err)
 	}
+	if _, err := os.Stat(backupFile); !os.IsNotExist(err) {
+		t.Fatalf("backup file after the refusal: %v; want none", err)
+	}
+	if got := e.kids(); !slices.Equal(got, kids) {
+		t.Fatalf("refusals changed the keys: %v, want %v", got, kids)
+	}
+	var bobs int
+	if e.query([]any{&bobs}, `SELECT count(*) FROM users WHERE username = 'bob'`); bobs != 0 {
+		t.Fatalf("admin create bob under a new master key left %d users", bobs)
+	}
+
+	// --emergency itself still runs and anchors on the old key's head.
+	r := e.run("keys", "rotate", "--emergency")
+	e.rotated(r)
+	if want := fmt.Sprintf("appended audit.rekeyed: entries up to %d were written under a replaced master key", seq); !strings.Contains(r.stderr, want) {
+		t.Fatalf("stderr %q, want %q", r.stderr, want)
+	}
+	e.key = newKey
+	s, l := e.open()
+	st, err := l.Check(t.Context(), s)
+	s.Close()
+	if err != nil || st.Broken != nil || st.Rekeyed != seq || st.First != seq+1 {
+		t.Fatalf("Check under the new key = %+v (%v), %v; want verified from the anchor after %d", st, st.Broken, err, seq)
+	}
+	// Afterwards the writers run again under the new key.
+	e.token(e.run("admin", "reenroll", "alice"))
+	if r := e.run("backup", backupDir); r.code != exitOK {
+		t.Fatalf("backup after --emergency: exit %d, stderr %q", r.code, r.stderr)
+	}
+	s, l = e.open()
+	defer s.Close()
+	if st, err := l.Check(t.Context(), s); err != nil || st.Broken != nil || st.Rekeyed != seq {
+		t.Fatalf("Check after the writers ran = %+v (%v), %v; want verified", st, st.Broken, err)
+	}
+}
+
+// With no signing key stored yet (iam serve never ran), there is nothing
+// for the check to open, so commands run under a replaced master key and
+// their entries verify; --emergency then appends no anchor but must still
+// say the chain doesn't verify, name the entry and point at the runbook
+// (M5.R1, M5.R6; PRD §5.8, §8).
+func TestKeysEmergencyAfterCommandUnderNewKey(t *testing.T) {
+	e := newCLIEnv(t)
+	e.token(e.run("admin", "create", "alice"))
+	if got := e.kids(); len(got) != 0 {
+		t.Fatalf("signing keys %v before any serve or rotate", got)
+	}
+
+	newKey := e.useNewKey()
+	e.token(e.run("admin", "create", "bob"))
 
 	r := e.run("keys", "rotate", "--emergency")
 	e.rotated(r)
@@ -273,13 +364,16 @@ func TestKeysEmergencyAfterCommandUnderNewKey(t *testing.T) {
 	}
 	for _, want := range []string{
 		"the newest entry verifies under this master key, so no audit.rekeyed entry appended, but an older one doesn't",
-		"such as the daily iam backup",
+		"the master key was replaced before iam stored a signing key",
 		"verification fails at entry 1 (hash does not match the entry)",
 		`see "Lost master key" in docs/runbooks.md`,
 	} {
 		if !strings.Contains(r.stderr, want) {
 			t.Fatalf("stderr %q, want %q", r.stderr, want)
 		}
+	}
+	if strings.Contains(r.stderr, "daily iam backup") {
+		t.Fatalf("stderr %q still names the backup, which now refuses", r.stderr)
 	}
 	e.key = newKey
 	s, l := e.open()
