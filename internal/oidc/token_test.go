@@ -269,8 +269,8 @@ func TestTokenExchange(t *testing.T) {
 			jtis[jti] = true
 
 			// The access token is never taken for an ID token.
-			if sub, err := e.op.verifyIDToken(t.Context(), resp.IDToken); err != nil || sub != c.sub {
-				t.Errorf("verifyIDToken(ID token) = %q, %v", sub, err)
+			if h, err := e.op.verifyIDToken(t.Context(), resp.IDToken); err != nil || h.Sub != c.sub || h.ClientID != aud || !slices.Equal(h.Audience, []string{aud}) {
+				t.Errorf("verifyIDToken(ID token) = %+v, %v", h, err)
 			}
 			if _, err := e.op.verifyIDToken(t.Context(), resp.AccessToken); err == nil {
 				t.Error("verifyIDToken accepted an access token")

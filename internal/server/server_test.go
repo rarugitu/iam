@@ -67,11 +67,11 @@ func testRoutes(t *testing.T, s *store.Store) http.Handler {
 	if err := log.Write(t.Context(), s, func(tx *audit.Tx) error { return k.Maintain(t.Context(), tx, time.Now()) }); err != nil {
 		t.Fatal(err)
 	}
-	op, err := oidc.New("https://iam.example.com", s, k, logger, time.Now)
+	op, err := oidc.New("https://iam.example.com", s, k, log, logger, time.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return routes(s, k, logger, api.New("https://iam.example.com", s, log, c, logger, time.Now, op.Resume), op, testDist)
+	return routes(s, k, logger, api.New("https://iam.example.com", s, log, c, logger, time.Now, op.Resume, op.PostLogoutRedirect), op, testDist)
 }
 
 func testHandler(t *testing.T) http.Handler {
@@ -180,6 +180,7 @@ func TestPasskeyRoutes(t *testing.T) {
 		"/api/enroll/finish": http.StatusUnsupportedMediaType,
 		"/api/login/begin":   http.StatusOK,
 		"/api/login/finish":  http.StatusUnsupportedMediaType,
+		"/api/logout":        http.StatusUnsupportedMediaType,
 	} {
 		t.Run(path, func(t *testing.T) {
 			w := do(h, "POST", "https://example.com"+path, map[string]string{"Sec-Fetch-Site": "same-origin"})
@@ -377,6 +378,26 @@ func TestTokenRoute(t *testing.T) {
 // a missing token with an RFC 6750 challenge; the preflight a browser
 // sends for the Authorization header is answered; other methods never
 // reach the SPA's HTML.
+// RP-initiated logout (PRD §5.3) is a bare redirect, without CORS, and
+// reachable cross-site (it only ends a session for a matching hint).
+func TestLogoutRoute(t *testing.T) {
+	h := testHandler(t)
+	cross := map[string]string{"Origin": "https://app.example.com", "Sec-Fetch-Site": "cross-site"}
+	// A POST without the session cookie is repeated as a GET (Lax cookie).
+	for method, want := range map[string]struct {
+		status int
+		loc    string
+	}{"GET": {http.StatusFound, "/signed-out"}, "POST": {http.StatusSeeOther, "/logout"}} {
+		w := do(h, method, "/logout?client_id=app", cross)
+		if w.Code != want.status || w.Header().Get("Location") != want.loc || w.Body.Len() != 0 {
+			t.Errorf("%s /logout: %d %q %q", method, w.Code, w.Header().Get("Location"), w.Body)
+		}
+		if got := w.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Errorf("%s /logout has CORS %q", method, got)
+		}
+	}
+}
+
 func TestUserInfoRoute(t *testing.T) {
 	h := testHandler(t)
 	cross := map[string]string{"Origin": "https://app.example.com", "Sec-Fetch-Site": "cross-site"}

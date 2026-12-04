@@ -69,7 +69,15 @@ func TestSPA(t *testing.T) {
 		{"HEAD", "/authorize", 405, "", "text/plain", ""},
 		{"GET", "/jwks.json", 200, "public, max-age=3600", "application/json", ""},
 		{"POST", "/jwks.json", 405, "", "text/plain", ""},
-		{"GET", "/logout", 404, "", "text/plain", ""},
+		// /logout without a session goes to the signed-out page (PRD §5.3).
+		{"GET", "/logout", 302, "no-store", "", ""},
+		{"POST", "/logout", 303, "no-store", "", ""},
+		{"HEAD", "/logout", 405, "", "text/plain", ""},
+		{"PUT", "/logout", 405, "", "text/plain", ""},
+		{"GET", "/logout/x", 200, "no-cache", "text/html", testIndex},
+		// The logout pages are client routes (PRD §5.7).
+		{"GET", "/sign-out", 200, "no-cache", "text/html", testIndex},
+		{"GET", "/signed-out", 200, "no-cache", "text/html", testIndex},
 		{"GET", "/.well-known/openid-configuration", 200, "", "application/json", ""},
 		{"POST", "/.well-known/openid-configuration", 405, "", "text/plain", ""},
 		{"GET", "/.well-known/nope", 404, "", "text/plain", ""},

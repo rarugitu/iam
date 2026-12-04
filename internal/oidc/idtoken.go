@@ -14,22 +14,29 @@ import (
 
 var errBadIDToken = errors.New("oidc: ID token not issued by iam")
 
+// idTokenHint is what a verified id_token_hint tells iam.
+type idTokenHint struct {
+	Sub      string
+	Audience []string
+	ClientID string // its aud when that is exactly one client; "" otherwise
+}
+
 // verifyIDToken checks that token is an ID token iam signed and returns its
-// sub (id_token_hint, PRD §5.3, §5.4): RS256 with the key its kid names,
-// among the keys published now, and iss = the issuer. Access tokens (typ
-// at+jwt) are refused. Expiry is not checked: an expired hint is accepted
-// when its signature verifies.
-func (o *OIDC) verifyIDToken(ctx context.Context, token string) (string, error) {
+// sub and client (id_token_hint, PRD §5.3, §5.4): RS256 with the key its
+// kid names, among the keys published now, and iss = the issuer. Access
+// tokens (typ at+jwt) are refused. Expiry is not checked: an expired hint
+// is accepted when its signature verifies.
+func (o *OIDC) verifyIDToken(ctx context.Context, token string) (idTokenHint, error) {
 	tok, err := jwt.ParseSigned(token, []jose.SignatureAlgorithm{jose.RS256})
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", errBadIDToken, err)
+		return idTokenHint{}, fmt.Errorf("%w: %w", errBadIDToken, err)
 	}
 	if len(tok.Headers) != 1 {
-		return "", errBadIDToken
+		return idTokenHint{}, errBadIDToken
 	}
 	h := tok.Headers[0]
 	if typ, _ := h.ExtraHeaders[jose.HeaderType].(string); typ == "at+jwt" {
-		return "", fmt.Errorf("%w: an access token", errBadIDToken)
+		return idTokenHint{}, fmt.Errorf("%w: an access token", errBadIDToken)
 	}
 	var infos []keys.Info
 	err = o.store.Read(ctx, func(tx *sql.Tx) error {
@@ -38,7 +45,7 @@ func (o *OIDC) verifyIDToken(ctx context.Context, token string) (string, error) 
 		return err
 	})
 	if err != nil {
-		return "", err
+		return idTokenHint{}, err
 	}
 	for _, k := range infos {
 		if k.Kid != h.KeyID {
@@ -46,12 +53,16 @@ func (o *OIDC) verifyIDToken(ctx context.Context, token string) (string, error) 
 		}
 		var claims jwt.Claims
 		if err := tok.Claims(k.Public, &claims); err != nil {
-			return "", fmt.Errorf("%w: %w", errBadIDToken, err)
+			return idTokenHint{}, fmt.Errorf("%w: %w", errBadIDToken, err)
 		}
 		if claims.Issuer != o.issuer || claims.Subject == "" {
-			return "", fmt.Errorf("%w: wrong iss or no sub", errBadIDToken)
+			return idTokenHint{}, fmt.Errorf("%w: wrong iss or no sub", errBadIDToken)
 		}
-		return claims.Subject, nil
+		hint := idTokenHint{Sub: claims.Subject, Audience: claims.Audience}
+		if len(claims.Audience) == 1 {
+			hint.ClientID = claims.Audience[0]
+		}
+		return hint, nil
 	}
-	return "", fmt.Errorf("%w: unknown kid", errBadIDToken)
+	return idTokenHint{}, fmt.Errorf("%w: unknown kid", errBadIDToken)
 }

@@ -88,11 +88,11 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	stopKeys := maintainKeys(ctx, cfg.Keys, cfg.Audit, cfg.Store, keys.MaintainInterval, time.Now, cfg.Logger)
 	defer stopKeys()
-	op, err := oidc.New(cfg.Issuer, cfg.Store, cfg.Keys, cfg.Logger, time.Now)
+	op, err := oidc.New(cfg.Issuer, cfg.Store, cfg.Keys, cfg.Audit, cfg.Logger, time.Now)
 	if err != nil {
 		return err
 	}
-	ui := api.New(cfg.Issuer, cfg.Store, cfg.Audit, ceremonies, cfg.Logger, time.Now, op.Resume)
+	ui := api.New(cfg.Issuer, cfg.Store, cfg.Audit, ceremonies, cfg.Logger, time.Now, op.Resume, op.PostLogoutRedirect)
 	dist, err := fs.Sub(web.Dist, "dist")
 	if err != nil {
 		return fmt.Errorf("server: %w", err)
@@ -165,6 +165,11 @@ func routes(s *store.Store, k *keys.Keys, logger *slog.Logger, ui *api.API, op *
 	mux.Handle("GET /userinfo", cors(op.UserInfo))
 	mux.Handle("POST /userinfo", cors(op.UserInfo))
 	mux.Handle("OPTIONS /userinfo", cors(userinfoPreflight))
+	// RP-initiated logout (PRD §5.3): not CORS, not CrossOriginProtection;
+	// it ends a session at once only for a matching id_token_hint and
+	// otherwise sends the user to the confirmation page.
+	mux.HandleFunc("GET /logout", op.Logout)
+	mux.HandleFunc("POST /logout", op.Logout)
 
 	apiMux := http.NewServeMux()
 	// Enrollment and re-enroll links (PRD §5.2).
@@ -173,6 +178,8 @@ func routes(s *store.Store, k *keys.Keys, logger *slog.Logger, ui *api.API, op *
 	// Usernameless passkey login (PRD §5.2, §5.3).
 	apiMux.HandleFunc("POST /api/login/begin", ui.LoginBegin)
 	apiMux.HandleFunc("POST /api/login/finish", ui.LoginFinish)
+	// The logout confirmation page's "Sign out" (PRD §5.3, §5.7).
+	apiMux.HandleFunc("POST /api/logout", ui.Logout)
 	// Admin API (PRD §5.6, §5.7): every handler is an api.AdminHandler, so
 	// it can only be registered through ui.Admin, which checks admin on
 	// iam on every request.

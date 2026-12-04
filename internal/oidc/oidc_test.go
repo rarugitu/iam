@@ -50,7 +50,7 @@ func newEnv(t testing.TB) *env {
 	if e.k, err = keys.New(make([]byte, 32)); err != nil {
 		t.Fatal(err)
 	}
-	if e.op, err = New(issuer, e.s, e.k, logger, func() time.Time { return e.now }); err != nil {
+	if e.op, err = New(issuer, e.s, e.k, e.log, logger, func() time.Time { return e.now }); err != nil {
 		t.Fatal(err)
 	}
 	e.maintain()

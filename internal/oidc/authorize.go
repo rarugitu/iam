@@ -255,18 +255,18 @@ func (o *OIDC) parseAuthRequest(r *http.Request, params url.Values) (authRequest
 		// A hint iam can't verify counts as missing, as for /logout (PRD
 		// §5.3): it is a hint, not a credential, and apps check sub
 		// themselves.
-		sub, err := o.verifyIDToken(r.Context(), hint)
+		h, err := o.verifyIDToken(r.Context(), hint)
 		if err != nil {
 			o.logger.Info("authorize: id_token_hint ignored", "err", err)
 		}
-		req.HintSub = sub
+		req.HintSub = h.Sub
 	}
 	return req, nil
 }
 
 // authorizeParams returns the request's parameters: the query for GET, the
-// form body for POST (OIDC Core §3.1.2.1). It reports false when they
-// can't be read.
+// form body for POST (OIDC Core §3.1.2.1; /logout too, RP-Initiated Logout
+// §2). It reports false when they can't be read.
 func authorizeParams(r *http.Request) (url.Values, bool) {
 	if r.Method == http.MethodPost {
 		if err := r.ParseForm(); err != nil {
