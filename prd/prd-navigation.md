@@ -98,7 +98,7 @@ Gaps:
 - **Security:** hiding "Admin" is cosmetic. The server still checks the admin role on every admin request (PRD §5.6).
 
 ### 5.3 `GET /api/me`
-- It answers only for a live session. It is registered like the My passkeys handlers, through the signed-in check.
+- It answers only for a live session, using the same signed-in check as the My passkeys handlers.
 - `200` returns `{"username": "<username>", "admin": <bool>, "session_ends_at": <unix seconds>}`. There are no other fields.
   - `admin` means the role `admin` on client `iam`, using the same check as the admin API.
   - `session_ends_at` is this session's absolute end: its creation time plus 7 days (PRD §5.3). It describes only the caller's own session.

@@ -69,19 +69,26 @@ func (a *API) Admin(h AdminHandler) http.HandlerFunc {
 // request counts as activity, PRD §5.3). Otherwise it answers 401, clearing
 // a dead cookie, or 500, and returns false.
 func (a *API) signedIn(w http.ResponseWriter, r *http.Request) (string, bool) {
+	sess, ok := a.liveSession(w, r)
+	return sess.UserSub, ok
+}
+
+// liveSession is signedIn returning the whole session, for handlers that
+// describe it (Me, NAV §5.3).
+func (a *API) liveSession(w http.ResponseWriter, r *http.Request) (session.Session, bool) {
 	sess, err := session.Get(r.Context(), a.store, a.now(), r)
 	if errors.Is(err, session.ErrNoSession) {
 		if _, err := r.Cookie(session.CookieName); err == nil {
 			http.SetCookie(w, session.ClearCookie())
 		}
 		writeError(w, http.StatusUnauthorized, msgSignIn)
-		return "", false
+		return session.Session{}, false
 	}
 	if err != nil {
 		a.internalError(w, r, err)
-		return "", false
+		return session.Session{}, false
 	}
-	return sess.UserSub, true
+	return sess, true
 }
 
 // adminError maps an error from rbac, authn or session to a response.
