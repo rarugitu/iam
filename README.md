@@ -3,10 +3,11 @@
 A small, passkey-only OAuth2 / OpenID Connect provider for first-party apps. Users sign in only with passkeys: no passwords, no email, no public signup. It is one static Go binary that embeds its React UI and keeps all state in one SQLite file.
 
 - **For apps:** the authorization code flow with PKCE (S256), public clients, RS256-signed ID and access tokens (10 min) carrying a per-client `roles` claim, discovery, JWKS, userinfo, `prompt=none` silent renewal and RP-initiated logout. No refresh tokens, client secrets or consent screen.
+- **For users:** open iam's address to manage your passkeys (add, rename, remove) and sign out of iam. The signed-in pages share a top bar (My passkeys, Admin for admins, Sign out). Every page works on a phone from 320 px wide and follows the system's light or dark theme.
 - **For admins:** a web UI to invite users (enrollment link and QR), manage clients, redirect URIs, roles and assignments, and read the hash-chained audit log. A CLI for the first admin, recovery, backups and key rotation.
 - **For operators:** a Helm chart running a single replica with SQLite on a PVC, TLS terminated by iam with a cert-manager certificate behind Traefik TLS passthrough, and a daily backup CronJob.
 
-The specification, and the source of truth, is [prd/prd-iam.md](prd/prd-iam.md).
+The specification, and the source of truth, is [prd/prd-iam.md](prd/prd-iam.md), with [prd/prd-navigation.md](prd/prd-navigation.md) for the navigation and phone layouts added in v0.2.0.
 
 ## Documentation
 

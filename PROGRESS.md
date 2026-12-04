@@ -8,6 +8,13 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-05 N.99 gates green; PR into main next (branch `navi`)
+- Done: N.01–N.07 (NAV §5.1–§5.9, §6). Full E2E 295 passed (chromium, firefox, webkit, same-site, solo, narrow). go vet/test green.
+- `/security-review` on 4d57408..HEAD found nothing. Checked: /api/me exposure (no CORS, no-store, own data only), the liveSession refactor, the Sign out POST (CrossOriginProtection, fixed /signed-out redirect), home routing (fixed targets), and rendering (no dangerouslySetInnerHTML; fixed data-label values).
+- Conformance (`test/conformance/run.sh`): exit 0, 37 modules, 1534 successes, 0 failures, only the expected warnings. Gates: binary 14.35 MB, login 88.4 KB gz, startup 215/206 ms, idle RSS 16.5/20.7 MB, p95 /token 9.16 ms (seeded, 3001 users), govulncheck and npm audit clean, 3 Go modules, image 27.2 MB (same as v0.1.0), helm lint OK.
+- Sandbox gotchas: `patch` must be installed for run.sh. /etc/hosts maps localhost.emobix.co.uk and iam.test, and NO_PROXY in /etc/sandbox-persistent.sh includes `.example.test,iam.test,localhost.emobix.co.uk`.
+- Docs: README "For users", the runbook's first admin, and integration.md "Linking to iam".
+
 ### 2026-12-04 Sandbox ready for milestone N (no code change); STATUS: BLOCKED on N.00
 - Fresh sandbox: Go 1.27.4, Node 24.23 and npm 11.21 from the DHI apt repo, Playwright 1.65.2 browsers with their deps. After apt installs, run `sudo /sbin/ldconfig`: apt here leaves `/etc/ld.so.cache` stale, and WebKit then refuses to launch ("missing libGLESv2.so.2, libx264.so").
 - Network: every host the build, gates, conformance and CI checks use answers. Conformance images and distroless are pulled and cached.
