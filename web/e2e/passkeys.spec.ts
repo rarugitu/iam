@@ -64,10 +64,9 @@ test("a user with one passkey is nudged to add another and can't remove it", asy
   await expect(page.getByRole("button", { name: "Remove Passkey" })).toBeDisabled();
 });
 
-test("the signed-in page links to My passkeys", async ({ page }) => {
+test("signing in on iam opens My passkeys (NAV §5.1)", async ({ page }) => {
   const username = await enroll(page, "link");
   await signIn(page);
-  await page.getByRole("link", { name: "Manage your passkeys" }).click();
   await expect(page).toHaveURL("/passkeys");
   await expect(page.getByText(`Signed in as ${username}`)).toBeVisible();
 });

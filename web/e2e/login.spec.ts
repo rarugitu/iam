@@ -12,6 +12,7 @@ import {
   logLines,
   pkce,
   registerApp,
+  replay,
   session,
   sessionCookie,
   signIn,
@@ -27,7 +28,9 @@ test("usernameless login with a registered passkey", async ({ page, context, adm
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   expect(await session(context)).toBeUndefined();
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
-  await expect(page.getByRole("heading", { name: "Signed in" })).toBeVisible();
+  // A direct sign-in goes home (NAV §5.1).
+  await expect(page).toHaveURL("/passkeys");
+  await expect(page.getByRole("heading", { name: "My passkeys", level: 1 })).toBeVisible();
   expect(await session(context)).toBeDefined();
 });
 
@@ -47,15 +50,20 @@ test("the session cookie is __Host-, HttpOnly, Secure, Lax and host-only", async
   expect(await page.evaluate(() => document.cookie)).not.toContain(sessionCookie);
 });
 
-test("every login issues a new session ID", async ({ page, context, admin }) => {
+// Signing in while the browser presents a session (an app's prompt=login;
+// iam's own login page sends a signed-in user home, NAV §5.1) issues a new
+// ID and ends the old session: no session fixation (PRD §5.3).
+test("every login issues a new session ID", async ({ page, context, admin, browser }) => {
   expect(admin).toBeDefined();
   await signIn(page);
   const first = await session(context);
-  await signIn(page);
+  const client = await registerApp(page.request);
+  await codeFlow(page, client, { login: true, extra: { prompt: "login" } });
   const second = await session(context);
   expect(first?.value).toBeTruthy();
   expect(second?.value).toBeTruthy();
   expect(second?.value).not.toBe(first?.value);
+  expect(await replay(browser, first!)).toBe(401);
 });
 
 test("no passkey on this device: an announced error and no session", async ({ page, context }) => {

@@ -243,11 +243,15 @@ test("My passkeys fetches again when another tab begins a ceremony during its fe
 });
 
 // The login page is replaced the same way by an add page in another tab,
-// and fetches a new ceremony at the click instead of failing.
+// and fetches a new ceremony at the click instead of failing. A signed-in
+// user meets the login page in an app's prompt=login (iam's own login page
+// sends them home, NAV §5.1).
 test("the login page drops a ceremony another tab replaced", async ({ page, context }) => {
-  await enroll(page);
+  await enroll(page); // an admin: it registers the app
+  const client = await registerApp(page.request);
   const t = track(page, "/api/login/begin");
-  await page.goto("/login");
+  await page.goto(authorizeURL(client, pkce().challenge, { prompt: "login" }));
+  await expect(page).toHaveURL(/\/login\?request=/);
   await expect.poll(() => t.challenges.length).toBe(1);
   const seen = await announcements(page);
 
@@ -260,7 +264,8 @@ test("the login page drops a ceremony another tab replaced", async ({ page, cont
   const used = await challenge;
   await expect.poll(() => t.challenges.length).toBeGreaterThanOrEqual(2);
   expect(used).toBe(t.challenges[1]);
-  await expect(page.getByRole("heading", { name: "Signed in" })).toBeVisible();
+  // Signed in: one passkey, so iam asks for a second before the app.
+  await expect(page.getByRole("heading", { name: "Add a second passkey" })).toBeVisible();
   await other.close();
 });
 

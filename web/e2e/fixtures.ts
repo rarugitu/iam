@@ -183,11 +183,19 @@ export const test = base.extend<{ admin: Credential; csp: Violation[] }>({
   },
 });
 
-// signIn runs a usernameless passkey login on iam's own login page.
+// signIn runs a usernameless passkey login on iam's own login page and
+// lands on My passkeys (NAV §5.1). A browser that is still signed in is
+// signed out first, as signing in again used to do: the login page now
+// sends a signed-in user home without asking (an app's prompt=login is the
+// way to sign in again over a live session).
 export async function signIn(page: Page) {
+  if (await session(page.context())) {
+    expect((await page.request.post("/api/logout", { data: {} })).status()).toBe(200);
+  }
   await page.goto("/login");
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
-  await expect(page.getByRole("heading", { name: "Signed in" })).toBeVisible();
+  await expect(page).toHaveURL("/passkeys");
+  await expect(page.getByRole("heading", { name: "My passkeys", level: 1 })).toBeVisible();
 }
 
 // hold stops the page's next `method` request to an iam path matching
