@@ -124,8 +124,44 @@ func params() url.Values {
 }
 
 // authorize sends p to /authorize with GET (query) or POST (form), with
-// sub's session cookie when sub is not "".
+// sub's session cookie when sub is not "". A POST without the session
+// cookie must bounce to GET /authorize with p (see TestAuthorizePostBounce);
+// authorize checks that and follows it as the browser would, so callers
+// see the final answer.
 func (e *authEnv) authorize(method string, p url.Values, sub string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	w := e.authorizeOnce(method, p, sub)
+	if method != http.MethodPost || sub != "" || strings.HasPrefix(w.Header().Get("Location"), "/error?") {
+		return w // iam's error page comes before the bounce
+	}
+	q := bounced(e.t, w, p)
+	return e.authorizeOnce(http.MethodGet, q, "")
+}
+
+// bounced checks that w repeats a cookieless POST of p as GET /authorize
+// with exactly p and touches no cookie, and returns the GET's query.
+func bounced(t testing.TB, w *httptest.ResponseRecorder, p url.Values) url.Values {
+	t.Helper()
+	loc := w.Header().Get("Location")
+	rest, ok := strings.CutPrefix(loc, "/authorize?")
+	if !ok {
+		t.Fatalf("POST without session cookie: Location = %.120q, want GET /authorize", loc)
+	}
+	q, err := url.ParseQuery(rest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.Encode() != p.Encode() {
+		t.Fatalf("bounce query = %.120q, want %.120q", q.Encode(), p.Encode())
+	}
+	if c := w.Result().Cookies(); len(c) != 0 {
+		t.Fatalf("the bounce set cookies: %v", c)
+	}
+	return q
+}
+
+// authorizeOnce is authorize without following a bounce.
+func (e *authEnv) authorizeOnce(method string, p url.Values, sub string) *httptest.ResponseRecorder {
 	e.t.Helper()
 	var r *http.Request
 	if method == http.MethodPost {

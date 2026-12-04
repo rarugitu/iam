@@ -58,13 +58,16 @@ type authError struct {
 //     missing, repeated, unknown, the built-in iam client, or not
 //     registered for the client, sends the browser to iam's error page and
 //     never to the app.
-//  2. Every other problem goes back to the redirect URI as an RFC 6749
+//  2. A POST without the session cookie (a cross-site form POST, which
+//     carries no SameSite=Lax cookie) is repeated as a GET with the same
+//     parameters, so the browser's session and binding cookie count.
+//  3. Every other problem goes back to the redirect URI as an RFC 6749
 //     error with state and iss: request and request_uri are not supported,
 //     parameters must not repeat, response_type must be code, scope must
 //     include openid, PKCE must be S256, prompt=none can't be combined, and
 //     max_age must be a number. Unknown parameters, other prompt values,
 //     claims, login_hint, acr_values, display and ui_locales are ignored.
-//  3. The browser's session (which counts as activity, PRD §5.3) must
+//  4. The browser's session (which counts as activity, PRD §5.3) must
 //     belong to an active user, and a new passkey ceremony is needed for
 //     prompt=login, for a session at least max_age seconds old, and for an
 //     id_token_hint naming someone else (a hint iam didn't sign counts as
@@ -73,7 +76,7 @@ type authError struct {
 //     login_required; otherwise the request waits in the pending store,
 //     bound to this browser by BrowserCookieName, while the login page
 //     runs the ceremony.
-//  4. Otherwise iam issues a code and redirects with code, state and iss
+//  5. Otherwise iam issues a code and redirects with code, state and iss
 //     (RFC 9207).
 //
 // Every response is a bare redirect without a body, so prompt=none works
@@ -117,6 +120,16 @@ func (o *OIDC) Authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	case !allowed:
 		o.errorPage(w, r, reasonRedirectURI)
+		return
+	}
+
+	if _, err := r.Cookie(session.CookieName); err != nil && r.Method == http.MethodPost {
+		// A form POST from an app on another site arrives without the
+		// SameSite=Lax cookies (session and BrowserCookieName), which would
+		// force a new login and replace the browser binding of other tabs'
+		// pending requests. Browsers send Lax cookies on a top-level GET,
+		// so repeat the request as one (as Logout does).
+		redirect(w, r, "/authorize?"+params.Encode())
 		return
 	}
 

@@ -14,11 +14,13 @@ import {
   registerApp,
   rp,
   session,
+  sessionCookie,
   signIn,
   test,
   verified,
 } from "./fixtures";
 import { issuer } from "./iam";
+import type { Page } from "@playwright/test";
 
 test("code flow: code, state and iss; /token with the verifier; signed tokens with the §5.5 claims", async ({
   page,
@@ -206,4 +208,102 @@ test("an exchange with another client's id or redirect URI fails", async ({ page
     // Burned: the right request fails too.
     await expect(exchange(page.request, client, code, verifier)).rejects.toThrow();
   }
+});
+
+// An app on another site may send the authorization request as a form POST
+// (OIDC Core §3.1.2.1). Such a POST carries no SameSite=Lax cookie, so iam
+// repeats it as a GET, which does (PRD §5.3, §5.4): SSO still works, and
+// the browser keeps its __Host-iam_authorize binding for other tabs.
+test.describe("cross-site POST /authorize", () => {
+  // crossSitePost submits fields as a form POST to /authorize from
+  // about:blank (an opaque origin, so the submission is cross-site), and
+  // checks that the browser really left the Lax session cookie out and iam
+  // answered with the 303 to GET.
+  async function crossSitePost(tab: Page, fields: Record<string, string>) {
+    await tab.goto("about:blank");
+    const posted = tab.waitForRequest((r) => r.method() === "POST" && r.url() === `${issuer}/authorize`);
+    await tab.evaluate(
+      ({ action, fields }) => {
+        const form = document.createElement("form");
+        form.method = "POST";
+        form.action = action;
+        for (const [name, value] of Object.entries(fields)) {
+          const input = document.createElement("input");
+          input.type = "hidden";
+          input.name = name;
+          input.value = value;
+          form.append(input);
+        }
+        document.body.append(form);
+        form.submit();
+      },
+      { action: `${issuer}/authorize`, fields },
+    );
+    const req = await posted;
+    expect((await req.allHeaders()).cookie ?? "").not.toContain(sessionCookie);
+    const res = await req.response();
+    expect(res?.status()).toBe(303);
+    expect(new URL((await res!.allHeaders()).location!, issuer).pathname).toBe("/authorize");
+  }
+
+  const fieldsOf = (url: string) => Object.fromEntries(new URL(url, issuer).searchParams);
+
+  test("a signed-in user gets a code without a second login, also with prompt=none", async ({ page, admin }) => {
+    expect(admin).toBeDefined();
+    await signIn(page);
+    const client = await registerApp(page.request);
+    for (const extra of [{}, { prompt: "none", state: "st-none" }] as Record<string, string>[]) {
+      const { verifier, challenge } = pkce();
+      const tab = await page.context().newPage();
+      const visited: string[] = [];
+      tab.on("framenavigated", (f) => f === tab.mainFrame() && visited.push(f.url()));
+      const landed = await appRedirect(tab, () => crossSitePost(tab, fieldsOf(authorizeURL(client, challenge, extra))));
+      await tab.close();
+      expect(visited.some((u) => u.startsWith(`${issuer}/login`)), visited.join("\n")).toBe(false);
+      expect(`${landed.origin}${landed.pathname}`).toBe(callback);
+      expect(landed.searchParams.get("error")).toBeNull();
+      expect(landed.searchParams.get("state")).toBe(extra.state ?? "st-e2e");
+      const tokens = await exchange(page.request, client, landed.searchParams.get("code")!, verifier);
+      expect(tokens.token_type).toBe("Bearer");
+    }
+  });
+
+  test("a login another tab left pending still resumes after a cross-site POST", async ({ page, context, admin }) => {
+    expect(admin).toBeDefined();
+    await signIn(page);
+    const client = await registerApp(page.request);
+    await context.clearCookies({ name: sessionCookie });
+
+    // Tab 1 starts a request with a GET and must sign in.
+    const first = pkce();
+    const tab1 = await context.newPage();
+    await tab1.goto(authorizeURL(client, first.challenge));
+    await expect(tab1).toHaveURL(/\/login\?request=[\w-]{43}$/);
+    const binding = async () => (await context.cookies(issuer)).find((c) => c.name === "__Host-iam_authorize")?.value;
+    const before = await binding();
+    expect(before).toBeDefined();
+
+    // Tab 2: an app's cross-site form POST, which also needs a login.
+    const second = pkce();
+    const tab2 = await context.newPage();
+    await crossSitePost(tab2, fieldsOf(authorizeURL(client, second.challenge, { state: "st-tab2" })));
+    await expect(tab2).toHaveURL(/\/login\?request=[\w-]{43}$/);
+    expect(await binding()).toBe(before);
+
+    // Both tabs finish in this browser. Each login page starts its
+    // WebAuthn ceremony on load and the browser holds one challenge, so
+    // reload before signing in: only the authorization requests are under
+    // test here.
+    for (const [tab, { verifier }, state] of [
+      [tab1, first, "st-e2e"],
+      [tab2, second, "st-tab2"],
+    ] as const) {
+      await tab.reload();
+      const landed = await appRedirect(tab, () => tab.getByRole("button", { name: "Sign in with a passkey" }).click());
+      await tab.close();
+      expect(`${landed.origin}${landed.pathname}`).toBe(callback);
+      expect(landed.searchParams.get("state")).toBe(state);
+      await exchange(page.request, client, landed.searchParams.get("code")!, verifier);
+    }
+  });
 });
