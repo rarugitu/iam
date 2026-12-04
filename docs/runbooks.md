@@ -97,7 +97,7 @@ helm upgrade iam deploy/helm/iam --namespace iam -f values-iam.yaml
 kubectl -n iam rollout status sts/iam --timeout=10m
 ```
 
-The one replica restarts, which causes a few seconds of downtime. iam drains in-flight requests on SIGTERM. Sessions and passkeys survive the restart. Sign-ins and authorization requests that are in progress are lost, and users retry them.
+The one replica restarts, which causes a few seconds of downtime: about 3.5 s on a two-node kind cluster (`test/deploy/downtime.sh`), whether `iam-0` comes back on its node or on another one. On a cloud disk, a move to another node adds the time to detach and attach the volume, often 10–60 s. iam drains in-flight requests on SIGTERM. Sessions and passkeys survive the restart. Sign-ins and authorization requests that are in progress are lost, and users retry them.
 
 Once the new version works, resume backups. `helm upgrade` may already have cleared `suspend`; check the SUSPEND column:
 

@@ -74,6 +74,7 @@ Things only the owner can settle. Each entry:
   - B. The chart prefers `iam-0`'s current node (a `lookup`-based preferred node affinity).
   - C. Keep §9 as written and accept that it isn't verified for node moves.
 - Recommendation: decide after M4.R1's numbers: B if it keeps the gap under 10 s, otherwise A.
+- M4.R1 numbers (`test/deploy/downtime.sh`, two-node kind, 3 runs each): longest `/readyz` gap 3.45–3.49 s when `iam-0` stays on its node, 3.46–3.56 s when it moves. The move used a hostPath volume both nodes share, so it has no detach/attach time: Kubernetes itself stays well under 10 s, and whether a move meets §9 depends only on the storage's attach time, which kind can't measure. So B would keep deploys at ~3.5 s (except when the node is full or gone); A matches what cloud disks can promise.
 - Tasks skipped because of it: none.
 
 ## M3.R2-wording: PRD §5.2/§5.7 still say admins can remove any single passkey

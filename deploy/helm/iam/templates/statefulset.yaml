@@ -50,6 +50,19 @@ spec:
             - name: https
               containerPort: 8443
               protocol: TCP
+          # The startup probe holds off liveness and readiness until the
+          # process answers, then readiness takes over within 2 s, so a
+          # restart is not padded by a slow readiness period (PRD §9:
+          # deploy downtime < 10 s). Up to 30 s to start; startup is < 1 s
+          # (PRD §9), the rest is headroom for a slow volume.
+          startupProbe:
+            httpGet:
+              scheme: HTTPS
+              path: /healthz
+              port: https
+            periodSeconds: 1
+            timeoutSeconds: 1
+            failureThreshold: 30
           livenessProbe:
             httpGet:
               scheme: HTTPS
@@ -63,7 +76,7 @@ spec:
               scheme: HTTPS
               path: /readyz
               port: https
-            periodSeconds: 5
+            periodSeconds: 2
             timeoutSeconds: 3
             failureThreshold: 3
           resources:
