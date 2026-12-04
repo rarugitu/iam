@@ -1,5 +1,5 @@
 // Types and helpers shared by the admin pages (PRD §5.7). They mirror the
-// JSON of internal/api/admin_users.go and admin_clients.go.
+// JSON of internal/api/admin_users.go, admin_clients.go and admin_audit.go.
 import { ApiError } from "../../api";
 
 export type Status = "invited" | "active" | "disabled";
@@ -51,6 +51,10 @@ export function clientPath(id: string): string {
 export function apiClientPath(id: string): string {
   return `/api${clientPath(id)}`;
 }
+
+// The audit log viewer (PRD §5.7, §5.8).
+export const auditPath = "/admin/audit";
+export const apiAuditPath = `/api${auditPath}`;
 
 // errorText is the message to show for a failed request: the server's,
 // which is written for admins, or a generic one.

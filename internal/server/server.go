@@ -214,6 +214,8 @@ func routes(s *store.Store, k *keys.Keys, logger *slog.Logger, ui *api.API, op *
 	admin("POST /api/admin/clients/{client}/roles", ui.CreateRole)
 	admin("PUT /api/admin/clients/{client}/roles/{role}", ui.RenameRole)
 	admin("DELETE /api/admin/clients/{client}/roles/{role}", ui.DeleteRole)
+	admin("GET /api/admin/audit", ui.ListAudit)
+	admin("GET /api/admin/audit/verification", ui.AuditStatus)
 	mux.Handle("/api/", apiMiddleware(apiMux))
 
 	// Everything else is the embedded React SPA (PRD §7). The pattern has

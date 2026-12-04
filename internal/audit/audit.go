@@ -249,21 +249,44 @@ func (e *ChainError) Error() string {
 // verification. A *ChainError names the first bad entry. Verification
 // cannot detect removal of the newest entries beyond to, nor anything done
 // with the master key (PRD §5.8).
+//
+// Entries are read verifyChunk at a time, each chunk in its own read
+// transaction, so a long chain doesn't hold the store's one connection
+// (internal/store) away from other requests. The hash carried from one
+// chunk to the next is the one just verified, not reread.
 func (l *Log) Verify(ctx context.Context, s *store.Store, from, to int64) error {
 	if from < 1 || to < from {
 		return fmt.Errorf("audit: invalid range %d..%d", from, to)
 	}
-	return s.Read(ctx, func(tx *sql.Tx) error {
-		prev := genesis()
-		if from > 1 {
-			err := tx.QueryRowContext(ctx, `SELECT hash FROM audit_log WHERE seq = ?`, from-1).Scan(&prev)
-			if errors.Is(err, sql.ErrNoRows) {
-				return &ChainError{Seq: from - 1, Reason: "missing"}
-			}
-			if err != nil {
-				return fmt.Errorf("audit: verify: %w", err)
-			}
+	prev := genesis()
+	if from > 1 {
+		err := s.Read(ctx, func(tx *sql.Tx) error {
+			return tx.QueryRowContext(ctx, `SELECT hash FROM audit_log WHERE seq = ?`, from-1).Scan(&prev)
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return &ChainError{Seq: from - 1, Reason: "missing"}
 		}
+		if err != nil {
+			return fmt.Errorf("audit: verify: %w", err)
+		}
+	}
+	for lo := from; lo <= to; lo += verifyChunk {
+		hi := min(lo+verifyChunk-1, to)
+		var err error
+		if prev, err = l.verifyRange(ctx, s, lo, hi, prev); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// verifyChunk is how many entries Verify reads per transaction.
+const verifyChunk = 1000
+
+// verifyRange checks entries from..to against prev, the hash of entry
+// from-1, and returns the hash of entry to.
+func (l *Log) verifyRange(ctx context.Context, s *store.Store, from, to int64, prev []byte) ([]byte, error) {
+	err := s.Read(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx,
 			`SELECT `+entryColumns+` FROM audit_log WHERE seq BETWEEN ? AND ? ORDER BY seq`, from, to)
 		if err != nil {
@@ -296,6 +319,7 @@ func (l *Log) Verify(ctx context.Context, s *store.Store, from, to int64) error 
 		}
 		return nil
 	})
+	return prev, err
 }
 
 const entryColumns = `seq, time, actor, action, target, client_ip, details, prev_hash, hash`

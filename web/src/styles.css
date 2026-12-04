@@ -322,3 +322,23 @@ button.danger {
   height: auto;
   margin-top: 1rem;
 }
+
+/* Audit log (PRD §5.7, §5.8). */
+.note ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.25rem;
+}
+
+.broken {
+  color: var(--error);
+  font-weight: 600;
+}
+
+.audit {
+  font-size: 0.875rem;
+}
+
+.pager {
+  justify-content: space-between;
+  margin-top: 1rem;
+}

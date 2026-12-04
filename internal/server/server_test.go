@@ -226,6 +226,8 @@ func TestAdminRoutes(t *testing.T) {
 		"POST /api/admin/clients/app/roles",
 		"PUT /api/admin/clients/app/roles/viewer",
 		"DELETE /api/admin/clients/app/roles/viewer",
+		"GET /api/admin/audit",
+		"GET /api/admin/audit/verification",
 	} {
 		t.Run(route, func(t *testing.T) {
 			method, path, _ := strings.Cut(route, " ")
