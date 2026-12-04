@@ -100,34 +100,19 @@ Copy the exact strings from the first run's logs; never guess them.
    - `POST /api/runner/browser/{id}/visit?url=<url>`;
    - open it in **that test's own context**: one context per test ID, so `prompt=none` sees a session only when that test made one;
    - seed the credential and call `install()` first.
-4. Whenever iam shows its login page, including on `prompt=login` and `max_age`, sign in with the passkey. Then wait for `**/test/**/callback*` and `#submission_complete`, or for an iam error page.
-5. Tests waiting in REVIEW for an error-page screenshot: upload `page.screenshot()` as `data:image/png;base64,…` (text/plain) to `POST /api/log/{id}/images/{placeholder}`.
+4. Whenever iam shows its login page, including on `prompt=login` and `max_age`, sign in with the passkey. Then wait for `**/test/**/callback*` and `#submission_complete` (a **hidden** span: wait for `attached`, not visible), or for an iam error page. Entries in `urlsWithMethod` can be `POST`: submit a form built from the URL's query, as the suite's own "Visit URL" button does.
+5. Tests waiting for a screenshot list pending placeholders as `upload` in `GET /api/log/{id}/images`. Upload a PNG as `data:image/png;base64,…` (text/plain) to `POST /api/log/{id}/images/{placeholder}`. The error-page tests want iam's error page; `oidcc-prompt-login` and `oidcc-max-age-1` (`ExpectSecondLoginPage`) want the login page of the second authorization, so capture it before signing in.
 6. When a context closes, write the new `signCount` back to the file. `alias` makes the runner sequential, so there are no races.
 
 ## Running
 
-```bash
-TAG=$(cat test/conformance/SUITE_VERSION); R=https://gitlab.com/openid/conformance-suite/-/raw/$TAG
-RUN=~/.cache/iam/conformance-runner/$TAG; mkdir -p $RUN/scripts
-# Only the runner's Python files and the compose file; no Java sources, no build
-for f in scripts/run-test-plan.py scripts/conformance.py scripts/test_plan_parser.py scripts/requirements.txt docker-compose-prebuilt.yml; do
-  curl -fsS -o $RUN/$f $R/$f; done
-patch -d $RUN -p1 < test/conformance/runner.patch
-python3 -m pip install -r $RUN/scripts/requirements.txt          # httpx, pyparsing
+`test/conformance/run.sh` does the whole run: it fetches the runner's Python files and the compose file at the `SUITE_VERSION` tag into `~/.cache/iam/conformance-runner/$TAG` (no Java sources, no build), applies `runner.patch`, installs httpx + pyparsing in a venv there, makes a throwaway cert and master key, starts the suite plus `compose.iam.yml` (project `iam-conformance`), runs the driver's `bootstrap` and then the driver, runs both plans with `CONFORMANCE_DEV_MODE=1` and `CONFORMANCE_ROTATE_KEYS_CMD`, and tears everything down. Extra arguments go to `run-test-plan.py` before the plans (`run.sh --rerun 2:6`); `CONFORMANCE_KEEP=1` leaves the containers up.
 
-COMPOSE="docker compose -f $RUN/docker-compose-prebuilt.yml -f $PWD/test/conformance/compose.iam.yml"
-IMAGE_TAG=$TAG $COMPOSE up -d
-node web/e2e/conformance-driver.mjs &
-
-cd $RUN && CONFORMANCE_SERVER=https://localhost.emobix.co.uk:8443/ CONFORMANCE_DEV_MODE=1 \
-CONFORMANCE_ROTATE_KEYS_CMD="$COMPOSE exec -T iam /iam keys rotate" \
-python3 scripts/run-test-plan.py --export-dir $OLDPWD/test/conformance/out \
-  --expected-failures-file $OLDPWD/test/conformance/expected-failures.json \
-  --expected-skips-file $OLDPWD/test/conformance/expected-skips.json \
-  oidcc-config-certification-test-plan $OLDPWD/test/conformance/iam.json \
-  "oidcc-test-plan[client_auth_type=none][response_type=code][response_mode=default][client_registration=static_client]" \
-  $OLDPWD/test/conformance/iam.json
-```
+Facts the script relies on (checked against `release-v5.3.5`):
+- `run-test-plan.py` calls `os.listdir(scripts/certs-keys/)` at start and crashes if it is missing; an empty directory is enough.
+- With several `-f` files, compose resolves relative paths against the first file's directory (the runner cache), so `compose.iam.yml` takes `IAM_REPO` and `IAM_CONFORMANCE_SECRETS` as absolute paths.
+- The host's tools (curl, the Python runner) need `localhost.emobix.co.uk` and `iam.test` → `127.0.0.1` in `/etc/hosts`; the browser maps them itself.
+- `--export-dir` must exist before the runner exports.
 
 - Exit code 0 means no unexpected failures, warnings or skips, and every expected entry actually happened.
 - `--list` numbers plans and modules. `--rerun 2:6` reruns one module. `--verbose` prints templates for expected entries.

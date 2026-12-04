@@ -1,0 +1,6 @@
+# Build context for pkceproxy/Dockerfile (repo root): go.mod and this package only.
+*
+!go.mod
+!go.sum
+!test/conformance/pkceproxy/*.go
+**/*_test.go
