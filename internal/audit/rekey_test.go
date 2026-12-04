@@ -454,3 +454,42 @@ func TestPruneAfterRekeyChangedOldEntries(t *testing.T) {
 		})
 	}
 }
+
+// Entries below a rekeyed anchor can't be verified, so neither can their
+// stored time: one set to 2100 must not stop pruning (PRD §5.8). Their
+// age is the earlier of the stored time and the anchor entry's, which
+// verifies; a young anchor still keeps them.
+func TestPruneAfterRekeyFutureTime(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "iam.db"))
+	c := &clock{t: t0}
+	seed(t, keyedLog(t, masterKey, c), s, 3)                              // 1..3 at t0
+	sqlExec(t, s, `UPDATE audit_log SET time = 4102444800 WHERE seq = 2`) // 2100-01-01
+	c.set(t0.Add(10 * day))
+	l := keyedLog(t, otherKey, c)
+	rekey(t, l, s) // 4 at t0+10d
+	c.set(t0.Add(30 * day))
+	seed(t, l, s, 1) // 5
+	wantOK(t, "rekeyed", check(t, keyedLog(t, otherKey, c), s), 4, 5, 3)
+
+	// A year after 1 but not after the anchor: only 1 goes, and 2's
+	// stored time keeps 3 as well.
+	c.set(t0.Add(Retention + day))
+	e1 := entryAt(t, s, 1)
+	if n := prune(t, l, s); n != 1 {
+		t.Fatalf("pruned %d, want 1 (1)", n)
+	}
+	wantAnchor(t, s, 6, e1)
+
+	// A year after the anchor: 2 goes despite its stored time, with 3
+	// and the anchor itself.
+	c.set(t0.Add(Retention + 11*day))
+	e4 := entryAt(t, s, 4)
+	if n := prune(t, l, s); n != 3 {
+		t.Fatalf("pruned %d, want 3 (2..4)", n)
+	}
+	wantAnchor(t, s, 7, e4)
+	if lo, hi := seqRange(t, s); lo != 5 || hi != 7 {
+		t.Errorf("entries %d..%d, want 5..7", lo, hi)
+	}
+	wantOK(t, "pruned", check(t, keyedLog(t, otherKey, c), s), 5, 7, 0)
+}
