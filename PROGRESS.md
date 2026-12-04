@@ -1,12 +1,17 @@
 # Progress
 
-STATUS: RUNNING
+STATUS: DONE
 
 `STATUS` is `RUNNING`, `DONE` (every PLAN.md task is `[x]` or `[!]` and nothing more can be built) or `BLOCKED` (every remaining `[ ]` task depends on a `[!]` one). The loop script stops on `DONE` or `BLOCKED`.
 
 ## Handoff notes
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
+
+### 2026-12-04 M4.99 Close M4 (7b4763f); STATUS: DONE
+- Done: `/security-review` on `369d9c5..9994f3f` (M4.01–M4.05a + M3.R1–R8) through a sub-agent: **no findings** at confidence ≥ 7, so no product code changed. The only edit was a wrong comment in `web/src/pages/SecondPasskey.tsx` (a held request's 10-min wait restarts at the login, not at `/authorize`). PR #6 body has a new M4 subsection listing what was checked and what is accepted by design (chart and workflow claims checked against the files). The M4 checkbox stays unticked until M4.05b is done.
+- Every PLAN.md task is now `[x]` or `[!]` → `STATUS: DONE`. Remaining work needs the owner (BLOCKED.md): **M2.12b/M4.05b** (accept the 4 PRD-prescribed conformance warnings, then rerun `test/conformance/run.sh`), **M2.R1** (loopback SSO), **M3.R2-followup** (passkey removal ending sessions), **M4.02** (14 backup copies), **M4.03-followup** (audit `rekeyed` anchor). Each would become a new PLAN task after the PRD change.
+- Checks: `go vet`, `go test ./...` and `npm --prefix web run build` green (login bundle 86.87 KB gz, unchanged). Clean start: tree was clean, nothing reset.
 
 ### 2026-12-04 M4.05a Conformance workflow (cff2b0b); M4.05b blocked
 - Done (CI only): `.github/workflows/conformance.yml` runs `test/conformance/run.sh` on `workflow_dispatch` and `v*` tag pushes (not push/PR: a few minutes plus suite image pulls), after `npm ci` + `playwright install --with-deps chromium` in web/ and the two `/etc/hosts` names; uploads `test/conformance/out/` (`if: always()`, upload-artifact v7.0.2 @ cf430e0). Split M4.05 like M2.12: **M4.05b `[!]`** (passes) waits on BLOCKED.md M2.12b, whose skipped-tasks line now names it.
