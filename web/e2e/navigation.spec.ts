@@ -1,12 +1,13 @@
 // Navigation (prd/prd-navigation.md): home routing (NAV §5.1), the top bar
-// (NAV §5.2, §5.7), signing out (NAV §5.4), the session end (NAV §5.9) and
-// a revoked admin's open page (NAV §6).
+// (NAV §5.2, §5.7), signing out (NAV §5.4), Home links (NAV §5.5), the
+// session end (NAV §5.9) and a revoked admin's open page (NAV §6).
 import type { Browser, Page } from "@playwright/test";
 import {
   authorizeURL,
   expect,
   freshContext,
   grant,
+  hold,
   pkce,
   registerApp,
   replay,
@@ -261,4 +262,109 @@ test("a revoked admin's open admin page can't change or read anything", async ({
   } finally {
     await second.context.close();
   }
+});
+
+const home = (page: Page) => page.getByRole("link", { name: "Home", exact: true });
+
+// path turns an absolute enrollment link into a path for page.goto.
+function path(url: string): string {
+  const u = new URL(url);
+  return u.pathname + u.hash;
+}
+
+test.describe("Home link (NAV §5.5)", () => {
+  test("every enrollment state ends with Home, which goes the right way", async ({ page, admin, browser }) => {
+    expect(admin).toBeDefined();
+    await signIn(page);
+    const username = uniqueName("nav-home");
+    const res = await page.request.post("/api/admin/users", { data: { username } });
+    expect(res.status()).toBe(201);
+    const { user, link } = (await res.json()) as { user: { sub: string }; link: { url: string } };
+
+    const device = await freshContext(browser);
+    try {
+      const p = await device.newPage();
+      const held = await hold(p, "POST", /^\/api\/enroll\/begin$/);
+      await p.goto(path(link.url));
+      await held.arrived;
+      await expect(p.getByText("Checking your link…")).toBeVisible();
+      await expect(home(p)).toBeVisible();
+      held.release();
+
+      await expect(p.getByRole("heading", { name: "Register a passkey", level: 1 })).toBeVisible();
+      await expect(home(p)).toBeVisible();
+      await p.getByRole("button", { name: "Create a passkey" }).click();
+      await expect(p.getByRole("heading", { name: "Passkey registered", level: 1 })).toBeVisible();
+      // Enrolling signed this browser in: home is My passkeys.
+      await home(p).click();
+      await expect(p).toHaveURL("/passkeys");
+
+      const reissued = await page.request.post(`/api/admin/users/${user.sub}/link`, { data: {} });
+      expect(reissued.ok()).toBe(true);
+      await p.goto(path(((await reissued.json()) as { link: { url: string } }).link.url));
+      await expect(p.getByRole("heading", { name: "Replace your passkeys", level: 1 })).toBeVisible();
+      await expect(home(p)).toBeVisible();
+
+      // Signed out, a bad link: home is the login page.
+      await device.clearCookies();
+      await p.goto("/signed-out");
+      await p.goto("/enroll#not-a-token");
+      await expect(p.getByRole("heading", { name: "Link not usable", level: 1 })).toBeVisible();
+      await home(p).click();
+      await expect(p).toHaveURL("/login");
+    } finally {
+      await device.close();
+    }
+  });
+
+  test("error and not-found pages end with Home; signed out offers only Sign in again", async ({ page, admin }) => {
+    expect(admin).toBeDefined();
+    for (const p of ["/error?reason=client", "/no-such-page"]) {
+      await page.goto(p);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await home(page).click();
+      await expect(page).toHaveURL("/login");
+    }
+    // The app-error page keeps its advice.
+    await page.goto("/error?reason=redirect_uri");
+    await expect(page.getByText("Go back to the application and try again")).toBeVisible();
+
+    await page.goto("/signed-out");
+    await expect(page.getByRole("link")).toHaveText(["Sign in again"]);
+    await page.getByRole("link", { name: "Sign in again" }).click();
+    await expect(page).toHaveURL("/login");
+
+    await signIn(page);
+    await page.goto("/error?reason=expired");
+    await home(page).click();
+    await expect(page).toHaveURL("/passkeys");
+    await page.goto("/no-such-page");
+    await home(page).click();
+    await expect(page).toHaveURL("/passkeys");
+  });
+
+  test("no Home on a direct /login, an app's sign-in, the second-passkey prompt or the logout confirmation", async ({
+    page,
+    admin,
+  }) => {
+    expect(admin).toBeDefined();
+    await page.goto("/login");
+    await expect(page.getByRole("heading", { name: "Sign in", level: 1 })).toBeVisible();
+    await expect(home(page)).toHaveCount(0);
+
+    await signIn(page);
+    await page.goto("/sign-out");
+    await expect(page.getByRole("heading", { name: "Sign out of iam?", level: 1 })).toBeVisible();
+    await expect(home(page)).toHaveCount(0);
+
+    const client = await registerApp(page.request);
+    await page.goto(authorizeURL(client, pkce().challenge, { prompt: "login" }));
+    await expect(page).toHaveURL(/\/login\?request=/);
+    await expect(page.getByRole("heading", { name: "Sign in", level: 1 })).toBeVisible();
+    await expect(home(page)).toHaveCount(0);
+    // The E2E admins have one passkey: iam asks for a second before the app.
+    await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+    await expect(page.getByRole("heading", { name: "Add a second passkey", level: 1 })).toBeVisible();
+    await expect(home(page)).toHaveCount(0);
+  });
 });

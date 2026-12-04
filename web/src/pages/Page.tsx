@@ -6,8 +6,10 @@
 // WCAG 2.4.3). A full page load starts at the top as usual (the router's
 // first location has the key "default"). Changes of the query alone (audit
 // paging) or of history state keep focus where the page puts it.
+// Pages without the top bar end with a Home link (homeLink, NAV §5.5),
+// after the error line, so even an error page offers a way on.
 import { useEffect, useRef, type ReactNode } from "react";
-import { useLocation } from "react-router";
+import { Link, useLocation } from "react-router";
 
 type Props = {
   title: string;
@@ -17,10 +19,13 @@ type Props = {
   // focusHeading moves focus to the heading when the page appears in
   // place of another one at the same address (WCAG 2.4.3).
   focusHeading?: boolean;
+  // homeLink ends the card with "Home", to / (which picks My passkeys or
+  // the login page, NAV §5.1).
+  homeLink?: boolean;
   children?: ReactNode;
 };
 
-export function Page({ title, error, wide, focusHeading, children }: Props) {
+export function Page({ title, error, wide, focusHeading, homeLink, children }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   const { key, pathname } = useLocation();
   // The key is read when the page changes, not tracked by itself.
@@ -49,6 +54,13 @@ export function Page({ title, error, wide, focusHeading, children }: Props) {
         <p className="error" role="alert">
           {error}
         </p>
+        {homeLink && (
+          <p className="exit">
+            <Link to="/" className="button-link">
+              Home
+            </Link>
+          </p>
+        )}
       </main>
     </div>
   );

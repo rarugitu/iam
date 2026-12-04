@@ -117,7 +117,7 @@ Gaps:
   - enrollment in every state: checking the link, "Register a passkey" / "Replace your passkeys", "Link not usable", "Passkey registered";
   - `/error`, the app-error page, which keeps its "go back to the application" text;
   - 404.
-- On `/signed-out` the only link is the existing "Sign in again" (to `/login`), which serves as its home link. There is no second "Home" link to the same place.
+- On `/signed-out` the only link is "Sign in again" (to `/login`), new in v0.2.0, which serves as its home link. There is no second "Home" link to the same place.
 - Each link points to `/`, which picks the destination by NAV §5.1. So "Home" after an enrollment, when the user is signed in, opens `/passkeys`.
 - Unchanged, with no home link:
   - `/login?request=…` and the second-passkey prompt, because a link there drops the app's pending sign-in;
