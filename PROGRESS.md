@@ -8,7 +8,7 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
-### 2026-12-04 M2.99 Close M2
+### 2026-12-04 M2.99 Close M2 (571a434)
 - Done: `/security-review` on the M2 diff (`1997b16..f9533ed`, M2.01–M2.12a) found nothing at confidence ≥ 7, so no code changed. PR #6 body has a new `### M2` subsection listing what was checked and the accepted-by-design items (unbound pending request ID, client recreation within 10 min, clock jump, emergency rotation vs audit Verify). M2 is left unticked in the PR milestones because M2.12b is `[!]`; tick it once the owner settles BLOCKED.md M2.12b.
 - The review ran as one subagent over the non-test code (~2 min). With no findings, step 2 (false-positive checks) had nothing to verify.
 - Next: M3.01 My passkeys (API + page, `excludeCredentials`, max 10, rename, remove-not-last; never expose raw credential IDs, use the passkey row id). Reuse `authn.storePasskey` (M1.13 note) for adding a passkey.
