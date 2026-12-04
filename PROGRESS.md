@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 CI.1 Flaky `TestRunRefusedStartWitnessesNothing` (b86b8da)
+- Cause: the test cancels once the witness logs the head, which is before `startKeys` finishes; `server.Run` returned the cancel as an error (product bug: SIGTERM during startup exited non-zero). Second shape under load: `database/sql` rolls back on ctx done and `Commit` reports only `sql.ErrTxDone`. Fixed: `Run` returns nil when the startup error `errors.Is(err, ctx.Err())`; `store.Write` wraps `ctx.Err()` alongside `ErrTxDone`. New `TestRunCancelledDuringStartup`, `TestWriteCancelledBeforeCommit`; three mutations each caught.
+- Repro that actually fails here: `go test -race -c -o /tmp/srv.test ./internal/server`, then 4 × `taskset -c 0-1 sh -c 'while :; do :; done' &` and `taskset -c 0-1 /tmp/srv.test -test.count=300 -test.run <Test>` (plain `taskset -c 0-1` with no load passed 100/100 before the fix). Before: 12/600 failed; after: 1000/1000. Use the same busy-loop trick for CI.2/CI.3 to mimic the 2-vCPU runner.
+- Checks: go vet/test, race on server/store/audit, web build (login 87.18 KB gz), 3 Go modules. No E2E (no UI/HTTP change). CI: newest completed run on 9698ea2 failed only on this test (its twin run passed). Clean start: tree was clean, nothing reset.
+- Next: CI.2 p95 `/token` gate on 2 vCPU (profile under `taskset -c 0-1` + load; shrink work under the write transaction).
+
 ### 2026-12-04 M5.R99 Close the M5 review fixes (938a25d); STATUS: DONE
 - Done: `/security-review` (sub-agent) on `ce2775b..89fb0ce`. One finding (confidence 8): `server.Run` started the audit witness (which logs the head on every start) before the key check, so crash-loop restarts under a replaced key logged entry N with the new fingerprint and the runbook's fingerprint check read "not replaced". Fixed: `checkKeys` runs before `Witness`; runbook sentence added; `TestRunRefusedStartWitnessesNothing` (fails without the early check). Two notes below confidence 7 (`backup.written` without `checkedWrite`; anchor written with a clock >1 y behind) are in the PR #6 body, not fixed.
 - Checks: go vet/test, web build (login 87.18 KB gz), 3 Go modules, full E2E 243 passed (all projects), `test/conformance/run.sh` exit 0 (37 modules, 1534 successes, 0 failures, 7 expected warnings); E2E and conformance rerun on the fixed `bin/iam`. PR #6 body: "M5 review fixes" milestone line + subsection.
