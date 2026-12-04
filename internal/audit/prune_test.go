@@ -235,8 +235,9 @@ func rehash(t *testing.T, l *Log, s *store.Store, seq int64) {
 
 // Without the master key, nobody can move or forge the anchor to hide
 // deleted entries, nor put entries back below it. Both the pruning
-// process (whose checkpoint, entry 8, is past the anchor's range) and a
-// new one see every change.
+// process (whose checkpoint, entry 9, is past the anchor's range) and a
+// new one see every change. When the change removes or rehashes the
+// checkpoint entry itself, the pruning process says so (replaced).
 func TestPruneAnchorTampering(t *testing.T) {
 	const forged = "hash does not match the entry"
 	for _, tc := range []struct {
@@ -244,15 +245,18 @@ func TestPruneAnchorTampering(t *testing.T) {
 		change func(t *testing.T, l *Log, s *store.Store)
 		seq    int64
 		reason string
+		// replaced: the change removes or rehashes the checkpoint
+		// entry, so the same process reports entry 9 as replaced.
+		replaced bool
 	}{
 		{"malformed details", func(t *testing.T, _ *Log, s *store.Store) {
 			sqlExec(t, s, `UPDATE audit_log SET details = 'last_seq=5' WHERE seq = 9`)
-		}, 9, forged},
+		}, 9, forged, false},
 		{"last_seq moved up over deleted entries", func(t *testing.T, _ *Log, s *store.Store) {
 			e := entryAt(t, s, 7)
 			sqlExec(t, s, `DELETE FROM audit_log WHERE seq IN (6, 7)`)
 			sqlExec(t, s, `UPDATE audit_log SET details = ? WHERE seq = 9`, fmt.Sprintf(anchorFormat, 7, e.Hash))
-		}, 9, forged},
+		}, 9, forged, false},
 		{"verified entry rewritten into an anchor", func(t *testing.T, l *Log, s *store.Store) {
 			seed(t, l, s, 2)                                             // 10, 11
 			if st := check(t, l, s); st.Head != 11 || st.Broken != nil { // checkpoint: 11
@@ -263,39 +267,39 @@ func TestPruneAnchorTampering(t *testing.T) {
 			sqlExec(t, s, `UPDATE audit_log SET action = 'audit.pruned', details = ? WHERE seq = 10`,
 				fmt.Sprintf(anchorFormat, 8, entryAt(t, s, 8).Hash))
 			sqlExec(t, s, `DELETE FROM audit_log WHERE seq BETWEEN 6 AND 8`)
-		}, 10, forged},
+		}, 10, forged, false},
 		{"forged newer anchor", func(t *testing.T, _ *Log, s *store.Store) {
 			e := entryAt(t, s, 9)
 			sqlExec(t, s, `DELETE FROM audit_log WHERE seq IN (6, 7)`)
 			sqlExec(t, s, `INSERT INTO audit_log (seq, time, actor, action, target, client_ip, details, prev_hash, hash)
 				VALUES (10, 0, 'system', 'audit.pruned', '', '', ?, ?, ?)`,
 				fmt.Sprintf(anchorFormat, 7, entryAt(t, s, 8).PrevHash), e.Hash, make([]byte, 32))
-		}, 10, forged},
+		}, 10, forged, false},
 		{"anchor and later entries deleted", func(t *testing.T, _ *Log, s *store.Store) {
 			sqlExec(t, s, `DELETE FROM audit_log WHERE seq >= 9`)
-		}, 1, "missing"},
+		}, 1, "missing", true},
 		{"entry put back below the anchor", func(t *testing.T, _ *Log, s *store.Store) {
 			sqlExec(t, s, `INSERT INTO audit_log (seq, time, actor, action, target, client_ip, details, prev_hash, hash)
 				VALUES (3, 0, 'cli', 'user.created', '', '', '', zeroblob(32), zeroblob(32))`)
-		}, 3, "present although an earlier audit.pruned entry deleted it"},
+		}, 3, "present although an earlier audit.pruned entry deleted it", false},
 		// An anchor with a valid hash but bad details can only come from
 		// the master key or a bug; it still doesn't verify.
 		{"authentic but malformed", func(t *testing.T, l *Log, s *store.Store) {
 			sqlExec(t, s, `UPDATE audit_log SET details = 'last_seq=5' WHERE seq = 9`)
 			rehash(t, l, s, 9)
-		}, 9, "malformed audit.pruned entry"},
+		}, 9, "malformed audit.pruned entry", false},
 		{"authentic but non-canonical", func(t *testing.T, l *Log, s *store.Store) {
 			sqlExec(t, s, `UPDATE audit_log SET details = details || ' ' WHERE seq = 9`)
 			rehash(t, l, s, 9)
-		}, 9, "malformed audit.pruned entry"},
+		}, 9, "malformed audit.pruned entry", false},
 		{"authentic but at or after itself", func(t *testing.T, l *Log, s *store.Store) {
 			sqlExec(t, s, `UPDATE audit_log SET details = ? WHERE seq = 9`, fmt.Sprintf(anchorFormat, 9, entryAt(t, s, 8).Hash))
 			rehash(t, l, s, 9)
-		}, 9, "malformed audit.pruned entry"},
+		}, 9, "malformed audit.pruned entry", false},
 		{"authentic but other hash", func(t *testing.T, l *Log, s *store.Store) {
 			sqlExec(t, s, `UPDATE audit_log SET details = ? WHERE seq = 9`, fmt.Sprintf(anchorFormat, 5, make([]byte, 32)))
 			rehash(t, l, s, 9)
-		}, 6, "prev_hash does not match the previous entry"},
+		}, 6, "prev_hash does not match the previous entry", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := openStore(t, filepath.Join(t.TempDir(), "iam.db"))
@@ -312,10 +316,15 @@ func TestPruneAnchorTampering(t *testing.T) {
 				t.Fatalf("after pruning: %+v", st)
 			}
 			tc.change(t, l, s)
-			for name, l := range map[string]*Log{"same process": l, "new process": clockedLog(t, c, nil)} {
-				if st := check(t, l, s); st.Broken == nil || st.Broken.Seq != tc.seq || st.Broken.Reason != tc.reason {
-					t.Errorf("%s: %+v, want entry %d %q", name, st.Broken, tc.seq, tc.reason)
-				}
+			same, sameReason := tc.seq, tc.reason
+			if tc.replaced {
+				same, sameReason = 9, errReplaced
+			}
+			if st := check(t, l, s); st.Broken == nil || st.Broken.Seq != same || st.Broken.Reason != sameReason {
+				t.Errorf("same process: %+v, want entry %d %q", st.Broken, same, sameReason)
+			}
+			if st := check(t, clockedLog(t, c, nil), s); st.Broken == nil || st.Broken.Seq != tc.seq || st.Broken.Reason != tc.reason {
+				t.Errorf("new process: %+v, want entry %d %q", st.Broken, tc.seq, tc.reason)
 			}
 			if _, err := l.Prune(t.Context(), s); !errors.Is(err, ErrChainBroken) {
 				t.Errorf("Prune: %v, want ErrChainBroken", err)
@@ -378,5 +387,30 @@ func TestPruneKeepsWitnessedEntry(t *testing.T) {
 	}
 	if st := check(t, serverLog, server); st.Broken != nil {
 		t.Errorf("after pruning: %+v", st.Broken)
+	}
+}
+
+// Pruning deletes old entries, the checkpoint's among them, but Prune
+// moves the checkpoint to the head first, so Check doesn't take the
+// pruned checkpoint entry for a removed one.
+func TestCheckAcrossPrune(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "iam.db"))
+	c := &clock{t: t0}
+	l := clockedLog(t, c, nil)
+	seed(t, l, s, 5)
+	if st := check(t, l, s); st.Head != 5 || st.Broken != nil { // checkpoint: 5
+		t.Fatalf("before: %+v", st)
+	}
+	c.set(t0.Add(200 * day))
+	seed(t, l, s, 3)
+	c.set(t0.Add(Retention + day))
+	if n := prune(t, l, s); n != 5 { // 1..5 deleted, anchor 9
+		t.Fatalf("pruned %d", n)
+	}
+	seed(t, l, s, 2)
+	for i := range 2 {
+		if st := check(t, l, s); st.First != 6 || st.Head != 11 || st.Broken != nil {
+			t.Errorf("check %d after pruning: %+v", i, st)
+		}
 	}
 }

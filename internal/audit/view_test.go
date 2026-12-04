@@ -3,6 +3,7 @@ package audit
 import (
 	"bytes"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -170,7 +171,7 @@ func TestCheck(t *testing.T) {
 
 // PRD §5.8: verification is incremental from the last verified
 // checkpoint. Check doesn't reread verified entries (so a changed one
-// shows only in a full check), but a deleted one, a changed checkpoint
+// shows only in a full check), but a deleted one, a replaced checkpoint
 // entry and new entries are all checked.
 func TestCheckIncremental(t *testing.T) {
 	for _, tc := range []struct {
@@ -182,7 +183,8 @@ func TestCheckIncremental(t *testing.T) {
 		{"changed verified entry", `UPDATE audit_log SET details = 'x' WHERE seq = 2`, 2, ""},
 		{"deleted verified entry", `DELETE FROM audit_log WHERE seq = 2`, 2, "missing"},
 		{"deleted first entry", `DELETE FROM audit_log WHERE seq = 1`, 1, "missing"},
-		{"changed checkpoint hash", `UPDATE audit_log SET hash = zeroblob(32) WHERE seq = 4`, 4, "hash does not match the entry"},
+		{"changed checkpoint hash", `UPDATE audit_log SET hash = zeroblob(32) WHERE seq = 4`, 4, errReplaced},
+		{"changed checkpoint entry, hash kept", `UPDATE audit_log SET details = 'x' WHERE seq = 4`, 4, errReplaced},
 		{"changed new entry", `UPDATE audit_log SET details = 'x' WHERE seq = 5`, 5, "hash does not match the entry"},
 		{"deleted new entry", `DELETE FROM audit_log WHERE seq = 5`, 5, "missing"},
 	} {
@@ -202,20 +204,29 @@ func TestCheckIncremental(t *testing.T) {
 			case tc.reason != "" && (st.Broken == nil || st.Broken.Seq != tc.seq || st.Broken.Reason != tc.reason):
 				t.Errorf("Check: %+v, want entry %d %q", st.Broken, tc.seq, tc.reason)
 			}
-			// A full check sees every change, and a failure drops the
-			// checkpoint, so later Checks keep reporting it.
-			for i, st := range []Status{fullCheck(t, l, s), check(t, l, s)} {
+			// A full check sees every change (it reports a replaced
+			// checkpoint entry as such, and the new process reason
+			// otherwise), and after a failure later Checks verify in full,
+			// so they keep reporting it.
+			for i, st := range []Status{fullCheck(t, l, s), check(t, l, s), check(t, l, s)} {
 				if st.Broken == nil || st.Broken.Seq != tc.seq {
 					t.Errorf("check %d after the full check: %+v, want entry %d", i, st.Broken, tc.seq)
 				}
+			}
+			// A new process has no checkpoint; it sees the entry itself.
+			if st := check(t, newLog(t, masterKey, nil), s); st.Broken == nil || st.Broken.Seq != tc.seq ||
+				st.Broken.Reason == errReplaced {
+				t.Errorf("new process: %+v, want entry %d", st.Broken, tc.seq)
 			}
 		})
 	}
 }
 
 // A restore from a backup moves the head back, and later entries differ
-// from the ones this process verified: Check starts over and accepts the
-// restored chain.
+// from the ones this process verified. A restore needs the server stopped
+// (PRD §8), so the process that verified the old chain reports it as
+// removed or replaced, for every check until it ends; a new process
+// accepts the restored chain.
 func TestCheckAfterRestore(t *testing.T) {
 	s := openStore(t, filepath.Join(t.TempDir(), "iam.db"))
 	l := newLog(t, masterKey, nil)
@@ -229,20 +240,95 @@ func TestCheckAfterRestore(t *testing.T) {
 	for range 3 { // entry 6 differs from the checkpoint; 7 links to the new 6
 		appendOne(t, l, s, Event{Actor: ActorSystem, Action: "other"})
 	}
-	if st := check(t, l, s); st.Head != 7 || st.Broken != nil {
-		t.Errorf("after restore: %+v", st)
+	for i, st := range []Status{check(t, l, s), fullCheck(t, l, s), check(t, l, s)} {
+		if st.Head != 7 || st.First != 1 || st.Broken == nil || st.Broken.Seq != 6 || st.Broken.Reason != errReplaced {
+			t.Errorf("check %d after restore: %+v", i, st)
+		}
+	}
+	if _, err := l.Prune(t.Context(), s); !errors.Is(err, ErrChainBroken) {
+		t.Errorf("Prune: %v, want ErrChainBroken", err)
+	}
+	if st := check(t, newLog(t, masterKey, nil), s); st.Head != 7 || st.Broken != nil {
+		t.Errorf("new process after restore: %+v", st)
 	}
 }
 
-// PRD §5.8: removing the newest entries can't be detected from the
-// database alone; the head moves back, and only the slog witness shows it.
-func TestCheckCannotDetectTruncatedTail(t *testing.T) {
+// Removing the newest entries: the process that verified them reports
+// it, with or without new entries appended after, and with the log
+// emptied; until it ends. PRD §5.8: a new process can't detect it from
+// the database alone (the head moves back, and only the slog witness
+// shows it).
+func TestCheckTruncatedTail(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(t *testing.T, l *Log, s *store.Store)
+		head   int64
+		// newBroken is the entry a new process reports; 0 when it
+		// can't detect the change.
+		newBroken int64
+	}{
+		{"truncated", func(t *testing.T, _ *Log, s *store.Store) {
+			sqlExec(t, s, `DELETE FROM audit_log WHERE seq > 2`)
+		}, 2, 0},
+		{"truncated and appended", func(t *testing.T, l *Log, s *store.Store) {
+			sqlExec(t, s, `DELETE FROM audit_log WHERE seq > 2`)
+			seed(t, l, s, 3) // 3..5: the head is past the checkpoint again
+		}, 5, 0},
+		// The replacement for entry 4 gets the old entry's hash, so the
+		// entries appended after it link to the old hash.
+		{"truncated, appended, old hash copied", func(t *testing.T, l *Log, s *store.Store) {
+			old := entryAt(t, s, 4)
+			sqlExec(t, s, `DELETE FROM audit_log WHERE seq > 2`)
+			seed(t, l, s, 2) // 3, 4
+			sqlExec(t, s, `UPDATE audit_log SET hash = ? WHERE seq = 4`, old.Hash)
+			seed(t, l, s, 2) // 5, 6
+		}, 6, 4}, // the copied hash doesn't verify
+		{"emptied", func(t *testing.T, _ *Log, s *store.Store) {
+			sqlExec(t, s, `DELETE FROM audit_log`)
+		}, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openStore(t, filepath.Join(t.TempDir(), "iam.db"))
+			l := newLog(t, masterKey, nil)
+			seed(t, l, s, 4)
+			if st := check(t, l, s); st.Head != 4 || st.Broken != nil {
+				t.Fatalf("before: %+v", st)
+			}
+			tc.change(t, l, s)
+			for i, st := range []Status{check(t, l, s), fullCheck(t, l, s), check(t, l, s)} {
+				if st.Head != tc.head || st.Broken == nil || st.Broken.Seq != 4 || st.Broken.Reason != errReplaced {
+					t.Errorf("check %d: %+v", i, st)
+				}
+			}
+			st := check(t, newLog(t, masterKey, nil), s)
+			var broken int64
+			if st.Broken != nil {
+				broken = st.Broken.Seq
+			}
+			if st.Head != tc.head || broken != tc.newBroken {
+				t.Errorf("new process: %+v, want broken entry %d (0: none)", st, tc.newBroken)
+			}
+		})
+	}
+}
+
+// Putting the removed entries back exactly as they were restores the
+// chain this process verified, so the check passes again.
+func TestCheckEntryPutBack(t *testing.T) {
 	s := openStore(t, filepath.Join(t.TempDir(), "iam.db"))
 	l := newLog(t, masterKey, nil)
 	es := seed(t, l, s, 4)
+	check(t, l, s)
 	sqlExec(t, s, `DELETE FROM audit_log WHERE seq > 2`)
-	if st := check(t, l, s); st.Head != 2 || !bytes.Equal(st.HeadHash, es[1].Hash) || st.Broken != nil {
-		t.Errorf("truncated log: %+v", st)
+	if st := check(t, l, s); st.Broken == nil {
+		t.Fatalf("truncated: %+v", st)
+	}
+	for _, e := range es[2:] {
+		sqlExec(t, s, `INSERT INTO audit_log (seq, time, actor, action, target, client_ip, details, prev_hash, hash)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, e.Seq, e.Time, e.Actor, e.Action, e.Target, e.ClientIP, e.Details, e.PrevHash, e.Hash)
+	}
+	if st := check(t, l, s); st.Head != 4 || st.Broken != nil {
+		t.Errorf("put back: %+v", st)
 	}
 }
 

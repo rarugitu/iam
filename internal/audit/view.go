@@ -1,8 +1,8 @@
 package audit
 
 import (
-	"bytes"
 	"context"
+	"crypto/hmac"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -72,16 +72,27 @@ type Status struct {
 // checkpoint is the newest entry this process has verified, with its
 // hash (PRD §5.8: verification is incremental from the last verified
 // checkpoint). Like the witness cursor it is not a copy of database
-// state: Check rereads the entry and starts over from the anchor when
-// it is gone or its hash changed, as after a restore or another
-// process's rewrite. A new process starts with none and verifies in full.
+// state: Check rereads the entry. In a running server a verified entry is
+// never legitimately removed or changed (pruning keeps the newest entry
+// and Prune moves the checkpoint to it first; a restore needs the server
+// stopped, PRD §8), so when the entry is gone, past the head or has
+// another hash, every check reports it, and the checkpoint stays until
+// the process ends. A new process starts with none and verifies in full.
 type checkpoint struct {
 	// sem serializes checks and pruning, so a check never sees a prune
 	// half done; a waiting request gives up when its context ends.
 	sem  chan struct{}
 	seq  int64 // 0: none
 	hash []byte
+	// failed is set when a check found a break: later checks verify in
+	// full until one passes, so a break among entries verified before the
+	// checkpoint keeps showing.
+	failed bool
 }
+
+// errReplaced is the reason a check gives when the checkpoint's entry was
+// removed or replaced.
+const errReplaced = "an entry iam verified was removed or replaced"
 
 func (c *checkpoint) lock(ctx context.Context) error {
 	select {
@@ -100,8 +111,10 @@ func (c *checkpoint) unlock() { <-c.sem }
 // anchor (entry 1 before any pruning). Entries verified before are not
 // read again, but they are counted, so a deleted entry still shows at
 // once; a changed one shows only in the next full verification, which
-// Prune runs daily. What verification can't detect at all is in
-// Verify's comment.
+// Prune runs daily. The last verified entry itself is reread: removing or
+// replacing it (truncating the newest entries, with or without appending
+// others) shows at once, and keeps showing until the process ends. What
+// verification can't detect at all is in Verify's comment.
 func (l *Log) Check(ctx context.Context, s *store.Store) (Status, error) {
 	if err := l.cp.lock(ctx); err != nil {
 		return Status{}, err
@@ -110,14 +123,31 @@ func (l *Log) Check(ctx context.Context, s *store.Store) (Status, error) {
 	return l.check(ctx, s, false)
 }
 
-// check is Check with l.cp locked; full ignores the checkpoint and
-// verifies everything from the anchor.
+// check is Check with l.cp locked; full ignores the checkpoint as a
+// starting point and verifies everything from the anchor, but still
+// reports a removed or replaced checkpoint entry, so a full check (as
+// Prune runs) can't move the checkpoint past the evidence.
 func (l *Log) check(ctx context.Context, s *store.Store, full bool) (Status, error) {
+	st, err := l.verifyChain(ctx, s, full || l.cp.failed)
+	if err != nil {
+		return Status{}, err
+	}
+	if st.Broken != nil {
+		l.cp.failed = true
+		return st, nil
+	}
+	l.cp.seq, l.cp.hash, l.cp.failed = st.Head, st.HeadHash, false
+	return st, nil
+}
+
+// verifyChain is check without updating the checkpoint.
+func (l *Log) verifyChain(ctx context.Context, s *store.Store, full bool) (Status, error) {
 	var (
 		st     Status
 		start  anchor
 		minSeq int64
-		cpHash []byte
+		count  int64
+		cpOK   bool // the checkpoint entry is still the one verified
 	)
 	err := s.Read(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx,
@@ -128,51 +158,48 @@ func (l *Log) check(ctx context.Context, s *store.Store, full bool) (Status, err
 		if err != nil {
 			return err
 		}
+		if l.cp.seq > 0 {
+			if cpOK, err = l.sameEntry(ctx, tx, l.cp.seq, l.cp.hash); err != nil {
+				return err
+			}
+		}
 		if start, err = l.readAnchor(ctx, tx); err != nil {
 			return err
 		}
 		// A deleted entry anywhere shows in the count, without verifying.
-		var count int64
-		if err := tx.QueryRowContext(ctx, `SELECT MIN(seq), COUNT(*) FROM audit_log`).Scan(&minSeq, &count); err != nil {
-			return err
-		}
-		if !full && count == st.Head-start.seq && l.cp.seq > start.seq && l.cp.seq <= st.Head {
-			err := tx.QueryRowContext(ctx, `SELECT hash FROM audit_log WHERE seq = ?`, l.cp.seq).Scan(&cpHash)
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil // a missing entry: verify from the anchor, which reports it
-			}
-			return err
-		}
-		return nil
+		return tx.QueryRowContext(ctx, `SELECT MIN(seq), COUNT(*) FROM audit_log`).Scan(&minSeq, &count)
 	})
 	if ce, ok := errors.AsType[*ChainError](err); ok {
-		l.cp.seq, l.cp.hash = 0, nil
 		st.Broken = ce
 		return st, nil
 	}
 	if err != nil {
 		return Status{}, fmt.Errorf("audit: check: %w", err)
 	}
+	if l.cp.seq > 0 && !cpOK {
+		st.Broken = &ChainError{Seq: l.cp.seq, Reason: errReplaced}
+		if st.Head > 0 {
+			st.First = start.seq + 1
+		}
+		return st, nil
+	}
 	if st.Head == 0 {
-		l.cp.seq, l.cp.hash = 0, nil
 		return st, nil
 	}
 	st.First = start.seq + 1
 	if minSeq < st.First {
 		// Pruning deletes these in the same transaction that appends
 		// the anchor, so they were written afterwards.
-		l.cp.seq, l.cp.hash = 0, nil
 		st.Broken = &ChainError{Seq: minSeq, Reason: "present although an earlier audit.pruned entry deleted it"}
 		return st, nil
 	}
 	from, prev := st.First, start.hash
-	if cpHash != nil && bytes.Equal(cpHash, l.cp.hash) {
+	if !full && count == st.Head-start.seq && l.cp.seq > start.seq {
 		from, prev = l.cp.seq+1, l.cp.hash
 	}
 	for lo := from; lo <= st.Head; lo += verifyChunk {
 		hi := min(lo+verifyChunk-1, st.Head)
 		if prev, err = l.verifyRange(ctx, s, lo, hi, prev); err != nil {
-			l.cp.seq, l.cp.hash = 0, nil
 			if ce, ok := errors.AsType[*ChainError](err); ok {
 				st.Broken = ce
 				return st, nil
@@ -180,6 +207,25 @@ func (l *Log) check(ctx context.Context, s *store.Store, full bool) (Status, err
 			return Status{}, err
 		}
 	}
-	l.cp.seq, l.cp.hash = st.Head, st.HeadHash
 	return st, nil
+}
+
+// sameEntry reports whether entry seq is there with the given hash, both
+// stored and recomputed: a replacement entry given a copy of the old hash
+// doesn't verify, and the entries appended after it would link to the
+// copy, so comparing the stored hash alone would miss it.
+func (l *Log) sameEntry(ctx context.Context, tx *sql.Tx, seq int64, hash []byte) (bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT `+entryColumns+` FROM audit_log WHERE seq = ?`, seq)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return false, rows.Err()
+	}
+	e, err := scanEntry(rows)
+	if err != nil {
+		return false, err
+	}
+	return hmac.Equal(e.Hash, hash) && hmac.Equal(l.mac(e), hash), nil
 }

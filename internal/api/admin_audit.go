@@ -76,7 +76,8 @@ func (a *API) ListAudit(w http.ResponseWriter, r *http.Request, _ audit.Actor) {
 // reports the result. First is the oldest entry kept (entries before it
 // were pruned). HeadHash lets the admin compare the newest entry with the
 // slog witness copy, which is how removal of the newest entries shows
-// (PRD §5.8).
+// after a restart (PRD §5.8); while the server runs, Check itself reports
+// the removal of entries it verified.
 func (a *API) AuditStatus(w http.ResponseWriter, r *http.Request, _ audit.Actor) {
 	st, err := a.log.Check(r.Context(), a.store)
 	if err != nil {
