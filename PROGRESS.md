@@ -1,12 +1,17 @@
 # Progress
 
-STATUS: DONE
+STATUS: BLOCKED
 
 `STATUS` is `RUNNING`, `DONE` (every PLAN.md task is `[x]` or `[!]` and nothing more can be built) or `BLOCKED` (every remaining `[ ]` task depends on a `[!]` one). The loop script stops on `DONE` or `BLOCKED`.
 
 ## Handoff notes
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
+
+### 2026-12-04 Navigation PRD drafted (branch `navi`); STATUS: BLOCKED on N.00
+- New `prd/prd-navigation.md` (Draft v1, cite `NAV §n`) from the owner Q&A: top bar on signed-in pages, home = My passkeys, `GET /api/me`, sign out, home links, phone layouts from 320 px. Ships as v0.2.0 in one PR from `navi`.
+- PLAN.md milestone N (N.00–N.99). N.00 is `[!]` until the owner approves the PRD (BLOCKED.md "N.00"); every other N task depends on it, hence BLOCKED.
+- `navi` branches from `main` at 4d57408 (= v0.1.0 + a test-only commit). CLAUDE.md, the loop prompt and the skills still name `build/iam`; N.01 updates them.
 
 ### 2026-12-04 CI.99 CI green on the PR; STATUS: DONE
 - All green on HEAD 8890aaf: push run 47325039234 (attempt 1 and a rerun, attempt 2) and PR run 47325047212. E2E 243 passed each time. PR #6 body has a new "CI" section with the gate table and a "CI fixes" milestone line.

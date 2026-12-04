@@ -102,3 +102,10 @@ Things only the owner can settle. Each entry:
   3. CLI writers (`iam backup`, `iam admin create/reenroll`) run when the signing keys don't decrypt, writing audit entries under a new key (root cause of M5.R1). Options: A they refuse like `iam serve` (§5.5) until `--emergency` runs, so the daily backup fails loudly during a lost-key incident; B keep running (M5.R1 only adds a message). Recommendation: A.
 - Tasks skipped because of it: none yet; each becomes a task after the decision.
 - **Decided by the owner (2026-12-04):** 1 B (key fingerprint, M5.R5), 2 C (document, M5.R7), 3 A (CLI writers refuse, M5.R6). PRD v3.3 §12.3.
+
+## N.00: the navigation PRD needs the owner's review before the build starts
+- Date: 2026-12-04
+- What blocks it: `prd/prd-navigation.md` is Draft v1, written from the owner Q&A of 2026-12-04 (NAV §10). The owner asked to review it before any build work.
+- Options: A approve as written; B approve with changes to §11's open items (the `/signed-out` link, the bar's admin flag going stale until a reload); C send it back with other changes.
+- Recommendation: A.
+- Tasks skipped because of it: N.01–N.99 (all depend on N.00).
