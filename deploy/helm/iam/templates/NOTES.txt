@@ -13,4 +13,5 @@ access to its PVCs or the master-key Secret, can become admin or read the
 database. Restrict these with namespace RBAC.
 
 Back up the master-key Secret separately from the database. Daily database
-copies go to PVC backup-{{ $fullname }}-0 ({{ .Values.backup.schedule }}).
+copies go to PVC backup-{{ $fullname }}-0 ({{ .Values.backup.schedule }}),
+as iam-<UTC date>.db; the newest 14 are kept.

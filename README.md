@@ -48,7 +48,8 @@ Open the enrollment link in a browser, accept the self-signed certificate, and c
 iam serve                       run the server
 iam admin create <username>     create an admin and print an enrollment link
 iam admin reenroll <username>   print a re-enroll link (1 h); using it replaces all passkeys
-iam backup <file>               consistent copy of the database while the server runs
+iam backup <file|dir>           consistent copy of the database while the server runs;
+                                a directory gets iam-<UTC date>.db, and the newest 14 are kept
 iam keys rotate [--emergency]   start a key rotation; --emergency replaces all keys at once
 ```
 

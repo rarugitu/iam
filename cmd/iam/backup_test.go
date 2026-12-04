@@ -196,3 +196,232 @@ func TestBackupWhileServerWrites(t *testing.T) {
 		t.Errorf("live audit entries = %d, want %d", n, 2*backups+serverWrites)
 	}
 }
+
+// backupDay is day n (1-based) of the dated-backup tests, in a zone east
+// of UTC at 01:00 local, so a name taken from local time would be a day
+// late: the date in the name is UTC (PRD §8 "iam-<UTC date>.db").
+func backupDay(n int) time.Time {
+	zone := time.FixedZone("UTC+2", 2*60*60)
+	return time.Date(2026, 11, n, 1, 0, 0, 0, zone)
+}
+
+// dated returns the copy name for day n.
+func dated(n int) string {
+	return "iam-" + backupDay(n).UTC().Format(time.DateOnly) + ".db"
+}
+
+// dirNames lists the names in dir.
+func dirNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+// `iam backup <dir>` (PRD §8): one `iam-<UTC date>.db` per day; after 15
+// daily runs 14 remain and the oldest is gone. Names that aren't exactly a
+// dated copy, and dated names that aren't regular files, are never
+// touched. A second run on the same day replaces that day's copy.
+func TestBackupDir(t *testing.T) {
+	e := newCLIEnv(t)
+	e.token(e.run("admin", "create", "alice"))
+	dir := t.TempDir()
+	others := []string{
+		"iam.db",                // the fixed file of the chart before PRD v3.2
+		"iam-2026-10-01.db.bak", // suffix
+		"xiam-2026-10-01.db",    // prefix
+		"iam-2026-13-01.db",     // not a date
+		"iam-2026-02-30.db",     // not a date
+		"iam-26-10-01.db",       // short year
+		"IAM-2026-10-01.db",     // case
+		"notes.txt",
+	}
+	for _, name := range others {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Dated names that aren't regular files: a directory and a symlink.
+	if err := os.Mkdir(filepath.Join(dir, "iam-2000-01-01.db"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "notes.txt"), filepath.Join(dir, "iam-2000-01-02.db")); err != nil {
+		t.Fatal(err)
+	}
+	others = append(others, "iam-2000-01-01.db", "iam-2000-01-02.db")
+
+	for day := 1; day <= 16; day++ {
+		e.now = func() time.Time { return backupDay(day) }
+		r := e.run("backup", dir)
+		if r.code != exitOK {
+			t.Fatalf("day %d: exit %d, stderr %q", day, r.code, r.stderr)
+		}
+		path := filepath.Join(dir, dated(day))
+		want := "backup written to " + path + "\n"
+		if day > backupsKept {
+			want += "removed old backup " + filepath.Join(dir, dated(day-backupsKept)) + "\n"
+		}
+		if r.stdout != want {
+			t.Errorf("day %d: stdout = %q, want %q", day, r.stdout, want)
+		}
+		head, _ := e.checkCopy(path)
+		if head.Action != "backup.started" || head.Details != "file="+path {
+			t.Errorf("day %d: copy's newest entry = %+v", day, head)
+		}
+		for _, f := range []string{path + "-wal", path + "-shm"} {
+			os.Remove(f) // made by opening the copy
+		}
+	}
+	var want []string
+	for day := 16 - backupsKept + 1; day <= 16; day++ {
+		want = append(want, dated(day))
+	}
+	want = append(want, others...)
+	slices.Sort(want)
+	if got := dirNames(t, dir); !slices.Equal(got, want) {
+		t.Errorf("dir = %v\nwant %v", got, want)
+	}
+	for _, name := range others[:8] {
+		if b, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(b) != "keep" {
+			t.Errorf("%s changed: %q, %v", name, b, err)
+		}
+	}
+
+	// The removals are on record in backup.written.
+	var details []string
+	s, _ := e.open()
+	if err := s.Read(t.Context(), func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(t.Context(), `SELECT details FROM audit_log WHERE action = 'backup.written' ORDER BY seq`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var d string
+			if err := rows.Scan(&d); err != nil {
+				return err
+			}
+			details = append(details, d)
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if len(details) != 16 {
+		t.Fatalf("backup.written entries = %d, want 16", len(details))
+	}
+	if want := "file=" + filepath.Join(dir, dated(15)) + " removed=" + dated(1); details[14] != want {
+		t.Errorf("day 15 backup.written = %q, want %q", details[14], want)
+	}
+	if want := "file=" + filepath.Join(dir, dated(3)); details[2] != want {
+		t.Errorf("day 3 backup.written = %q, want %q", details[2], want)
+	}
+
+	// Same day again: that day's copy is replaced, nothing is removed.
+	before := dirNames(t, dir)
+	r := e.run("backup", dir+string(os.PathSeparator))
+	if r.code != exitOK || r.stdout != "backup written to "+filepath.Join(dir, dated(16))+"\n" {
+		t.Fatalf("same day: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
+	}
+	if got := dirNames(t, dir); !slices.Equal(got, before) {
+		t.Errorf("same day: dir = %v, want %v", got, before)
+	}
+	head, _ := e.checkCopy(filepath.Join(dir, dated(16)))
+	if want := e.verify() - 1; head.Seq != want {
+		t.Errorf("same day: copy's head = %d, want %d (the second run's backup.started)", head.Seq, want)
+	}
+}
+
+// fillBackups writes copies named for days first..last into dir.
+func fillBackups(t *testing.T, dir string, first, last int) {
+	t.Helper()
+	for day := first; day <= last; day++ {
+		if err := os.WriteFile(filepath.Join(dir, dated(day)), []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A failed backup deletes nothing (PRD §8 keeps copies only once the new
+// one is in place): here the day's name is the live database, which
+// Backup refuses. The attempt is audited, and nothing claims it was
+// written.
+func TestBackupDirFailedDeletesNothing(t *testing.T) {
+	e := newCLIEnv(t)
+	dir := t.TempDir()
+	e.now = func() time.Time { return backupDay(20) }
+	e.dbPath = filepath.Join(dir, dated(20))
+	e.vars[envDB] = e.dbPath
+	e.token(e.run("admin", "create", "alice"))
+	fillBackups(t, dir, 1, 19)
+	before := dirNames(t, dir)
+
+	r := e.run("backup", dir)
+	if r.code != exitError || !strings.Contains(r.stderr, "is the live database") {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	if strings.Contains(r.stdout, "removed") {
+		t.Errorf("stdout = %q", r.stdout)
+	}
+	if got := dirNames(t, dir); !slices.Equal(got, before) {
+		t.Errorf("dir = %v, want %v", got, before)
+	}
+	if got := e.actions(); got[len(got)-1] != "cli backup.started" {
+		t.Errorf("audit = %v, want it to end with cli backup.started", got)
+	}
+	e.verify()
+}
+
+// Pruning never deletes the live database, even when IAM_DB sits in the
+// backup directory under an old dated name, and always keeps the copy it
+// just wrote, even when the directory holds newer (future-dated) copies.
+func TestBackupDirKeepsLiveAndNew(t *testing.T) {
+	e := newCLIEnv(t)
+	dir := t.TempDir()
+	e.dbPath = filepath.Join(dir, "iam-2000-01-01.db")
+	e.vars[envDB] = e.dbPath
+	e.token(e.run("admin", "create", "alice"))
+	fillBackups(t, dir, 2, 30) // 29 copies, some after the run's day
+	e.now = func() time.Time { return backupDay(1) }
+
+	r := e.run("backup", dir)
+	if r.code != exitOK {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	var want []string
+	want = append(want, "iam-2000-01-01.db", dated(1))
+	for day := 30 - (backupsKept - 1) + 1; day <= 30; day++ {
+		want = append(want, dated(day))
+	}
+	slices.Sort(want)
+	if got := dirNames(t, dir); !slices.Equal(got, want) {
+		t.Errorf("dir = %v\nwant %v", got, want)
+	}
+	if status, _ := e.user("alice"); status != "invited" {
+		t.Errorf("live database lost alice: %q", status)
+	}
+	e.checkCopy(filepath.Join(dir, dated(1)))
+	e.verify()
+}
+
+// A path ending in a separator that isn't a directory is refused before
+// anything is written or audited.
+func TestBackupDirMissing(t *testing.T) {
+	e := newCLIEnv(t)
+	e.token(e.run("admin", "create", "alice"))
+	missing := filepath.Join(t.TempDir(), "nope") + string(os.PathSeparator)
+	r := e.run("backup", missing)
+	if r.code != exitError || !strings.Contains(r.stderr, "is not a directory") {
+		t.Fatalf("exit %d, stderr %q", r.code, r.stderr)
+	}
+	if got := e.actions(); len(got) != 3 {
+		t.Errorf("audit = %v, want alice's 3 entries", got)
+	}
+}

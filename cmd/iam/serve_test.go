@@ -113,7 +113,7 @@ func TestServe(t *testing.T) {
 	stderr := &syncBuffer{}
 	done := make(chan int, 1)
 	go func() {
-		done <- run(ctx, []string{"serve"}, func(k string) string { return e.vars[k] }, io.Discard, stderr)
+		done <- run(ctx, []string{"serve"}, func(k string) string { return e.vars[k] }, time.Now, io.Discard, stderr)
 	}()
 
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}

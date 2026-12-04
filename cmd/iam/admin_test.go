@@ -32,6 +32,7 @@ type cliEnv struct {
 	vars   map[string]string
 	dbPath string
 	key    []byte
+	now    func() time.Time // time.Now unless a test sets it
 }
 
 func newCLIEnv(t *testing.T) *cliEnv {
@@ -43,7 +44,7 @@ func newCLIEnv(t *testing.T) *cliEnv {
 		t.Fatal(err)
 	}
 	dbPath := filepath.Join(dir, "iam.db")
-	return &cliEnv{t: t, dbPath: dbPath, key: key, vars: map[string]string{
+	return &cliEnv{t: t, dbPath: dbPath, key: key, now: time.Now, vars: map[string]string{
 		envIssuer:        testIssuer,
 		envDB:            dbPath,
 		envMasterKeyFile: keyFile,
@@ -57,7 +58,7 @@ type result struct {
 
 func (e *cliEnv) run(args ...string) result {
 	var stdout, stderr bytes.Buffer
-	code := run(e.t.Context(), args, func(k string) string { return e.vars[k] }, &stdout, &stderr)
+	code := run(e.t.Context(), args, func(k string) string { return e.vars[k] }, e.now, &stdout, &stderr)
 	return result{code, stdout.String(), stderr.String()}
 }
 

@@ -2,29 +2,54 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/store"
 )
 
-// backupCmd runs `iam backup <file>` (PRD §8): a consistent copy of the
-// live database while the server runs, replacing file if it exists. The
-// command is audited like every CLI action (PRD §5.8): backup.started is
-// written first, so a copy is never made without a record and every copy
-// holds the record of its own making; backup.written follows once the
-// copy is in place, so the live log tells finished backups from failed
-// ones. A failed copy leaves the previous file in place. The audit witness
-// goes to stderr.
+// backupsKept is how many dated copies `iam backup <dir>` keeps, the new
+// one included (PRD §8: daily backups kept 14 days).
+const backupsKept = 14
+
+// datedBackup matches the names `iam backup <dir>` writes; group 1 is the
+// UTC date. Pruning touches no other name.
+var datedBackup = regexp.MustCompile(`^iam-([0-9]{4}-[0-9]{2}-[0-9]{2})\.db$`)
+
+// backupCmd runs `iam backup <file|dir>` (PRD §8): a consistent copy of the
+// live database while the server runs. A file argument is replaced if it
+// exists. An existing directory gets `iam-<UTC date>.db` (a second run on
+// the same day replaces that day's copy), and once the copy is in place
+// the oldest dated copies beyond backupsKept are deleted; a failed copy
+// deletes nothing.
+//
+// The command is audited like every CLI action (PRD §5.8): backup.started
+// is written first, so a copy is never made without a record and every
+// copy holds the record of its own making; backup.written follows once the
+// copy is in place (and old copies are pruned, which it lists), so the
+// live log tells finished backups from failed ones. A failed copy leaves
+// the previous file in place. The audit witness goes to stderr.
 func backupCmd(ctx context.Context, cmd command, env env) error {
 	cfg, err := loadConfig(env.getenv, envDB, envMasterKeyFile)
 	if err != nil {
 		return err
 	}
+	target, dir := cmd.arg, ""
+	if fi, err := os.Stat(cmd.arg); err == nil && fi.IsDir() {
+		dir = cmd.arg
+		target = filepath.Join(dir, "iam-"+env.now().UTC().Format(time.DateOnly)+".db")
+	} else if strings.HasSuffix(cmd.arg, string(os.PathSeparator)) {
+		return fmt.Errorf("%s is not a directory", cmd.arg)
+	}
 	logger := slog.New(slog.NewJSONHandler(env.stderr, nil))
-	log, err := audit.New(cfg.masterKey, logger, time.Now)
+	log, err := audit.New(cfg.masterKey, logger, env.now)
 	if err != nil {
 		return err
 	}
@@ -34,20 +59,89 @@ func backupCmd(ctx context.Context, cmd command, env env) error {
 	}
 	defer s.Close()
 	err = log.Write(ctx, s, func(tx *audit.Tx) error {
-		return tx.Record(ctx, cliActor, "backup.started", "", "file="+cmd.arg)
+		return tx.Record(ctx, cliActor, "backup.started", "", "file="+target)
 	})
 	if err != nil {
 		return err
 	}
-	if err := s.Backup(ctx, cmd.arg); err != nil {
+	if err := s.Backup(ctx, target); err != nil {
 		return err
+	}
+	details := "file=" + target
+	var removed []string
+	var pruneErr error
+	if dir != "" {
+		removed, pruneErr = pruneBackups(dir, filepath.Base(target), cfg.db)
+		if len(removed) > 0 {
+			details += " removed=" + strings.Join(removed, ",")
+		}
 	}
 	err = log.Write(ctx, s, func(tx *audit.Tx) error {
-		return tx.Record(ctx, cliActor, "backup.written", "", "file="+cmd.arg)
+		return tx.Record(ctx, cliActor, "backup.written", "", details)
 	})
 	if err != nil {
-		return fmt.Errorf("backup written to %s, but not recorded: %w", cmd.arg, err)
+		return fmt.Errorf("backup written to %s, but not recorded: %w", target, err)
 	}
-	_, err = fmt.Fprintf(env.stdout, "backup written to %s\n", cmd.arg)
-	return err
+	if _, err := fmt.Fprintf(env.stdout, "backup written to %s\n", target); err != nil {
+		return err
+	}
+	for _, name := range removed {
+		if _, err := fmt.Fprintf(env.stdout, "removed old backup %s\n", filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	if pruneErr != nil {
+		return fmt.Errorf("backup written to %s, but old copies not pruned: %w", target, pruneErr)
+	}
+	return nil
+}
+
+// pruneBackups deletes the oldest dated copies in dir so that backupsKept
+// remain, counting current (the copy just written, always kept). It
+// considers only regular files whose whole name is `iam-<valid date>.db`,
+// never the live database (live, as named by IAM_DB), and returns the
+// names it removed, oldest first.
+func pruneBackups(dir, current, live string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var older []string // ReadDir sorts by name, and so by date
+	for _, e := range entries {
+		m := datedBackup.FindStringSubmatch(e.Name())
+		if m == nil || e.Name() == current || !e.Type().IsRegular() {
+			continue
+		}
+		if _, err := time.Parse(time.DateOnly, m[1]); err != nil {
+			continue
+		}
+		if sameFile(filepath.Join(dir, e.Name()), live) {
+			continue
+		}
+		older = append(older, e.Name())
+	}
+	excess := len(older) - (backupsKept - 1)
+	if excess <= 0 {
+		return nil, nil
+	}
+	var removed []string
+	var errs []error
+	for _, name := range older[:excess] {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		removed = append(removed, name)
+	}
+	return removed, errors.Join(errs...)
+}
+
+// sameFile reports whether a and b name the same existing file.
+func sameFile(a, b string) bool {
+	fa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	fb, err := os.Stat(b)
+	return err == nil && os.SameFile(fa, fb)
 }

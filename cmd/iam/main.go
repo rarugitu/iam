@@ -8,13 +8,14 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 )
 
 const usage = `usage:
   iam serve
   iam admin create <username>
   iam admin reenroll <username>
-  iam backup <file>
+  iam backup <file|dir>
   iam keys rotate [--emergency]
 `
 
@@ -30,19 +31,19 @@ func main() {
 	// After the first signal, restore default handling so a second one
 	// kills the process instead of waiting out the drain.
 	context.AfterFunc(ctx, stop)
-	code := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
+	code := run(ctx, os.Args[1:], os.Getenv, time.Now, os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
 }
 
 // run dispatches a subcommand and returns the process exit code.
-func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, getenv func(string) string, now func() time.Time, stdout, stderr io.Writer) int {
 	cmd, err := parse(args)
 	if err != nil {
 		fmt.Fprintf(stderr, "iam: %v\n%s", err, usage)
 		return exitUsage
 	}
-	if err := cmd.run(ctx, cmd, env{getenv: getenv, stdout: stdout, stderr: stderr}); err != nil {
+	if err := cmd.run(ctx, cmd, env{getenv: getenv, now: now, stdout: stdout, stderr: stderr}); err != nil {
 		fmt.Fprintf(stderr, "iam %s: %v\n", cmd.name, err)
 		return exitError
 	}
@@ -52,7 +53,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 // command is a parsed invocation.
 type command struct {
 	name      string
-	arg       string // username or backup file
+	arg       string // username, or backup file or directory
 	emergency bool
 	run       func(ctx context.Context, cmd command, env env) error
 }
@@ -60,6 +61,7 @@ type command struct {
 // env is the process environment a command runs in.
 type env struct {
 	getenv         func(string) string
+	now            func() time.Time // the date of `iam backup <dir>` copies
 	stdout, stderr io.Writer
 }
 
@@ -84,7 +86,7 @@ func parse(args []string) (command, error) {
 		return command{name: "admin " + args[1], arg: args[2], run: run}, nil
 	case "backup":
 		if len(args) != 2 {
-			return command{}, fmt.Errorf("expected backup <file>")
+			return command{}, fmt.Errorf("expected backup <file|dir>")
 		}
 		return command{name: "backup", arg: args[1], run: backupCmd}, nil
 	case "keys":

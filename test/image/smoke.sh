@@ -12,9 +12,10 @@
 # read-only root filesystem, no capabilities, no network, the DB and the
 # backup on separate mounted volumes and the master key as a read-only
 # file. First `iam admin create` makes a real DB on the data volume, then
-# `iam backup` copies it to the backup volume, and a second `iam backup`
-# opens that copy as its DB; all three must exit 0. A non-static binary or
-# a write outside the volumes fails here.
+# `iam backup /backup` copies it to the backup volume as the CronJob does
+# (one dated copy), and a second `iam backup` opens that copy as its DB;
+# all three must exit 0. A non-static binary or a write outside the
+# volumes fails here.
 #
 # The master key is a throwaway made here, and the enrollment link that
 # `admin create` prints is discarded: neither reaches the log.
@@ -66,9 +67,15 @@ echo "entrypoint and user: ok"
 iam admin create smoke >/dev/null
 echo "admin create: ok"
 
-iam backup /backup/iam.db
+# The CronJob's directory form: one iam-<UTC date>.db in /backup.
+iam backup /backup
+copies=("$dir"/backup/iam-????-??-??.db)
+if [ "${#copies[@]}" -ne 1 ] || [ ! -s "${copies[0]}" ]; then
+	echo "smoke: backup dir holds ${copies[*]}, want one iam-<date>.db" >&2
+	exit 1
+fi
+copy=/backup/$(basename "${copies[0]}")
 # The copy belongs to 65532 with mode 0600, so check it from the image:
 # opening it as the DB and backing it up again must work too.
-test -s "$dir/backup/iam.db"
-smoke_db=/backup/iam.db iam backup /data/check.db
+smoke_db=$copy iam backup /data/check.db
 echo "image smoke test passed: $image"

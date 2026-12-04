@@ -15,7 +15,7 @@ With those, the chart creates these objects:
 | Pod | `iam-0` |
 | TLS Secret (written by cert-manager) | `iam-tls` |
 | Database claim, mounted at `/data`; the DB is `/data/iam.db` | `data-iam-0` |
-| Backup claim, mounted at `/backup` by the backup job; the copy is `/backup/iam.db` | `backup-iam-0` |
+| Backup claim, mounted at `/backup` by the backup job; the copies are `/backup/iam-<UTC date>.db`, 14 kept | `backup-iam-0` |
 | Backup CronJob | `iam-backup` |
 
 A release whose name contains `iam` (e.g. `iam-prod`) uses that name as the base for every object. Any other release name, say `auth`, gets the base name `auth-iam` (pod `auth-iam-0`, claim `data-auth-iam-0`, and so on).
@@ -87,7 +87,7 @@ The image is distroless: it has no shell, and the binary is `/iam`. CLI commands
 
 ### Upgrade
 
-A new version may migrate the schema, and migrations are forward-only: an older binary refuses a newer database ("database schema version N is newer than this binary"). In that case, going back means restoring the pre-upgrade backup. There is only one on-cluster copy (see [Backups](#backups)), and the next scheduled run, made by the new version, would replace it. So suspend the backup CronJob, take a manual backup, and upgrade:
+A new version may migrate the schema, and migrations are forward-only: an older binary refuses a newer database ("database schema version N is newer than this binary"). In that case, going back means restoring the pre-upgrade backup. A backup run replaces the copy of its UTC day (see [Backups](#backups)), so a scheduled run later that day, made by the new version, would replace the pre-upgrade copy. So suspend the backup CronJob, take a manual backup, and upgrade:
 
 ```bash
 kubectl -n iam patch cronjob iam-backup -p '{"spec":{"suspend":true}}'
@@ -145,23 +145,25 @@ The command prints a link. For an active user it is a re-enroll link, valid 1 h:
 
 ## Backups
 
-The CronJob `iam-backup` runs `/iam backup /backup/iam.db` daily (`backup.schedule`). It runs on iam's node, because the database volume is ReadWriteOnce. The copy is made with `VACUUM INTO` while the server runs, and it is a single self-contained SQLite file (no `-wal`). Each run is audited as `backup.started` (the copy contains this entry) and `backup.written`.
+The CronJob `iam-backup` runs `/iam backup /backup` daily (`backup.schedule`). It runs on iam's node, because the database volume is ReadWriteOnce. The copy is made with `VACUUM INTO` while the server runs, and it is a single self-contained SQLite file (no `-wal`). Each run is audited as `backup.started` (the copy contains this entry) and `backup.written`, which also names the old copies the run deleted.
 
-**Today only one copy exists.** Each run replaces `/backup/iam.db`. The replace is atomic, so a failed run keeps the previous copy. Keeping 14 dated copies is an open decision (BLOCKED.md, M4.02). Until then, the cluster's backup tooling must copy the backup volume, or snapshot it daily, and keep 14 days (§8, §12.1). Getting copies off the cluster is that tooling's job in any case (§8).
+Each run writes `/backup/iam-<UTC date>.db`, for example `/backup/iam-2026-12-04.db`; a second run on the same UTC day replaces that day's copy. The copy is written to a temporary file and renamed into place, so a failed run keeps the earlier copies. Once the new copy is in place, the run deletes the oldest dated copies so that 14 remain, the new one included (§8, §12.1). It deletes only regular files named exactly `iam-YYYY-MM-DD.db`; other files on the backup volume stay. The volume holds 15 copies at a time (14 plus the one being written): the default `backup.size` of 16Gi fits a database of up to about 1 GB (3,000 users and a year of audit entries take about 411 MB). Getting copies off the cluster is the job of the cluster's backup tooling (§8).
 
-Back up on demand, e.g. before an upgrade. A manual run also replaces the one copy. It ignores the CronJob's `concurrencyPolicy`, so first make sure no backup job is active (`kubectl -n iam get jobs`, COMPLETIONS `0/1`): two runs would write the same temporary file. If the job fails, `wait` runs until its timeout, and `kubectl logs` shows why:
+Charts before PRD v3.2 wrote one fixed file, `/backup/iam.db`. The dated runs leave it alone; delete it by hand once dated copies exist.
+
+Back up on demand, e.g. before an upgrade. A manual run replaces that day's copy, and may delete the oldest one. It ignores the CronJob's `concurrencyPolicy`, so first make sure no backup job is active (`kubectl -n iam get jobs`, COMPLETIONS `0/1`): two runs would write the same temporary file. If the job fails, `wait` runs until its timeout, and `kubectl logs` shows why:
 
 ```bash
 kubectl -n iam get jobs
 kubectl -n iam create job --from=cronjob/iam-backup iam-backup-manual
 kubectl -n iam wait --for=condition=Complete job/iam-backup-manual --timeout=30m
-kubectl -n iam logs job/iam-backup-manual      # "backup written to /backup/iam.db" plus the audit JSON
+kubectl -n iam logs job/iam-backup-manual      # "backup written to /backup/iam-<date>.db", any "removed old backup" lines, and the audit JSON
 kubectl -n iam delete job iam-backup-manual
 ```
 
 Check that backups run: `kubectl -n iam get cronjob iam-backup` (LAST SCHEDULE) and `kubectl -n iam get jobs`.
 
-To copy the latest backup to your machine, use a helper pod that mounts the backup claim read-only. The StatefulSet attaches both of its claims to `iam-0`'s node, so the helper must run there too (pod affinity). It needs a shell and `tar` for `kubectl cp`, so it uses Alpine, pinned by digest:
+To copy a backup to your machine, use a helper pod that mounts the backup claim read-only. The StatefulSet attaches both of its claims to `iam-0`'s node, so the helper must run there too (pod affinity). It needs a shell and `tar` for `kubectl cp`, so it uses Alpine, pinned by digest:
 
 ```bash
 kubectl -n iam apply -f - <<'EOF'
@@ -196,7 +198,8 @@ spec:
 EOF
 kubectl -n iam wait --for=condition=Ready pod/iam-backup-copy --timeout=5m
 umask 077   # kubectl cp doesn't keep the copy's 0600 mode
-kubectl -n iam cp iam-backup-copy:/backup/iam.db ./iam-backup.db
+kubectl -n iam exec iam-backup-copy -- ls -l /backup      # pick a date
+kubectl -n iam cp iam-backup-copy:/backup/iam-YYYY-MM-DD.db ./iam-backup.db
 kubectl -n iam delete pod iam-backup-copy
 ```
 
@@ -252,12 +255,12 @@ A backup only opens with the master key that was current when the backup was mad
    kubectl -n iam exec iam-restore -- ls -l --full-time /data /backup
    ```
 
-   When you restore to undo damage, check the time of `/backup/iam.db`: a copy made after the damage contains it.
+   Pick a copy by its date (UTC). When you restore to undo damage, take one made before the damage: a later copy contains it.
 
-3. Put the backup in place as `/data/iam.db.new`. Use the on-cluster copy:
+3. Put the backup in place as `/data/iam.db.new`. Use an on-cluster copy:
 
    ```bash
-   kubectl -n iam exec iam-restore -- cp /backup/iam.db /data/iam.db.new
+   kubectl -n iam exec iam-restore -- cp /backup/iam-YYYY-MM-DD.db /data/iam.db.new
    ```
 
    or a copy from elsewhere, for example one from the cluster's backup tooling or from [Backups](#backups):
@@ -266,7 +269,7 @@ A backup only opens with the master key that was current when the backup was mad
    kubectl -n iam cp ./iam-backup.db iam-restore:/data/iam.db.new
    ```
 
-   Restore only files written by `iam backup` (`/backup/iam.db`, or copies of the backup volume). A snapshot of the database volume `data-iam-0` holds a live WAL database: `iam.db` alone misses the transactions still in `iam.db-wal`. To use one, restore the whole volume instead of following these steps.
+   Restore only files written by `iam backup` (`/backup/iam-<date>.db`, or copies of the backup volume). A snapshot of the database volume `data-iam-0` holds a live WAL database: `iam.db` alone misses the transactions still in `iam.db-wal`. To use one, restore the whole volume instead of following these steps.
 
 4. Move the current database and its `-wal` and `-shm` files aside, then swap the backup in. A stale `-wal` file next to a replaced database corrupts it, so none may remain:
 

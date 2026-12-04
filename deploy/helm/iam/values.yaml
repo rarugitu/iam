@@ -41,7 +41,8 @@ storage:
   storageClass: ""
   size: 2Gi
 
-# Daily backup (PRD §8): `iam backup` on iam's node into a separate volume.
+# Daily backup (PRD §8): `iam backup` on iam's node into a separate volume,
+# as dated copies with the newest 14 kept; size it for 15 database copies.
 backup:
   schedule: "0 3 * * *"
   # Required: a storage class with encryption at rest (PRD §8).

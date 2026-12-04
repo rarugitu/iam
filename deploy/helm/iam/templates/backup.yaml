@@ -6,9 +6,9 @@
 # in iam's zone, is Bound before the first backup runs, and is kept when the
 # release is uninstalled, like the data volume.
 #
-# Open item (BLOCKED.md, M4.02): the distroless image has no shell, so the
-# job writes one fixed file, replaced on each run; date-stamped names and
-# keeping 14 copies wait for the owner's decision.
+# `iam backup /backup` writes /backup/iam-<UTC date>.db and deletes the
+# oldest dated copies beyond 14 (PRD §8); the image has no shell, so the
+# naming and pruning live in the binary.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -50,7 +50,7 @@ spec:
             - name: backup
               image: {{ include "iam.image" . }}
               imagePullPolicy: IfNotPresent
-              command: ["/iam", "backup", "/backup/iam.db"]
+              command: ["/iam", "backup", "/backup"]
               # `iam backup` writes audit entries to the live DB, so it
               # needs the DB and the master key (PRD §5.8).
               env:
