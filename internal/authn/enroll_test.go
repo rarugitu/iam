@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -385,4 +386,146 @@ func TestEnrollWithCeremony(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM passkeys WHERE credential_id = ? AND public_key = ?`, k.ID, cred.PublicKey); n != 1 {
 		t.Errorf("ceremony credential not stored")
 	}
+}
+
+// dump returns every row of the tables re-enrollment touches, plus the
+// audit chain head, as text: equal dumps mean nothing changed.
+func (e *env) dump() string {
+	e.t.Helper()
+	var b strings.Builder
+	err := e.store.Read(e.t.Context(), func(tx *sql.Tx) error {
+		for _, q := range []string{
+			`SELECT sub || '|' || username || '|' || status FROM users ORDER BY sub`,
+			`SELECT id || '|' || hex(credential_id) || '|' || user_sub || '|' || hex(public_key) || '|' ||
+				sign_count || '|' || backup_eligible || '|' || name || '|' || created_at FROM passkeys ORDER BY id`,
+			`SELECT hex(id_hash) || '|' || user_sub || '|' || auth_time || '|' || last_active || '|' || created_at
+				FROM sessions ORDER BY id_hash`,
+			`SELECT user_sub || '|' || hex(token_hash) || '|' || kind || '|' || expires_at FROM invites ORDER BY user_sub`,
+			`SELECT count(*) || '|' || coalesce(max(seq), 0) || '|' || coalesce((SELECT hex(hash) FROM audit_log
+				ORDER BY seq DESC LIMIT 1), '') FROM audit_log`,
+		} {
+			rows, err := tx.QueryContext(e.t.Context(), q)
+			if err != nil {
+				return fmt.Errorf("%s: %w", q, err)
+			}
+			for rows.Next() {
+				var s string
+				if err := rows.Scan(&s); err != nil {
+					rows.Close()
+					return err
+				}
+				b.WriteString(s + "\n")
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			if err := rows.Close(); err != nil {
+				return err
+			}
+			b.WriteString("--\n")
+		}
+		return nil
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return b.String()
+}
+
+// Re-enrollment deletes the user's passkeys and ends their sessions before
+// it stores the new passkey, all in one transaction (PRD §5.2). A refusal
+// must roll every step back: the old passkeys, the sessions, the link, the
+// session.ended entry and the user's status all survive, for the user and
+// for the other user involved.
+func TestReenrollRefusedRollsBack(t *testing.T) {
+	e := newEnv(t)
+	// bob and carol are active with 2 passkeys and 2 sessions each.
+	bob := e.user("bob", rbac.StatusInvited)
+	carol := e.user("carol", rbac.StatusInvited)
+	carolCred := fakeCred(t, 3, true)
+	for _, u := range []struct {
+		sub  string
+		cred *webauthn.Credential
+	}{{bob, fakeCred(t, 7, true)}, {carol, carolCred}} {
+		if _, err := e.enroll(e.mustIssue(u.sub, t0).Token, u.sub, u.cred, t0); err != nil {
+			t.Fatal(err)
+		}
+		second := fakeCred(t, 0, false)
+		e.exec(`INSERT INTO passkeys (credential_id, user_sub, public_key, sign_count, backup_eligible, name, created_at)
+			VALUES (?, ?, ?, 0, 0, 'second', ?)`, second.ID, u.sub, second.PublicKey, t0.Unix())
+		e.session(u.sub, t0)
+		e.session(u.sub, t0.Add(time.Minute))
+	}
+	bobLink := e.mustIssue(bob, t0)
+	carolLink := e.mustIssue(carol, t0)
+	if bobLink.Kind != LinkReenroll || carolLink.Kind != LinkReenroll {
+		t.Fatalf("kinds %s, %s; want reenroll", bobLink.Kind, carolLink.Kind)
+	}
+	before := e.dump()
+	logsBefore := e.logs.Len()
+
+	cases := []struct {
+		name  string
+		token string
+		cred  *webauthn.Credential
+		now   time.Time
+		want  error
+		// deleted: the failure comes after the deletes, so the
+		// transaction must see bob without passkeys or sessions when
+		// Enroll returns. This guards the test itself: a refusal that
+		// happens earlier would pass without exercising the rollback.
+		deleted bool
+	}{
+		{"credential ID registered to another user", bobLink.Token, carolCred, t0.Add(time.Minute), ErrPasskeyRegistered, true},
+		{"link expired mid-ceremony", bobLink.Token, fakeCred(t, 0, true), t0.Add(ReenrollLinkTTL), ErrInvalidLink, false},
+		{"another user's link", carolLink.Token, fakeCred(t, 0, true), t0.Add(time.Minute), ErrInvalidLink, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var passkeys, sessions int
+			err := e.write(func(ctx context.Context, tx *audit.Tx) error {
+				_, err := Enroll(ctx, tx, testClientIP, c.now, c.token, bob, c.cred)
+				// Still inside the transaction, before the rollback.
+				if qerr := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM passkeys WHERE user_sub = ?),
+					(SELECT count(*) FROM sessions WHERE user_sub = ?)`, bob, bob).Scan(&passkeys, &sessions); qerr != nil {
+					t.Fatal(qerr)
+				}
+				return err
+			})
+			if !errors.Is(err, c.want) {
+				t.Fatalf("err = %v, want %v", err, c.want)
+			}
+			if deleted := passkeys == 0 && sessions == 0; deleted != c.deleted {
+				t.Fatalf("in the transaction bob had %d passkeys and %d sessions; want deleted = %v", passkeys, sessions, c.deleted)
+			}
+			if after := e.dump(); after != before {
+				t.Errorf("refused re-enrollment changed the database:\nbefore:\n%s\nafter:\n%s", before, after)
+			}
+			if e.logs.Len() != logsBefore {
+				t.Errorf("a rolled-back audit entry reached the log: %s", e.logs.String()[logsBefore:])
+			}
+		})
+	}
+	e.verify()
+
+	// Both links still work, and remove only their own user's passkeys.
+	if _, err := e.enroll(bobLink.Token, bob, fakeCred(t, 0, true), t0.Add(time.Minute)); err != nil {
+		t.Fatalf("bob's re-enroll after refusals: %v", err)
+	}
+	if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, carol); n != 2 {
+		t.Errorf("carol has %d passkeys, want 2", n)
+	}
+	if _, err := e.enroll(carolLink.Token, carol, fakeCred(t, 0, true), t0.Add(time.Minute)); err != nil {
+		t.Fatalf("carol's re-enroll after refusals: %v", err)
+	}
+	for _, sub := range []string{bob, carol} {
+		if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, sub); n != 1 {
+			t.Errorf("%s has %d passkeys after re-enroll, want 1", sub, n)
+		}
+		if n := e.count(`SELECT count(*) FROM sessions WHERE user_sub = ?`, sub); n != 0 {
+			t.Errorf("%s has %d sessions after re-enroll, want 0", sub, n)
+		}
+	}
+	e.verify()
 }

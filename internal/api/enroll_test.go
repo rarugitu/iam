@@ -546,3 +546,177 @@ func TestEnrollBadRequests(t *testing.T) {
 		t.Error("link consumed by a bad request")
 	}
 }
+
+// dump returns every row of the tables re-enrollment touches, plus the
+// audit chain head, as text: equal dumps mean nothing changed.
+func (e *testEnv) dump() string {
+	e.t.Helper()
+	var b strings.Builder
+	err := e.store.Read(e.t.Context(), func(tx *sql.Tx) error {
+		for _, q := range []string{
+			`SELECT sub || '|' || username || '|' || status FROM users ORDER BY sub`,
+			`SELECT id || '|' || hex(credential_id) || '|' || user_sub || '|' || hex(public_key) || '|' ||
+				sign_count || '|' || backup_eligible || '|' || name || '|' || created_at FROM passkeys ORDER BY id`,
+			`SELECT hex(id_hash) || '|' || user_sub || '|' || auth_time || '|' || last_active || '|' || created_at
+				FROM sessions ORDER BY id_hash`,
+			`SELECT user_sub || '|' || hex(token_hash) || '|' || kind || '|' || expires_at FROM invites ORDER BY user_sub`,
+			`SELECT count(*) || '|' || coalesce(max(seq), 0) || '|' || coalesce((SELECT hex(hash) FROM audit_log
+				ORDER BY seq DESC LIMIT 1), '') FROM audit_log`,
+		} {
+			rows, err := tx.QueryContext(e.t.Context(), q)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var s string
+				if err := rows.Scan(&s); err != nil {
+					rows.Close()
+					return err
+				}
+				b.WriteString(s + "\n")
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			if err := rows.Close(); err != nil {
+				return err
+			}
+			b.WriteString("--\n")
+		}
+		return nil
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return b.String()
+}
+
+// reenrollFixture: bob and carol are active, each with 2 passkeys, 2
+// signed-in browsers and a current re-enroll link.
+type reenrollFixture struct {
+	bob, carol                 string
+	bobKey, carolKey           *authntest.SoftKey
+	bobLink, carolLink         string
+	bobBrowsers, carolBrowsers []*browser
+}
+
+func (e *testEnv) reenrollFixture() *reenrollFixture {
+	e.t.Helper()
+	f := &reenrollFixture{}
+	for _, u := range []struct {
+		name     string
+		sub      *string
+		key      **authntest.SoftKey
+		link     *string
+		browsers *[]*browser
+	}{
+		{"bob", &f.bob, &f.bobKey, &f.bobLink, &f.bobBrowsers},
+		{"carol", &f.carol, &f.carolKey, &f.carolLink, &f.carolBrowsers},
+	} {
+		sub, k, b1 := e.enrolled(u.name)
+		// A second passkey; its key bytes are never used.
+		e.write(func(ctx context.Context, tx *audit.Tx) error {
+			_, err := tx.ExecContext(ctx, `INSERT INTO passkeys (credential_id, user_sub, public_key,
+				sign_count, backup_eligible, name, created_at) VALUES (?, ?, x'00', 0, 0, 'second', 0)`,
+				[]byte("second-"+u.name), sub)
+			return err
+		})
+		b2 := e.browser()
+		if w := b2.login(k); w.Code != http.StatusNoContent {
+			e.t.Fatalf("login: %d %s", w.Code, w.Body)
+		}
+		*u.sub, *u.key, *u.link, *u.browsers = sub, k, e.issue(sub), []*browser{b1, b2}
+	}
+	return f
+}
+
+// A refused re-enrollment of an active user with 2 passkeys and 2 sessions
+// changes nothing (PRD §5.2): both sessions stay signed in, the passkeys
+// and the link stay usable, and no audit entry is stored or logged. The
+// re-enrolling browser is one of bob's signed-in ones and stays signed in.
+func TestReenrollFinishRefused(t *testing.T) {
+	cases := []struct {
+		name   string
+		run    func(e *testEnv, f *reenrollFixture, b *browser) *httptest.ResponseRecorder
+		status int
+		msg    string
+	}{
+		{"passkey registered to another user", func(e *testEnv, f *reenrollFixture, b *browser) *httptest.ResponseRecorder {
+			// Refused in the transaction, after bob's passkeys and
+			// sessions were deleted.
+			_, resp := b.begin(f.bobLink)
+			return b.finish(f.bobLink, f.carolKey.Create(e.t, &resp.Options, testIssuer))
+		}, 409, msgPasskeyExists},
+		{"link expired mid-ceremony", func(e *testEnv, f *reenrollFixture, b *browser) *httptest.ResponseRecorder {
+			// The lookup before the ceremony sees the link 1 s before
+			// expiry; every later clock read is a second later, so the
+			// consume in the transaction finds it expired.
+			e.clock = e.clock.Add(authn.ReenrollLinkTTL - 2*time.Minute)
+			_, resp := b.begin(f.bobLink)
+			cred := authntest.New(e.t, []byte(f.bob)).Create(e.t, &resp.Options, testIssuer)
+			e.clock = e.clock.Add(2*time.Minute - time.Second)
+			e.step = time.Second
+			w := b.finish(f.bobLink, cred)
+			e.step = 0
+			if _, ok := b.cookies[authn.CeremonyCookieName]; ok {
+				e.t.Error("finish refused before the ceremony ran")
+			}
+			return w
+		}, 404, msgInvalidLink},
+		{"another user's link", func(e *testEnv, f *reenrollFixture, b *browser) *httptest.ResponseRecorder {
+			// Bob's ceremony finished with carol's re-enroll link.
+			_, resp := b.begin(f.bobLink)
+			return b.finish(f.carolLink, authntest.New(e.t, []byte(f.bob)).Create(e.t, &resp.Options, testIssuer))
+		}, 400, msgRejected},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newTestEnv(t)
+			f := e.reenrollFixture()
+			start := e.clock
+			before, logsBefore := e.dump(), e.logs.Len()
+
+			w := c.run(e, f, f.bobBrowsers[0])
+			if w.Code != c.status || errorMessage(t, w) != c.msg {
+				t.Fatalf("got %d %s, want %d %q", w.Code, w.Body, c.status, c.msg)
+			}
+			if after := e.dump(); after != before {
+				t.Errorf("refused re-enrollment changed the database:\nbefore:\n%s\nafter:\n%s", before, after)
+			}
+			if logs := e.logs.String()[logsBefore:]; strings.Contains(logs, `"msg":"audit"`) {
+				t.Errorf("a rolled-back audit entry reached the log: %s", logs)
+			}
+
+			e.clock = start
+			for i, b := range f.bobBrowsers {
+				if !b.signedIn(f.bob) {
+					t.Errorf("bob's browser %d signed out", i)
+				}
+			}
+			for i, b := range f.carolBrowsers {
+				if !b.signedIn(f.carol) {
+					t.Errorf("carol's browser %d signed out", i)
+				}
+			}
+			// The old passkey still signs bob in, and his link still
+			// re-enrolls him.
+			if w := e.browser().login(f.bobKey); w.Code != http.StatusNoContent {
+				t.Errorf("login with bob's old passkey: %d %s", w.Code, w.Body)
+			}
+			nb := e.browser()
+			nb.enroll(f.bobLink, authntest.New(t, []byte(f.bob)))
+			if !nb.signedIn(f.bob) || f.bobBrowsers[0].signedIn(f.bob) {
+				t.Error("re-enroll after the refusal did not replace bob's sessions")
+			}
+			if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, f.carol); n != 2 {
+				t.Errorf("carol has %d passkeys, want 2", n)
+			}
+			for _, b := range f.carolBrowsers {
+				if !b.signedIn(f.carol) {
+					t.Error("carol signed out by bob's re-enroll")
+				}
+			}
+		})
+	}
+}
