@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { ApiError, post } from "../api";
+import { useCeremony } from "../ceremony";
 import { createPasskey, passkeyError, type CreationOptionsJSON } from "../webauthn";
 import { BusyButton } from "./BusyButton";
 import { Page } from "./Page";
@@ -25,21 +26,25 @@ export function Enroll() {
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
 
-  // begin fetches the username and a fresh registration ceremony. A 404
-  // means the link is unusable; any other error leaves it to retry.
-  const begin = useCallback(async () => {
-    try {
-      const res = await post<BeginResponse>("/api/enroll/begin", { token });
-      setLink(res);
-      return res;
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        setLink(undefined);
-        setLinkError(err.message);
+  // The ceremony fetches the username and a fresh registration ceremony,
+  // kept fresh while the page waits (ceremony.ts), so a stale one never
+  // makes a passkey the server then refuses. A 404 means the link is
+  // unusable; any other error leaves it to retry.
+  const ceremony = useCeremony(
+    useCallback(async () => {
+      try {
+        const res = await post<BeginResponse>("/api/enroll/begin", { token });
+        setLink(res);
+        return res;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          setLink(undefined);
+          setLinkError(err.message);
+        }
+        throw err;
       }
-      throw err;
-    }
-  }, [token]);
+    }, [token]),
+  );
 
   // Pasting another link into the same tab changes only the fragment,
   // which the browser treats as an in-page navigation: start over with the
@@ -52,20 +57,20 @@ export function Enroll() {
 
   useEffect(() => {
     if (token) {
-      begin().catch((err: unknown) => setError(passkeyError(err)));
+      ceremony.begin().catch((err: unknown) => setError(passkeyError(err)));
     }
-  }, [token, begin]);
+  }, [token, ceremony]);
 
   async function register() {
     setBusy(true);
     setError("");
     try {
-      const credential = await createPasskey((link ?? (await begin())).options);
+      const credential = await createPasskey((ceremony.take() ?? (await ceremony.fresh())).options);
       await post("/api/enroll/finish", { token, credential });
       setDone(true);
     } catch (err) {
       setError(passkeyError(err));
-      begin().catch(() => {});
+      ceremony.begin().catch(() => {});
     } finally {
       setBusy(false);
     }

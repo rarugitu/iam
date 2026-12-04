@@ -4,8 +4,9 @@
 // that last passkey can't be removed (the API refuses too). Removing one
 // asks first, and says that browsers already signed in stay signed in. The add
 // ceremony is fetched before the click, so navigator.credentials.create
-// runs inside the user gesture (Safari requires it), and a fresh one is
-// fetched after every attempt, since each is single-use. After each change
+// runs inside the user gesture (Safari requires it), kept fresh while the
+// page waits (ceremony.ts), and fetched again after every attempt, since
+// each is single-use. After each change
 // the list is reloaded, so it shows what the server stored. Focus never
 // falls to the page body (WCAG 2.4.3): buttons stay focusable while a
 // request runs (BusyButton), and after a removal, whose button is gone,
@@ -13,6 +14,7 @@
 // (App.tsx): the login route stays small (PRD §7).
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { del, get, post, put } from "../api";
+import { useCeremony } from "../ceremony";
 import { createPasskey, passkeyError, type CreationOptionsJSON } from "../webauthn";
 import { BusyButton } from "./BusyButton";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -26,7 +28,6 @@ const dateFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
 
 export function MyPasskeys() {
   const [account, setAccount] = useState<ListResponse>();
-  const [options, setOptions] = useState<CreationOptionsJSON>();
   const [busy, setBusy] = useState<"add" | "change">();
   const [editing, setEditing] = useState<number>();
   // The passkey whose removal the dialog is asking about, and its Remove
@@ -43,36 +44,20 @@ export function MyPasskeys() {
     setAccount(await get<ListResponse>("/api/passkeys"));
   }, []);
 
-  // The ceremony being fetched, if any. Its cookie is the browser's only
-  // ceremony, so a click during the fetch waits for it instead of starting
-  // a second one whose cookie could land first and orphan the other.
-  const pending = useRef<Promise<CreationOptionsJSON>>(undefined);
-
-  // begin fetches a fresh registration ceremony. Its excludeCredentials are
-  // the user's passkeys, so it is fetched again after every change.
-  const begin = useCallback(() => {
-    if (!pending.current) {
-      setOptions(undefined);
-      const p = post<BeginResponse>("/api/passkeys/begin", {}).then((res) => {
-        setOptions(res.options);
-        return res.options;
-      });
-      pending.current = p;
-      p.then(
-        () => (pending.current = undefined),
-        () => (pending.current = undefined),
-      );
-    }
-    return pending.current;
-  }, []);
+  // The add ceremony, prefetched and kept fresh (ceremony.ts). Its
+  // excludeCredentials are the user's passkeys, so it is fetched again
+  // after every change.
+  const ceremony = useCeremony(
+    useCallback(async () => (await post<BeginResponse>("/api/passkeys/begin", {})).options, []),
+  );
 
   // A failed prefetch (e.g. 409 at 10 passkeys) stays quiet: the click
   // fetches again and shows the server's message.
   useEffect(() => {
     load()
-      .then(() => begin().catch(() => {}))
+      .then(() => ceremony.begin().catch(() => {}))
       .catch((err: unknown) => setError(passkeyError(err)));
-  }, [load, begin]);
+  }, [load, ceremony]);
 
   async function change(action: () => Promise<unknown>, done: string) {
     setError("");
@@ -89,11 +74,11 @@ export function MyPasskeys() {
     setBusy("add");
     await change(async () => {
       try {
-        const credential = await createPasskey(options ?? (await begin()));
+        const credential = await createPasskey(ceremony.take() ?? (await ceremony.fresh()));
         await post("/api/passkeys/finish", { credential });
         await load();
       } finally {
-        begin().catch(() => {});
+        ceremony.begin().catch(() => {});
       }
     }, "Passkey added.");
     setBusy(undefined);
@@ -128,7 +113,7 @@ export function MyPasskeys() {
     await change(async () => {
       await del(`/api/passkeys/${k.id}`);
       await load();
-      begin().catch(() => {});
+      ceremony.begin().catch(() => {});
     }, `${k.name} removed.`);
     setBusy(undefined);
     // Removed, the button is gone; refused, it may be (the list reloads

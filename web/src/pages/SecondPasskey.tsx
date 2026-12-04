@@ -5,12 +5,14 @@
 // /api/login/continue, which issues the code with the login's auth_time
 // (the request still expires 10 min after the app sent it). The add
 // ceremony is fetched before the click, so navigator.credentials.create
-// runs inside the user gesture (Safari requires it), and again after a
-// failed attempt, since each is single-use. Focus stays on the pressed
+// runs inside the user gesture (Safari requires it), kept fresh while the
+// page waits (ceremony.ts), and fetched again after a failed attempt,
+// since each is single-use. Focus stays on the pressed
 // button while it waits (BusyButton), and moves to "Continue to app" when
 // the add button goes away after a successful add (WCAG 2.4.3).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { post } from "../api";
+import { useCeremony } from "../ceremony";
 import { createPasskey, passkeyError, type CreationOptionsJSON } from "../webauthn";
 import { BusyButton } from "./BusyButton";
 import { Page } from "./Page";
@@ -19,23 +21,20 @@ type BeginResponse = { options: CreationOptionsJSON };
 type ContinueResponse = { redirect: string };
 
 export function SecondPasskey({ request }: { request: string }) {
-  const [options, setOptions] = useState<CreationOptionsJSON>();
   const [busy, setBusy] = useState<"add" | "continue">();
   const [added, setAdded] = useState(false);
   const [error, setError] = useState("");
   const toAppButton = useRef<HTMLButtonElement>(null);
 
-  const begin = useCallback(async () => {
-    const res = await post<BeginResponse>("/api/passkeys/begin", {});
-    setOptions(res.options);
-    return res.options;
-  }, []);
+  const ceremony = useCeremony(
+    useCallback(async () => (await post<BeginResponse>("/api/passkeys/begin", {})).options, []),
+  );
 
   // A failed prefetch stays quiet: the click fetches again and shows the
   // server's message.
   useEffect(() => {
-    begin().catch(() => {});
-  }, [begin]);
+    ceremony.begin().catch(() => {});
+  }, [ceremony]);
 
   async function toApp() {
     setBusy("continue");
@@ -54,13 +53,11 @@ export function SecondPasskey({ request }: { request: string }) {
     setBusy("add");
     setError("");
     try {
-      const credential = await createPasskey(options ?? (await begin()));
-      setOptions(undefined);
+      const credential = await createPasskey(ceremony.take() ?? (await ceremony.fresh()));
       await post("/api/passkeys/finish", { credential });
     } catch (err) {
       setError(passkeyError(err));
-      setOptions(undefined);
-      begin().catch(() => {});
+      ceremony.begin().catch(() => {});
       setBusy(undefined);
       return;
     }
