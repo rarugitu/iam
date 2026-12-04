@@ -77,7 +77,7 @@ Ordered tasks for PRD §10 milestones M1–M4. 1.0 (external review, restore dri
 
 ## M4: backup, chart, automation
 
-- [ ] **M4.01 Backup CLI.** `iam backup <file>` with `VACUUM INTO`, consistent while the server runs. deps: M3.99. PRD §8. Check: test backs up during concurrent writes and the copy opens and verifies.
+- [x] **M4.01 Backup CLI.** `iam backup <file>` with `VACUUM INTO`, consistent while the server runs. deps: M3.99. PRD §8. Check: test backs up during concurrent writes and the copy opens and verifies.
 - [ ] **M4.02 Helm chart.** `deploy/helm/iam` per `iam-release` §6. The backup CronJob's file naming and 14-copy pruning is an open decision (deferred by the owner): build the CronJob running `iam backup` to a fixed file, then log the naming/pruning decision in BLOCKED.md and continue. deps: M4.01. PRD §8. Check: `helm lint`, `helm template` + kubeconform if installed, `replicas: 1` grep.
 - [ ] **M4.03 Runbooks.** `docs/runbooks.md`: restore, node failure, lost master key, root of trust; install notes. deps: M4.02. PRD §5.2, §8. Check: every command in it matches the CLI and chart.
 - [ ] **M4.04 Seeded footprint and perf.** Seed 3,000 users and a year of audit entries (test helper, not in the binary); rerun startup, RSS and `/token` p95. deps: M3.99. PRD §9. Check: gates pass; numbers in PROGRESS.md.

@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -34,7 +36,8 @@ var embedded embed.FS
 // Store is the database handle. It holds no copies of database state:
 // another process may write to the same file at any time (PRD §7).
 type Store struct {
-	db *sql.DB
+	db   *sql.DB
+	path string // the database file, so Backup can refuse to overwrite it
 }
 
 // Open opens (creating if needed) the database at path and applies the
@@ -66,7 +69,7 @@ func open(ctx context.Context, path string, migrations fs.FS) (*Store, error) {
 	// One connection per process: SQLite has one writer anyway, and inside
 	// a transaction only the *sql.Tx may be used (calling db.* deadlocks).
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
+	s := &Store{db: db, path: path}
 	if err := s.migrate(ctx, ms); err != nil {
 		db.Close()
 		return nil, err
@@ -117,6 +120,84 @@ func (s *Store) CheckWritable(ctx context.Context) error {
 		}
 		return nil
 	})
+}
+
+// Backup writes a consistent copy of the database to path with VACUUM
+// INTO (PRD §8). VACUUM INTO reads one WAL snapshot and takes no write
+// lock, so the server keeps writing meanwhile. The copy is one
+// self-contained file in rollback-journal mode; Open switches it back to
+// WAL after a restore.
+//
+// VACUUM INTO refuses a non-empty target, so the copy goes to a temporary
+// file (mode 0600) next to path, is synced, and replaces path with a
+// rename: a daily job can reuse one file name, and a failed or interrupted
+// run leaves the previous copy intact. The temporary name is fixed
+// (".<name>.tmp"), so a run that was killed before it could clean up
+// leaves at most one stale copy, which the next run replaces. Backup
+// refuses a path, or a temporary name, that is this database or its -wal
+// or -shm file.
+func (s *Store) Backup(ctx context.Context, path string) (err error) {
+	// Absolute, because the driver opens files with SQLITE_OPEN_URI: a
+	// relative "file:..." name would be parsed as a URI and VACUUM INTO
+	// would write somewhere else than the file created here.
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("store: backup: %w", err)
+	}
+	tmp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".tmp")
+	for _, live := range []string{s.path, s.path + "-wal", s.path + "-shm"} {
+		for _, p := range []string{path, tmp} {
+			if sameFile(p, live) {
+				return fmt.Errorf("store: backup: %s is the live database", p)
+			}
+		}
+	}
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("store: backup: %w", err)
+	}
+	f, err := os.OpenFile(tmp, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("store: backup: %w", err)
+	}
+	f.Close()
+	defer func() {
+		if err != nil {
+			os.Remove(tmp)
+		}
+	}()
+	// Outside a transaction: SQLite can't VACUUM inside one.
+	if _, err := s.db.ExecContext(ctx, "VACUUM INTO ?", tmp); err != nil {
+		return fmt.Errorf("store: backup: %w", err)
+	}
+	if err := syncFile(tmp); err != nil {
+		return fmt.Errorf("store: backup: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("store: backup: %w", err)
+	}
+	// Make the rename durable. Some filesystems can't sync a directory;
+	// the copy itself is already on disk, so that is not an error.
+	_ = syncFile(filepath.Dir(path))
+	return nil
+}
+
+// sameFile reports whether a and b name the same existing file.
+func sameFile(a, b string) bool {
+	fa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	fb, err := os.Stat(b)
+	return err == nil && os.SameFile(fa, fb)
+}
+
+func syncFile(name string) error {
+	f, err := os.Open(name)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
 }
 
 // Read runs fn in a read-only transaction: one consistent WAL snapshot that

@@ -42,10 +42,6 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		fmt.Fprintf(stderr, "iam: %v\n%s", err, usage)
 		return exitUsage
 	}
-	if cmd.run == nil {
-		fmt.Fprintf(stderr, "iam %s: not implemented\n", cmd.name)
-		return exitError
-	}
 	if err := cmd.run(ctx, cmd, env{getenv: getenv, stdout: stdout, stderr: stderr}); err != nil {
 		fmt.Fprintf(stderr, "iam %s: %v\n", cmd.name, err)
 		return exitError
@@ -53,7 +49,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	return exitOK
 }
 
-// command is a parsed invocation. run is nil until the command is built.
+// command is a parsed invocation.
 type command struct {
 	name      string
 	arg       string // username or backup file
@@ -90,7 +86,7 @@ func parse(args []string) (command, error) {
 		if len(args) != 2 {
 			return command{}, fmt.Errorf("expected backup <file>")
 		}
-		return command{name: "backup", arg: args[1]}, nil
+		return command{name: "backup", arg: args[1], run: backupCmd}, nil
 	case "keys":
 		switch {
 		case len(args) == 2 && args[1] == "rotate":

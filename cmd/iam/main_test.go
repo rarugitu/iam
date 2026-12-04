@@ -27,7 +27,8 @@ func TestRun(t *testing.T) {
 		{"serve no env", []string{"serve"}, exitError, "iam serve: IAM_ISSUER is not set"},
 		{"admin create no env", []string{"admin", "create", "bob"}, exitError, "iam admin create: IAM_ISSUER is not set"},
 		{"admin reenroll no env", []string{"admin", "reenroll", "bob"}, exitError, "iam admin reenroll: IAM_ISSUER is not set"},
-		{"backup", []string{"backup", "/tmp/x.db"}, exitError, "iam backup: not implemented"},
+		{"backup no env", []string{"backup", "/tmp/x.db"}, exitError, "iam backup: IAM_DB is not set"},
+		{"backup extra arg", []string{"backup", "a", "b"}, exitUsage, "backup <file>"},
 		{"keys rotate no env", []string{"keys", "rotate"}, exitError, "iam keys rotate: IAM_DB is not set"},
 		{"keys rotate emergency no env", []string{"keys", "rotate", "--emergency"}, exitError, "iam keys rotate: IAM_DB is not set"},
 	}
