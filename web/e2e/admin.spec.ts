@@ -322,7 +322,7 @@ test("a disabled user's only passkey can be removed; re-enabling makes them invi
   await page.getByRole("button", { name: "Remove passkey Passkey" }).click();
   const dialog = page.getByRole("dialog", { name: `Remove the passkey "Passkey" of ${username}?` });
   await expect(dialog).toContainText(
-    `It is their only passkey: re-enabling ${username} then makes them invited, with a new enrollment link.`,
+    `It is their only passkey: re-enabling ${username} then makes them invited, and they need a new enrollment link.`,
   );
   await expect(dialog).not.toContainText("is signed out");
   await dialog.getByRole("button", { name: "Remove passkey" }).click();

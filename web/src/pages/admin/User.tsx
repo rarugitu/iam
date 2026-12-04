@@ -329,7 +329,7 @@ function UserDetails({ sub }: { sub: string }) {
               </p>
             ) : (
               passkeys.length === 1 && (
-                <p>It is their only passkey: re-enabling {name} then makes them invited, with a new enrollment link.</p>
+                <p>It is their only passkey: re-enabling {name} then makes them invited, and they need a new enrollment link.</p>
               )
             )}
           </ConfirmDialog>

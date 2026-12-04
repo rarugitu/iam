@@ -173,7 +173,7 @@ Apps verify tokens locally: iam is not on your API's per-request path. Map `role
 ### Roles and user changes
 
 - Role grants and revocations apply from the **next token** (at most 10 minutes later).
-- Disabling or deleting a user ends their iam sessions and stops new tokens at once, but tokens already issued stay valid until they expire (≤ 10 minutes). There is no revocation or introspection.
+- Disabling or deleting a user ends their iam sessions and stops new tokens at once, and removing one of a user's passkeys ends their sessions in every other browser (§5.2), but tokens already issued stay valid until they expire (≤ 10 minutes). There is no revocation or introspection.
 
 ### Keys (`/jwks.json`)
 
@@ -215,7 +215,7 @@ A hidden iframe only gets iam's session cookie (`SameSite=Lax`) on a **same-site
 
 ### Outages
 
-iam runs as one replica, so a deploy or restart makes it unavailable for a few seconds, longer after a node failure. **Retry a failed renewal** (network error or 5xx, with backoff, while the current tokens are still valid) before signing the user out. A `login_required` answer is final; don't retry it.
+iam runs as one replica, so a deploy or restart makes it unavailable for a few seconds (under 10 s when it restarts on its node; a move to another node adds the volume's attach time, often 10–60 s on cloud disks), and longer after a node failure. **Retry a failed renewal** (network error or 5xx, with backoff, while the current tokens are still valid) before signing the user out. A `login_required` answer is final; don't retry it.
 
 ## Signing out
 

@@ -97,7 +97,7 @@ helm upgrade iam deploy/helm/iam --namespace iam -f values-iam.yaml
 kubectl -n iam rollout status sts/iam --timeout=10m
 ```
 
-The one replica restarts, which causes a few seconds of downtime: about 3.5 s on a two-node kind cluster (`test/deploy/downtime.sh`), whether `iam-0` comes back on its node or on another one. On a cloud disk, a move to another node adds the time to detach and attach the volume, often 10–60 s. iam drains in-flight requests on SIGTERM. Sessions and passkeys survive the restart. Sign-ins and authorization requests that are in progress are lost, and users retry them.
+The one replica restarts, which causes a few seconds of downtime. The target is under 10 s when `iam-0` restarts on its node (§9): the longest `/readyz` gap measured on a two-node kind cluster (`test/deploy/downtime.sh`, three runs each) was 3.45–3.49 s on the same node and 3.46–3.56 s after a move. That move used a volume both nodes share; on a cloud disk, a move to another node adds the time to detach and attach the volume, often 10–60 s (§8). iam drains in-flight requests on SIGTERM. Sessions and passkeys survive the restart. Sign-ins and authorization requests that are in progress are lost, and users retry them.
 
 Once the new version works, resume backups. `helm upgrade` may already have cleared `suspend`; check the SUSPEND column:
 
@@ -142,6 +142,17 @@ kubectl -n iam exec iam-0 -- /iam admin reenroll <username>
 ```
 
 The command prints a link. For an active user it is a re-enroll link, valid 1 h: using it deletes the user's old passkeys and sessions and stores the new passkey (§5.2). A user who never enrolled gets a fresh 24 h enrollment link instead. Either way, the user's earlier unused link stops working. A disabled user gets no link. If no admin can sign in at all, create a new one with `iam admin create <new-username>`.
+
+### A user lost a device
+
+Remove the lost device's passkey, which also signs that device out (§5.2):
+
+- The user, signed in on another device, removes it under "My passkeys". Every other browser where they are signed in is signed out; the one they use stays signed in.
+- An admin removes it on the user's page in the admin UI (Users, then the user, then Passkeys). Every browser signed in as that user is signed out (only the admin's own browser stays signed in when admins remove their own passkey).
+
+Either way the removal is audited as `passkey.removed`, and the ended sessions, if there were any, as `session.ended` with `reason=passkey_removed`. Apps signed in on the lost device keep their tokens until they next renew (≤ 10 min), when `prompt=none` returns `login_required`.
+
+An active user's last passkey can't be removed, by the user or by an admin (§5.2, §5.7). If it was the only one, issue a re-enroll link ("Issue re-enroll link" on the user's page; `iam admin reenroll` for an admin who can't sign in): using it deletes all of the user's passkeys and sessions. If the device may be in someone else's hands, disable the user first: that ends their sessions at once, and a disabled user's last passkey can be removed. Re-enabling a user without passkeys makes them invited; then issue an enrollment link ("Issue enrollment link").
 
 ## Backups
 

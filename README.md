@@ -11,7 +11,7 @@ The specification, and the source of truth, is [prd/prd-iam.md](prd/prd-iam.md).
 ## Documentation
 
 - [Integrating an app](docs/integration.md): discovery, client registration, PKCE, token checks, silent renewal, logout, a Go example.
-- [Operations runbooks](docs/runbooks.md): install on Kubernetes, upgrade, backups, restore, node failure, lost master key, admin recovery.
+- [Operations runbooks](docs/runbooks.md): install on Kubernetes, upgrade, backups, restore, node failure, lost master key, admin recovery, a user's lost device.
 
 ## Quick start (local)
 
