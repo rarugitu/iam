@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M1.R2 Server witnesses CLI-written audit entries (026420e)
+- Done: `internal/audit/witness.go`: `(*Log).Witness(ctx, store, audit.WitnessPoll)` → `stop`, called in `server.Run` (deferred stop runs before serveCmd closes the store). Emits the chain head at start, then every entry above the cursor (last seq + hash) after each server `Log.Write` and on a 2 s poll, read back from the DB in order, each once. A Log without Witness (CLI, api tests) behaves as before. The poll ignores ctx cancel (keeps witnessing during the SIGTERM drain); stop does a final catch-up.
+- If the last witnessed entry is gone or has a different hash, it logs `audit witness: last witnessed entry changed or is gone` (error) and emits the DB's current entries from there. M3.05 pruning deletes only old entries, so it never trips this; a restore needs a restart anyway.
+- Gap, by design: entries written while no server runs get no line of their own; the head emitted at the next start covers them through the chain. Every server write now does one extra read after commit (/token doesn't audit, so the M2.06 p95 is unaffected).
+- Tests: `internal/audit/witness_test.go` (`newWitnessEnv`: server and CLI Logs on two `store.Store`s over one file); TestServe waits for the CLI's `user.created` in the server log (up to 5 s). Next: M1.R3 Re-enroll rollback test.
+
 ### 2026-12-03 M1.R1 No audit entries from unproven logins (34d1649)
 - Done: `authn.FinishLogin` returns the new `ErrPasskeyRefused` (with the user, no credential) only when go-webauthn refused an assertion that still passes `verified()`: the same `parsed.Verify(...)` call as go-webauthn v0.18.2's `validateLogin`, plus an exact user-handle match. Everything else is `ErrCeremonyFailed`, which the API logs to slog with `claimed_user` and never audits. `authn.LoginRejected` (actor system) became `LoginRefused(ctx, tx, ip, sub, credID)`: actor = the user, details `reason=refused passkey=<row id>`. In practice it fires only for a changed BE flag or BS without BE.
 - If go-webauthn is upgraded, diff `validateLogin` against `verified()` in ceremony.go: a weaker copy would let forged requests write audit entries again. If an MDS is ever configured, add its check there too.
