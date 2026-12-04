@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M5.R6 CLI writers refuse when the signing keys don't decrypt (28b229b)
+- Done: `checkedWrite` (cmd/iam/admin.go) = `log.Write` that runs `keys.Check` first in the same transaction; `admin create/reenroll` (via `withAudit`, now handing out a `writeFunc`) and `backup` (`backup.started` write) use it → ErrUndecryptable naming `--emergency`, rollback, no audit entry, no copy. `keys rotate` untouched. Runbook: intro says backup/admin refuse too (failing backup job = lost-key sign), step 1/3 reasons reworded, Backups section names the failure message.
+- Surprise: an empty `signing_keys` table passes Check, so a key replaced after `admin create` but before the first `serve` still lets commands write under the new key; the M5.R1 "newest entry verifies" message now names that case (no longer "the daily iam backup"). `TestKeysEmergencyAfterCommandUnderNewKey` rebuilt on it; new `TestCLIWritersRefuseUndecryptableKeys`. Two mutations each caught.
+- Checks: go vet/test, web build (login 87.19 KB gz), 3 Go modules. No E2E (CLI only). Clean start: tree was clean, nothing reset.
+- Next: M5.R7 document https loopback URIs (`docs/integration.md` + admin redirect-URI hint, match `internal/rbac/clients.go`; UI change → rebuild `bin/iam` before E2E).
+
 ### 2026-12-04 M5.R5 Master-key fingerprint on witness lines (ce09c36)
 - Done: `audit.Log.Fingerprint()` = hex(HKDF(master key, info "iam master-key fingerprint v1")[:16]); `emit` adds `master_key_fingerprint` to every witness line (the emitting process's key: `iam serve` catch-up lines for CLI entries show the server's). `--emergency`'s anchor message is now three `audit log:` lines: anchor; "this master key's fingerprint is <fp>; find entry N's witness line … if its master_key_fingerprint is also <fp>, the master key was not replaced … restore a backup instead"; hash/last_hash + "trust only after comparing" (M5.R2 limit kept). Runbook step 3: fingerprint check, then hash check; intro paragraph points at it.
 - Tests: `TestFingerprint` (audit; label pinned), `TestFingerprintIsNotKEK` (keys), witness_test `seen()` asserts the field on every server line, `TestKeysWrongMasterKey` checks old/new fingerprints on witness lines and the printed one. Four mutations each caught.
