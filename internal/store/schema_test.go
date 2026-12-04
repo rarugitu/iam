@@ -83,8 +83,8 @@ func TestSchemaTables(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	// PRD §7 tables so far; auth_codes and signing_keys arrive later in M2.
-	want := []string{"audit_log", "clients", "invites", "passkeys", "redirect_uris", "roles", "sessions", "signing_keys", "user_roles", "users"}
+	// The PRD §7 tables.
+	want := []string{"audit_log", "auth_codes", "clients", "invites", "passkeys", "redirect_uris", "roles", "sessions", "signing_keys", "user_roles", "users"}
 	if !slices.Equal(got, want) {
 		t.Errorf("tables = %v, want %v", got, want)
 	}

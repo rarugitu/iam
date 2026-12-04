@@ -60,7 +60,11 @@ func TestSPA(t *testing.T) {
 		// Server paths never fall through to the SPA, registered or not.
 		{"GET", "/token", 404, "", "text/plain", ""},
 		{"GET", "/userinfo", 404, "", "text/plain", ""},
-		{"GET", "/authorize", 404, "", "text/plain", ""},
+		// /authorize without a client goes to iam's error page (PRD §5.4).
+		{"GET", "/authorize", 302, "no-store", "", ""},
+		{"POST", "/authorize", 303, "no-store", "", ""},
+		{"PUT", "/authorize", 405, "", "text/plain", ""},
+		{"HEAD", "/authorize", 405, "", "text/plain", ""},
 		{"GET", "/jwks.json", 200, "public, max-age=3600", "application/json", ""},
 		{"POST", "/jwks.json", 405, "", "text/plain", ""},
 		{"GET", "/logout", 404, "", "text/plain", ""},

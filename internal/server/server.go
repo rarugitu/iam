@@ -156,6 +156,9 @@ func routes(s *store.Store, k *keys.Keys, logger *slog.Logger, ui *api.API, op *
 	// OIDC (PRD §5.4, §5.5).
 	mux.Handle("GET /.well-known/openid-configuration", cors(op.Discovery))
 	mux.Handle("GET /jwks.json", cors(op.JWKS))
+	// Cross-origin by design: no CORS, no CrossOriginProtection (PRD §6).
+	mux.HandleFunc("GET /authorize", op.Authorize)
+	mux.HandleFunc("POST /authorize", op.Authorize)
 
 	apiMux := http.NewServeMux()
 	// Enrollment and re-enroll links (PRD §5.2).

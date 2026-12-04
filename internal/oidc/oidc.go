@@ -1,5 +1,5 @@
 // Package oidc holds iam's OAuth2/OIDC endpoints (PRD §5.4, §5.5):
-// discovery and JWKS so far; /authorize, /token, /userinfo and /logout
+// discovery, JWKS and /authorize so far; /token, /userinfo and /logout
 // come in later tasks. internal/server registers the handler methods.
 package oidc
 
@@ -25,6 +25,7 @@ type OIDC struct {
 	logger    *slog.Logger
 	now       func() time.Time
 	discovery []byte // the metadata document; it depends only on issuer
+	pending   *pendingStore
 }
 
 // New returns the OIDC endpoints for issuer (validated https://<host>) over
@@ -34,7 +35,7 @@ func New(issuer string, s *store.Store, logger *slog.Logger, now func() time.Tim
 	if err != nil {
 		return nil, fmt.Errorf("oidc: %w", err)
 	}
-	return &OIDC{issuer: issuer, store: s, logger: logger, now: now, discovery: doc}, nil
+	return &OIDC{issuer: issuer, store: s, logger: logger, now: now, discovery: doc, pending: newPendingStore(now)}, nil
 }
 
 // internalError logs err and answers 500 without details.
