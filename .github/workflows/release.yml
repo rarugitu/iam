@@ -1,0 +1,91 @@
+# Release image (PRD §8, §10): on a v* tag, build the distroless image,
+# smoke-test it as the chart runs it, push it to ghcr.io by digest (no tag:
+# the chart accepts only digests) and print the digest for the chart's
+# values.yaml (image.digest). The image index covers linux/amd64 and
+# linux/arm64; the Dockerfile cross-compiles, so no emulation is needed.
+# This is the only workflow with packages: write.
+# Actions are pinned by commit SHA; the comment gives the release tag.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/rarugitu/iam
+      # A multi-platform push needs a BuildKit container builder; its image
+      # is pinned by index digest like the Dockerfile's base images.
+      BUILDKIT_IMAGE: moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Publish only what was merged: CODEOWNERS review gates main, so a
+      # v* tag on any other commit stops here.
+      - name: Tag is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main"
+            exit 1
+          fi
+
+      - name: BuildKit builder
+        run: docker buildx create --name iam-release --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE" --bootstrap
+
+      # The same builder then pushes, so the runner's platform normally
+      # comes from its cache. The other platform isn't run here.
+      - name: Image smoke test (PRD §8)
+        run: |
+          docker buildx build --builder iam-release --load -t iam:release .
+          test/image/smoke.sh iam:release
+
+      - name: Log in to ghcr.io
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and push by digest
+        run: |
+          docker buildx build --builder iam-release \
+            --platform linux/amd64,linux/arm64 \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file "$RUNNER_TEMP/metadata.json" .
+          digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/metadata.json")
+          if ! [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::no image digest in the build metadata"
+            exit 1
+          fi
+          docker buildx imagetools inspect "$IMAGE@$digest"
+          echo "values.yaml image.digest for $GITHUB_REF_NAME: $digest"
+          {
+            echo "### $IMAGE ($GITHUB_REF_NAME)"
+            echo
+            echo "Set in the chart's values.yaml:"
+            echo
+            echo '```yaml'
+            echo "image:"
+            echo "  repository: $IMAGE"
+            echo "  digest: $digest"
+            echo '```'
+            echo
+            echo "If the ghcr.io package is private, the cluster needs an image pull secret (docs/runbooks.md, Install)."
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Log out of ghcr.io
+        if: always()
+        run: docker logout ghcr.io

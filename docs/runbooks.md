@@ -33,7 +33,7 @@ The image is distroless: it has no shell, and the binary is `/iam`. CLI commands
 - Two storage classes, both with `volumeBindingMode: WaitForFirstConsumer`:
   - for the database: block storage, never NFS (SQLite WAL is unsafe on NFS);
   - for backups: encrypted at rest (§8).
-- The release image digest (`sha256:…`). The chart takes digests only, not tags.
+- The release image digest (`sha256:…`). The chart takes digests only, not tags. Pushing a `v*` tag runs `.github/workflows/release.yml`, which pushes `ghcr.io/rarugitu/iam` by digest only (no image tag, for linux/amd64 and linux/arm64) and prints the digest in its log and job summary. After the first push, check the package's visibility on GitHub: if it is private, the namespace's `default` service account needs an image pull secret for ghcr.io (the chart sets none).
 
 ### Steps
 

@@ -45,7 +45,7 @@ jobs:
           modernc.org/sqlite"
           allowed=$(printf '%s\n' "$allowed" | sed 's/^ *//' | sort)
           direct=$(go list -m -f '{{if and (not .Main) (not .Indirect)}}{{.Path}}{{end}}' all | sed '/^$/d' | sort)
-          echo "direct modules:"; printf '  %s\n' $direct
+          echo "direct modules:"; while read -r m; do echo "  $m"; done <<<"$direct"
           extra=$(comm -13 <(echo "$allowed") <(echo "$direct") | sed '/^$/d' | paste -sd " " -)
           missing=$(comm -23 <(echo "$allowed") <(echo "$direct") | sed '/^$/d' | paste -sd " " -)
           if [ -n "$extra" ]; then
@@ -165,6 +165,14 @@ jobs:
       # a year of audit entries (see the iam-release skill).
       - name: Footprint gates (PRD §9)
         run: test/footprint/footprint.sh bin/iam
+
+      # PRD §8: the image builds (no push; release.yml publishes on v* tags)
+      # and runs as the chart runs it: user 65532, read-only root
+      # filesystem, `iam backup` against a mounted DB.
+      - name: Image build and smoke test (PRD §8)
+        run: |
+          docker buildx build --load -t iam:ci .
+          test/image/smoke.sh iam:ci
 
       # PRD §9: Playwright E2E with the virtual WebAuthn authenticator,
       # against the binary built above (see the passkey-e2e skill).
