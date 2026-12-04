@@ -65,3 +65,23 @@ Things only the owner can settle. Each entry:
   - C. Keep today's behaviour and document it (done in `docs/runbooks.md`). Retention never runs again unless someone edits the database by hand.
 - Recommendation: A. It matches §8's wording, adds no command, and keeps §5.8 retention working.
 - Tasks skipped because of it: none. Implement as a new task (e.g. `M4.R2`) once §5.8/§8 confirm A, with negative tests: an anchor without a valid HMAC, an anchor that isn't the newest, and an emergency rotation with an unchanged key appending no anchor.
+
+## Deploy downtime: §9's "< 10 s" when the pod moves to another node
+- Date: 2026-12-04
+- What blocks it: found by the independent M4 review. On `helm upgrade` the StatefulSet recreates `iam-0`, which may land on another node; the ReadWriteOnce volume then detaches and reattaches, often 10–60 s on cloud disks. M4.R1 measures it; this entry decides what §9 promises.
+- Options:
+  - A. Amend §9 to "< 10 s when the pod restarts on the same node" and document the volume attach time in the runbook.
+  - B. The chart prefers `iam-0`'s current node (a `lookup`-based preferred node affinity).
+  - C. Keep §9 as written and accept that it isn't verified for node moves.
+- Recommendation: decide after M4.R1's numbers: B if it keeps the gap under 10 s, otherwise A.
+- Tasks skipped because of it: none.
+
+## M3.R2-wording: PRD §5.2/§5.7 still say admins can remove any single passkey
+- Date: 2026-12-04
+- What blocks it: found by the independent M4 review. M3.R2 refuses removing an active user's last passkey (409), which §5.2 ("Admins can also remove single passkeys") and §5.7 don't mention, so PRD and code disagree.
+- Options:
+  - A. Amend §5.2/§5.7: "except an active user's last passkey; disable the user or re-enroll instead".
+  - B. Allow the removal and move the user back to `invited` automatically (code change).
+  - C. Leave them inconsistent.
+- Recommendation: A.
+- Tasks skipped because of it: none.
