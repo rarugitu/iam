@@ -166,7 +166,12 @@ func checkBare(t *testing.T, method string, w *httptest.ResponseRecorder) {
 // redirect goes to base.
 func appResponse(t *testing.T, w *httptest.ResponseRecorder, base string) url.Values {
 	t.Helper()
-	loc := w.Header().Get("Location")
+	return appLocation(t, w.Header().Get("Location"), base)
+}
+
+// appLocation is appResponse for a Location value.
+func appLocation(t *testing.T, loc, base string) url.Values {
+	t.Helper()
 	sep := "?"
 	if strings.Contains(base, "?") {
 		sep = "&"
@@ -654,13 +659,13 @@ func TestPendingStore(t *testing.T) {
 	p := newPendingStore(func() time.Time { return now })
 	first := p.add(authRequest{ClientID: "first"})
 	second := p.add(authRequest{ClientID: "second"})
-	if req, _, ok := p.take(second); !ok || req.ClientID != "second" {
+	if req, ok := p.take(second); !ok || req.ClientID != "second" {
 		t.Fatalf("take = %v %v", req, ok)
 	}
-	if _, _, ok := p.take(second); ok {
+	if _, ok := p.take(second); ok {
 		t.Errorf("taken twice")
 	}
-	if _, _, ok := p.take("nope"); ok {
+	if _, ok := p.take("nope"); ok {
 		t.Errorf("unknown ID taken")
 	}
 	// A flood stays within the cap and evicts the oldest.
@@ -671,10 +676,10 @@ func TestPendingStore(t *testing.T) {
 	if n := p.len(); n != MaxPending {
 		t.Errorf("len = %d, want %d", n, MaxPending)
 	}
-	if _, _, ok := p.take(first); ok {
+	if _, ok := p.take(first); ok {
 		t.Errorf("oldest entry not evicted")
 	}
-	if _, created, ok := p.take(last); !ok || !created.Equal(now) {
+	if _, ok := p.take(last); !ok {
 		t.Errorf("newest entry missing")
 	}
 	// Expiry.
@@ -683,10 +688,10 @@ func TestPendingStore(t *testing.T) {
 	now = now.Add(PendingTTL - time.Second)
 	b := p.add(authRequest{})
 	now = now.Add(time.Second)
-	if _, _, ok := p.take(a); ok {
+	if _, ok := p.take(a); ok {
 		t.Errorf("expired entry taken")
 	}
-	if _, _, ok := p.take(b); !ok {
+	if _, ok := p.take(b); !ok {
 		t.Errorf("live entry missing")
 	}
 	p.add(authRequest{})
@@ -735,7 +740,7 @@ func TestPendingCopiesStrings(t *testing.T) {
 		t.Skip("url.ParseQuery copies values now; nothing to check")
 	}
 	p := newPendingStore(func() time.Time { return t0 })
-	got, _, _ := p.take(p.add(req))
+	got, _ := p.take(p.add(req))
 	for name, s := range map[string]string{
 		"client_id": got.ClientID, "redirect_uri": got.RedirectURI, "state": got.State,
 		"nonce": got.Nonce, "code_challenge": got.CodeChallenge, "hint sub": got.HintSub,

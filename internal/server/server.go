@@ -88,11 +88,11 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	stopKeys := maintainKeys(ctx, cfg.Keys, cfg.Audit, cfg.Store, keys.MaintainInterval, time.Now, cfg.Logger)
 	defer stopKeys()
-	ui := api.New(cfg.Issuer, cfg.Store, cfg.Audit, ceremonies, cfg.Logger, time.Now)
 	op, err := oidc.New(cfg.Issuer, cfg.Store, cfg.Logger, time.Now)
 	if err != nil {
 		return err
 	}
+	ui := api.New(cfg.Issuer, cfg.Store, cfg.Audit, ceremonies, cfg.Logger, time.Now, op.Resume)
 	dist, err := fs.Sub(web.Dist, "dist")
 	if err != nil {
 		return fmt.Errorf("server: %w", err)

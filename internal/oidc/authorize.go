@@ -25,6 +25,7 @@ const (
 	reasonClient      = "client"
 	reasonRedirectURI = "redirect_uri"
 	reasonRequest     = "request"
+	reasonExpired     = "expired" // the login page's request ID is unknown, used or expired
 )
 
 // authRequest is a validated authorization request: everything the code,
@@ -159,11 +160,17 @@ func (o *OIDC) issue(w http.ResponseWriter, r *http.Request, req authRequest, se
 		o.internalError(w, r, err)
 		return
 	}
+	redirect(w, r, o.codeResponse(req, code))
+}
+
+// codeResponse is the redirect URI carrying code, state (when the request
+// had one) and iss (RFC 6749 §4.1.2, RFC 9207).
+func (o *OIDC) codeResponse(req authRequest, code string) string {
 	resp := url.Values{"code": {code}, "iss": {o.issuer}}
 	if req.State != "" {
 		resp.Set("state", req.State)
 	}
-	redirect(w, r, withQuery(req.RedirectURI, resp))
+	return withQuery(req.RedirectURI, resp)
 }
 
 // needsLogin reports whether req needs a new passkey ceremony although sess
@@ -314,7 +321,12 @@ func validChallenge(c string) bool {
 
 // errorPage sends the browser to iam's error page (PRD §5.7) for reason.
 func (o *OIDC) errorPage(w http.ResponseWriter, r *http.Request, reason string) {
-	redirect(w, r, "/error?"+url.Values{"reason": {reason}}.Encode())
+	redirect(w, r, errorPageURL(reason))
+}
+
+// errorPageURL is iam's error page (PRD §5.7) for reason.
+func errorPageURL(reason string) string {
+	return "/error?" + url.Values{"reason": {reason}}.Encode()
 }
 
 // redirectError sends an error response to the app's redirect URI, with

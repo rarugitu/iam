@@ -73,23 +73,22 @@ func (p *pendingStore) add(req authRequest) string {
 	return id
 }
 
-// take removes the request with the given ID and returns it with the time
-// it was stored. It reports false for an unknown, used, evicted or expired
-// ID.
-func (p *pendingStore) take(id string) (authRequest, time.Time, bool) {
+// take removes the request with the given ID and returns it. It reports
+// false for an unknown, used, evicted or expired ID.
+func (p *pendingStore) take(id string) (authRequest, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	e, ok := p.byID[id]
 	if !ok {
-		return authRequest{}, time.Time{}, false
+		return authRequest{}, false
 	}
 	p.order.Remove(e)
 	delete(p.byID, id)
 	pe := e.Value.(*pendingEntry)
 	if !p.now().Before(pe.created.Add(PendingTTL)) {
-		return authRequest{}, time.Time{}, false
+		return authRequest{}, false
 	}
-	return pe.req, pe.created, true
+	return pe.req, true
 }
 
 // len returns the number of stored entries, expired ones included.

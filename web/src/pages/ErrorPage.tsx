@@ -9,6 +9,7 @@ const reasons: Record<string, string> = {
   client: "The application that sent you here is not registered with iam.",
   redirect_uri: "The application that sent you here asked iam to return to an address it does not know.",
   request: "The sign-in request from the application could not be read.",
+  expired: "The sign-in request from the application has expired or was already used.",
 };
 
 export function ErrorPage({ notFound = false }: { notFound?: boolean }) {

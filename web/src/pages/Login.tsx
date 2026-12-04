@@ -1,15 +1,22 @@
 // Usernameless passkey login (PRD §5.2). The options are fetched before
 // the click so navigator.credentials.get runs inside the user gesture
 // (Safari requires it); after any failure a fresh ceremony is fetched,
-// since each one is single-use (PRD §5.2).
+// since each one is single-use (PRD §5.2). Opened by /authorize as
+// /login?request=<id>, it sends the ID with the assertion and then follows
+// the redirect the server returns: back to the app with a code, or to the
+// error page (PRD §5.4).
 import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
 import { post } from "../api";
 import { getPasskey, passkeyError, type RequestOptionsJSON } from "../webauthn";
 import { Page } from "./Page";
 
 type BeginResponse = { options: RequestOptionsJSON };
+type FinishResponse = { redirect: string } | undefined;
 
 export function Login() {
+  const [params] = useSearchParams();
+  const request = params.get("request") ?? "";
   const [options, setOptions] = useState<RequestOptionsJSON>();
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
@@ -31,13 +38,16 @@ export function Login() {
     try {
       const credential = await getPasskey(options ?? (await begin()));
       setOptions(undefined);
-      await post("/api/login/finish", { credential });
+      const res = await post<FinishResponse>("/api/login/finish", request ? { credential, request } : { credential });
+      if (res?.redirect) {
+        window.location.assign(res.redirect);
+        return; // stay busy while the browser leaves
+      }
       setDone(true);
     } catch (err) {
       setError(passkeyError(err));
       setOptions(undefined);
       begin().catch(() => {});
-    } finally {
       setBusy(false);
     }
   }

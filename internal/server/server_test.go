@@ -71,7 +71,7 @@ func testRoutes(t *testing.T, s *store.Store) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return routes(s, k, logger, api.New("https://iam.example.com", s, log, c, logger, time.Now), op, testDist)
+	return routes(s, k, logger, api.New("https://iam.example.com", s, log, c, logger, time.Now, op.Resume), op, testDist)
 }
 
 func testHandler(t *testing.T) http.Handler {

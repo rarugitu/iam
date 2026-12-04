@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -31,6 +32,15 @@ type loginFinishRequest struct {
 	// Credential is the PublicKeyCredential from navigator.credentials.get
 	// as JSON (toJSON(), binary fields base64url).
 	Credential json.RawMessage `json:"credential"`
+	// Request is the pending authorization request the login page was
+	// opened for (/login?request=<id>); "" for a plain sign-in.
+	Request string `json:"request"`
+}
+
+type loginFinishResponse struct {
+	// Redirect is where the browser goes next: the app's redirect URI
+	// with a code, or iam's error page.
+	Redirect string `json:"redirect"`
 }
 
 // LoginBegin handles POST /api/login/begin (PRD §5.2): it starts a
@@ -49,7 +59,10 @@ func (a *API) LoginBegin(w http.ResponseWriter, r *http.Request) {
 // verifies the assertion against the ceremony bound to this browser, then
 // in one transaction stores the sign counter, audits login.succeeded, ends
 // the session the browser presented (reason=signin) and creates a new one.
-// Answers 204 with the session cookie.
+// Answers 204 with the session cookie. With a request ID it then resumes
+// that authorization request (PRD §5.4, §7) and answers 200 with
+// loginFinishResponse; a failed login leaves the request pending, so the
+// user can try again.
 //
 // Failures: 400 when the ceremony is missing or expired (msgStartAgain) or
 // the passkey is unknown, fails verification or is refused
@@ -156,5 +169,16 @@ func (a *API) LoginFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, session.Cookie(id, now))
-	w.WriteHeader(http.StatusNoContent)
+	if req.Request == "" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	// The session's auth_time, to the second (session.Create).
+	loc, err := a.resume(ctx, req.Request, owner.Sub, time.Unix(now.Unix(), 0))
+	if err != nil {
+		// Signed in, but no code: the app can start again.
+		a.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, loginFinishResponse{Redirect: loc})
 }

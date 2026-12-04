@@ -74,3 +74,50 @@ test("a decreasing signature counter is logged, not blocked", async ({ page, con
   await signIn(page);
   expect(await session(context)).toBeDefined();
 });
+
+// /authorize sends a browser that must sign in to /login?request=<id>; the
+// login page signs in and follows the server's redirect back to the app
+// with a code, state and iss. prompt=login asks again and doesn't loop
+// (PRD §5.3, §5.4).
+test("the login page resumes the authorization request", async ({ page, context, admin }) => {
+  expect(admin).toBeDefined();
+  await signIn(page);
+  const client = uniqueName("app");
+  const callback = "http://127.0.0.1:9/cb"; // loopback: any port matches (PRD §5.4)
+  const status = await page.evaluate(async ({ client, callback }) => {
+    const json = { method: "POST", headers: { "Content-Type": "application/json" } };
+    const a = await fetch("/api/admin/clients", { ...json, body: JSON.stringify({ client_id: client }) });
+    const b = await fetch(`/api/admin/clients/${client}/redirect_uris`, { ...json, body: JSON.stringify({ uri: callback }) });
+    return [a.status, b.status];
+  }, { client, callback });
+  expect(status).toEqual([201, 204]);
+  // The app is not running: answer its callback here.
+  await page.route("http://127.0.0.1:9/cb**", (route) => route.fulfill({ body: "app" }));
+  const authorize = (extra: Record<string, string>) =>
+    "/authorize?" +
+    new URLSearchParams({
+      client_id: client,
+      redirect_uri: callback,
+      response_type: "code",
+      scope: "openid",
+      state: "st-e2e",
+      code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGcSjtSFWh",
+      code_challenge_method: "S256",
+      ...extra,
+    }).toString();
+
+  for (const extra of [{}, { prompt: "login" }]) {
+    if (!("prompt" in extra)) {
+      await context.clearCookies();
+    }
+    await page.goto(authorize(extra));
+    await expect(page).toHaveURL(/\/login\?request=[\w-]{43}$/);
+    await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+    await page.waitForURL((url) => url.origin === "http://127.0.0.1:9");
+    const params = new URL(page.url()).searchParams;
+    expect(params.get("code")).toMatch(/^[\w-]{43}$/);
+    expect(params.get("state")).toBe("st-e2e");
+    expect(params.get("iss")).toBe("https://localhost:8443");
+    expect(await session(context)).toBeDefined();
+  }
+});

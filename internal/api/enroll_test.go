@@ -18,6 +18,7 @@ import (
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/authn"
 	"github.com/rarugitu/iam/internal/authn/authntest"
+	"github.com/rarugitu/iam/internal/oidc"
 	"github.com/rarugitu/iam/internal/rbac"
 	"github.com/rarugitu/iam/internal/session"
 	"github.com/rarugitu/iam/internal/store"
@@ -32,6 +33,7 @@ type testEnv struct {
 	store  *store.Store
 	log    *audit.Log
 	api    *API
+	op     *oidc.OIDC
 	logs   *bytes.Buffer
 	clock  time.Time
 	step   time.Duration // added to clock after every read of it
@@ -60,7 +62,12 @@ func newTestEnv(t *testing.T) *testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.api = New(testIssuer, s, e.log, c, logger, now)
+	// A real OIDC, so logins resume real pending authorization requests.
+	e.op, err = oidc.New(testIssuer, s, logger, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.api = New(testIssuer, s, e.log, c, logger, now, e.op.Resume)
 	t.Cleanup(func() {
 		// PRD §6: logs never contain link tokens or session IDs.
 		for _, tok := range e.tokens {
