@@ -6,10 +6,13 @@
 // /login?request=<id>, it sends the ID with the assertion and then follows
 // the redirect the server returns: back to the app with a code, or to the
 // error page (PRD §5.4). A user with a single passkey first sees the
-// prompt to add a second one (SecondPasskey, PRD §5.2).
+// prompt to add a second one (SecondPasskey, PRD §5.2). A request with a
+// loopback redirect URI always comes here, even with a session, and the
+// page names its client_id and redirect host: iam can't tell which
+// program on this device listens there (PRD §5.4).
 import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { post } from "../api";
+import { get, post } from "../api";
 import { useCeremony } from "../ceremony";
 import { getPasskey, passkeyError, type RequestOptionsJSON } from "../webauthn";
 import { BusyButton } from "./BusyButton";
@@ -18,6 +21,8 @@ import { SecondPasskey } from "./SecondPasskey";
 
 type BeginResponse = { options: RequestOptionsJSON };
 type FinishResponse = { redirect?: string; nudge?: boolean } | undefined;
+// Set only for a loopback request (internal/api LoginRequest).
+type LoopbackApp = { client_id?: string; redirect_host?: string };
 
 export function Login() {
   const [params] = useSearchParams();
@@ -26,6 +31,21 @@ export function Login() {
   const [done, setDone] = useState(false);
   const [nudge, setNudge] = useState(false);
   const [error, setError] = useState("");
+  const [loopback, setLoopback] = useState<LoopbackApp>({});
+  // For an app's request, sign-in waits until the page knows whether to
+  // show the loopback notice, so nobody confirms before reading it; if
+  // that can't be checked, it stays unavailable (fail closed).
+  const [checked, setChecked] = useState(!request);
+
+  useEffect(() => {
+    if (!request) return;
+    get<LoopbackApp>(`/api/login/request?${new URLSearchParams({ request })}`)
+      .then((app) => {
+        setLoopback(app);
+        setChecked(true);
+      })
+      .catch(() => setError("This sign-in request could not be loaded. Reload the page to try again."));
+  }, [request]);
 
   // Kept fresh like the add-passkey ceremonies (ceremony.ts), which it
   // replaces and which replace it: the browser has one ceremony cookie.
@@ -77,8 +97,17 @@ export function Login() {
   }
   return (
     <Page title="Sign in" error={error}>
+      {loopback.client_id && loopback.redirect_host && (
+        <div className="note">
+          <p>
+            <strong>{loopback.client_id}</strong> asks you to sign in. The sign-in goes to a program on this device at{" "}
+            <span className="mono">{loopback.redirect_host}</span>.
+          </p>
+          <p>Continue only if you just started that program.</p>
+        </div>
+      )}
       <p>Use the passkey on this device, your phone or a security key.</p>
-      <BusyButton type="button" onClick={signIn} busy={busy}>
+      <BusyButton type="button" onClick={signIn} busy={busy || !checked}>
         {busy ? "Waiting for your passkey…" : "Sign in with a passkey"}
       </BusyButton>
     </Page>

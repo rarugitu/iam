@@ -69,13 +69,13 @@ type authError struct {
 //     claims, login_hint, acr_values, display and ui_locales are ignored.
 //  4. The browser's session (which counts as activity, PRD §5.3) must
 //     belong to an active user, and a new passkey ceremony is needed for
-//     prompt=login, for a session at least max_age seconds old, and for an
-//     id_token_hint naming someone else (a hint iam didn't sign counts as
-//     missing; a store error while checking it is a 500, never "missing",
-//     OIDC Core §3.1.2.1). Then prompt=none answers
-//     login_required; otherwise the request waits in the pending store,
-//     bound to this browser by BrowserCookieName, while the login page
-//     runs the ceremony.
+//     a loopback redirect URI, for prompt=login, for a session at least
+//     max_age seconds old, and for an id_token_hint naming someone else
+//     (a hint iam didn't sign counts as missing; a store error while
+//     checking it is a 500, never "missing", OIDC Core §3.1.2.1). Then
+//     prompt=none answers login_required; otherwise the request waits in
+//     the pending store, bound to this browser by BrowserCookieName, while
+//     the login page runs the ceremony.
 //  5. Otherwise iam issues a code and redirects with code, state and iss
 //     (RFC 9207).
 //
@@ -207,12 +207,16 @@ func (o *OIDC) codeResponse(req authRequest, code string) string {
 }
 
 // needsLogin reports whether req needs a new passkey ceremony although sess
-// is valid (PRD §5.4): prompt=login, an id_token_hint naming another user,
-// or max_age seconds or more since the last ceremony. auth_time has 1 s
-// resolution, so treating "equal" as too old errs towards a new ceremony
-// (OIDC Core asks for one once the elapsed time exceeds max_age).
+// is valid (PRD §5.4): a loopback redirect URI, prompt=login, an
+// id_token_hint naming another user, or max_age seconds or more since the
+// last ceremony. Any local program can listen on a loopback port, so a
+// session alone must never send it a code (RFC 8252 §8.6, RFC 9700 §4.1);
+// the user confirms on the login page, which names the client and the
+// redirect host. auth_time has 1 s resolution, so treating "equal" as too
+// old errs towards a new ceremony (OIDC Core asks for one once the elapsed
+// time exceeds max_age).
 func needsLogin(req authRequest, sess session.Session, now int64) bool {
-	return req.PromptLogin ||
+	return rbac.IsLoopback(req.RedirectURI) || req.PromptLogin ||
 		(req.HintSub != "" && req.HintSub != sess.UserSub) ||
 		(req.MaxAge >= 0 && now-sess.AuthTime.Unix() >= int64(req.MaxAge))
 }

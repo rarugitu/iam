@@ -12,7 +12,7 @@ import { iamEnv } from "./iam";
 
 // sibling is another origin on iam's site (same host, another port), the
 // strongest CSRF attacker short of XSS: the browser sends iam's Lax cookie
-// with its requests. rp (http://127.0.0.1) is a cross-site one.
+// with its requests. rp (https://127.0.0.1) is a cross-site one.
 const siblingServer = createServer(
   { cert: readFileSync(iamEnv.IAM_TLS_CERT!), key: readFileSync(iamEnv.IAM_TLS_KEY!) },
   (_req, res) => {

@@ -96,7 +96,7 @@ test.describe("from an app", () => {
         offIssuer.push(req.url());
       }
     });
-    // Post-logout URIs match exactly: on loopback the port counts too.
+    // Post-logout URIs match exactly, the port included.
     const otherPort = afterLogout.replace(/:(\d+)\//, (_, port) => `:${Number(port) === 9 ? 10 : 9}/`);
     for (const uri of [`${afterLogout}/`, `${afterLogout}?x=1`, otherPort, "https://evil.test/bye"]) {
       const { idToken } = await signedInApp(page);

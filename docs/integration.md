@@ -64,7 +64,12 @@ Clients are registered by an admin in iam's admin UI. The CLI has no client comm
 
 ### Native apps and local development
 
-Loopback redirect URIs are for native apps and developer machines. **Put them on a separate dev-only client** (for example `myapp-dev`) with its own roles, never on the production client. Any program on a user's machine can listen on a loopback port, and tokens for a client carry that client's `aud` and roles, so a production API would accept tokens obtained through a loopback URI. With a separate client, the production API rejects them on `aud`.
+Loopback redirect URIs are for native apps and developer machines. **Put them on a separate dev or native client** (for example `myapp-dev` or `myapp-cli`) with its own roles, never on the production client. Any program on a user's machine can listen on a loopback port, and tokens for a client carry that client's `aud` and roles, so a production API would accept tokens obtained through a loopback URI. With a separate client, the production API rejects them on `aud`.
+
+Because iam can't tell which program listens on the port, a request with a loopback `redirect_uri` **always runs a passkey ceremony**, even when the browser already has an iam session (as if it sent `prompt=login`). The login page shows the `client_id` and the redirect host (for example `127.0.0.1:53117`) and asks the user to continue only if they just started that program. So:
+
+- There is **no SSO and no silent renewal** for loopback URIs: `prompt=none` always returns `login_required`. Plan for one passkey prompt per sign-in.
+- Requests with an `https` redirect URI keep SSO and silent renewal as described below.
 
 ## Signing in: authorization code + PKCE
 
@@ -82,7 +87,7 @@ Redirect the browser to the `authorization_endpoint` (GET with a query string, o
 | `code_challenge_method` | `S256` (**required**; `plain` or a missing challenge is an error) |
 | `state` | recommended; returned unchanged; at most 4096 bytes |
 | `nonce` | recommended; copied into the ID token; at most 4096 bytes |
-| `prompt` | optional: `none` (silent renewal, see below) or `login` (always run a new passkey ceremony); other values are ignored; `none` combined with any other value is `invalid_request` |
+| `prompt` | optional: `none` (silent renewal, see below; always `login_required` for a loopback `redirect_uri`) or `login` (always run a new passkey ceremony); other values are ignored; `none` combined with any other value is `invalid_request` |
 | `max_age` | optional: seconds; if the user's last passkey ceremony is at least this old, they sign in again |
 | `id_token_hint` | optional: a previous ID token; if it names a different user than the browser's iam session, iam asks for a new login (`login_required` with `prompt=none`). A hint iam can't verify (bad signature, a key no longer published) is ignored. **It doesn't guarantee the user:** whoever signs in at the new login gets the code, so check `sub` yourself (see Callback) |
 
@@ -193,6 +198,7 @@ Tokens last 10 minutes and there are no refresh tokens. To renew, run a new auth
 
 - With a valid iam session for an active user, iam redirects at once with a new `code`. Exchange it as usual.
 - Without one, iam redirects with `error=login_required`. Sign the user in again interactively.
+- A loopback `redirect_uri` always gets `error=login_required` (see [Native apps and local development](#native-apps-and-local-development)).
 - With `id_token_hint` naming a different user than the iam session (someone else signed in to iam in this browser), iam answers `login_required`.
 
 `/authorize` always answers with a bare redirect, never an HTML page, so `prompt=none` works in a **hidden iframe** even though iam's pages can't be framed (`frame-ancestors 'none'`). In the iframe:

@@ -167,7 +167,7 @@ test("redirect safety: unknown, near-miss and iam requests stay on iam's error p
       `${callback}?x=1`,
       `${rp}/CB`,
       `${callback}#f`,
-      callback.replace("http:", "https:"),
+      callback.replace("https:", "http:"),
       callback.replace("127.0.0.1", "localhost"),
       callback.replace("127.0.0.1", "127.0.0.2"),
       callback.replace("127.0.0.1", "[::1]"),

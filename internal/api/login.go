@@ -58,6 +58,30 @@ func (a *API) LoginBegin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, loginBeginResponse{Options: opts})
 }
 
+// loginRequestResponse names the app a loopback authorization request
+// signs in to; both fields are empty for any other request.
+type loginRequestResponse struct {
+	ClientID     string `json:"client_id,omitempty"`
+	RedirectHost string `json:"redirect_host,omitempty"`
+}
+
+// LoginRequest handles GET /api/login/request?request=<id> (PRD §5.4): for
+// a pending authorization request with a loopback redirect URI, which
+// always needs a passkey ceremony because iam can't tell which program
+// listens there, it returns the client_id and the redirect host for the
+// login page to show. Any other request, including an unknown, expired or
+// other browser's one, gets an empty object: the page then shows nothing
+// extra, and finishing the login reports an expired request as before.
+func (a *API) LoginRequest(w http.ResponseWriter, r *http.Request) {
+	var resp loginRequestResponse
+	if id := r.URL.Query().Get("request"); id != "" {
+		if client, host, ok := a.pending.Loopback(r, id); ok {
+			resp = loginRequestResponse{ClientID: client, RedirectHost: host}
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 // LoginFinish handles POST /api/login/finish (PRD §5.2, §5.3, §5.8): it
 // verifies the assertion against the ceremony bound to this browser, then
 // in one transaction stores the sign counter, audits login.succeeded, ends

@@ -476,3 +476,31 @@ func TestListClientsAndUserRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// PRD §5.4: IsLoopback picks out the URIs of the any-port rule, which
+// always need a passkey ceremony; look-alikes and https are not loopback.
+func TestIsLoopback(t *testing.T) {
+	for uri, want := range map[string]bool{
+		"http://127.0.0.1/cb":              true,
+		"http://127.0.0.1:53187/cb":        true,
+		"http://127.0.0.1":                 true,
+		"http://[::1]:8080/cb?x=1":         true,
+		"http://localhost/cb":              true,
+		"http://localhost:9":               true,
+		"https://127.0.0.1/cb":             false,
+		"https://localhost:8443/cb":        false,
+		"https://app.example.com/cb":       false,
+		"http://127.0.0.2/cb":              false,
+		"http://127.0.0.1.example.com/cb":  false,
+		"http://localhost.example.com/cb":  false,
+		"http://127.0.0.1@evil.example/cb": false,
+		"http://127.0.0.1:/cb":             false,
+		"http://127.0.0.1:99999/cb":        false,
+		"HTTP://127.0.0.1/cb":              false,
+		"":                                 false,
+	} {
+		if got := IsLoopback(uri); got != want {
+			t.Errorf("IsLoopback(%q) = %v, want %v", uri, got, want)
+		}
+	}
+}

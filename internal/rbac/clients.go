@@ -202,6 +202,15 @@ func MatchRedirectURI(registered, requested, kind string) bool {
 	return ok && r == q
 }
 
+// IsLoopback reports whether uri is a loopback redirect URI, one that the
+// any-port rule covers: http on 127.0.0.1, [::1] or localhost (PRD §5.4,
+// RFC 8252 §7.3). iam can't tell which program listens there, so
+// /authorize always runs a passkey ceremony for these.
+func IsLoopback(uri string) bool {
+	_, ok := withoutLoopbackPort(uri)
+	return ok
+}
+
 // loopbackHosts are the hosts of the RFC 8252 §7.3 any-port rule, in the
 // exact form PRD §5.4 lists them.
 var loopbackHosts = []string{"127.0.0.1", "[::1]", "localhost"}

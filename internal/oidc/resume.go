@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/rarugitu/iam/internal/rbac"
@@ -81,6 +82,28 @@ func (o *OIDC) Continue(r *http.Request, id, sub string) (string, error) {
 		return errorPageURL(reasonExpired), nil
 	}
 	return o.finish(r, req, sub, authTime)
+}
+
+// Loopback returns the client_id and the redirect host (host and port) of
+// the authorization request with the given ID, for the login page to show
+// (PRD §5.4): only for a request that waits for r's browser and has a
+// loopback redirect URI, which iam can't tie to a program, so the user
+// must recognize it. It reports false for any other request, and leaves
+// every request pending.
+func (o *OIDC) Loopback(r *http.Request, id string) (clientID, host string, ok bool) {
+	browser, ok := browserKey(r)
+	if !ok {
+		return "", "", false
+	}
+	req, ok := o.pending.peek(id, browser)
+	if !ok || !rbac.IsLoopback(req.RedirectURI) {
+		return "", "", false
+	}
+	u, err := url.Parse(req.RedirectURI)
+	if err != nil {
+		return "", "", false
+	}
+	return req.ClientID, u.Host, true
 }
 
 // finish checks that req's client and redirect URI are still registered

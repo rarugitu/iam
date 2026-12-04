@@ -83,6 +83,10 @@ func TestSPA(t *testing.T) {
 		{"GET", "/.well-known/nope", 404, "", "text/plain", ""},
 		{"GET", "/api/nope", 404, "no-store", "text/plain", ""},
 		{"GET", "/api/login/begin", 405, "no-store", "text/plain", ""},
+		// The login page's loopback notice (PRD §5.4): an unknown request
+		// gets an empty object.
+		{"GET", "/api/login/request?request=x", 200, "no-store", "application/json", "{}\n"},
+		{"POST", "/api/login/request", 405, "no-store", "text/plain", ""},
 		{"HEAD", "/api/nope", 404, "no-store", "", ""},
 		{"GET", "/api", 307, "", "", ""}, // ServeMux redirects to /api/
 		{"GET", "/healthz", 200, "", "text/plain", "ok\n"},

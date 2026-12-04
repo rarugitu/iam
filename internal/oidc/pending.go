@@ -140,6 +140,18 @@ func (p *pendingStore) take(id string, browser [sha256.Size]byte) (authRequest, 
 	return pe.req, true
 }
 
+// peek returns the request with the given ID, if it waits for browser,
+// and leaves it pending. It reports false where take would.
+func (p *pendingStore) peek(id string, browser [sha256.Size]byte) (authRequest, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	pe, ok := p.find(id, browser)
+	if !ok {
+		return authRequest{}, false
+	}
+	return pe.req, true
+}
+
 // hold records that sub signed in at authTime on the login page opened
 // for the request with the given ID, and keeps the request pending, so the
 // page can show the single-passkey nudge before the code is issued (PRD

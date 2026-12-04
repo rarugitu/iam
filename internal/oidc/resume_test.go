@@ -100,6 +100,8 @@ func TestResume(t *testing.T) {
 			p.Set("redirect_uri", appQueryCB)
 		}, appQueryCB},
 		{"loopback port kept", "", func(p url.Values) { p.Set("redirect_uri", "http://127.0.0.1:53187/cb") }, "http://127.0.0.1:53187/cb"},
+		{"loopback no port", "", func(p url.Values) { p.Set("redirect_uri", loopbackCB) }, loopbackCB},
+		{"loopback with a session", aliceSub, func(p url.Values) { p.Set("redirect_uri", "http://127.0.0.1:53187/cb") }, "http://127.0.0.1:53187/cb"},
 	}
 	for _, method := range methods {
 		for _, c := range cases {

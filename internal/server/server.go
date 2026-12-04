@@ -94,7 +94,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	ui := api.New(cfg.Issuer, cfg.Store, cfg.Audit, ceremonies, cfg.Logger, time.Now, api.Pending{Resume: op.Resume, Hold: op.Hold, Continue: op.Continue}, op.PostLogoutRedirect)
+	ui := api.New(cfg.Issuer, cfg.Store, cfg.Audit, ceremonies, cfg.Logger, time.Now, api.Pending{Resume: op.Resume, Hold: op.Hold, Continue: op.Continue, Loopback: op.Loopback}, op.PostLogoutRedirect)
 	dist, err := fs.Sub(web.Dist, "dist")
 	if err != nil {
 		return fmt.Errorf("server: %w", err)
@@ -180,6 +180,8 @@ func routes(s *store.Store, k *keys.Keys, logger *slog.Logger, ui *api.API, op *
 	// Usernameless passkey login (PRD §5.2, §5.3).
 	apiMux.HandleFunc("POST /api/login/begin", ui.LoginBegin)
 	apiMux.HandleFunc("POST /api/login/finish", ui.LoginFinish)
+	// The login page names the app of a loopback request (PRD §5.4).
+	apiMux.HandleFunc("GET /api/login/request", ui.LoginRequest)
 	// The logout confirmation page's "Sign out" (PRD §5.3, §5.7).
 	apiMux.HandleFunc("POST /api/logout", ui.Logout)
 	// My passkeys (PRD §5.2, §5.7): every handler is an api.SelfHandler,

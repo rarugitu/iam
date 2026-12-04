@@ -460,8 +460,8 @@ func TestAuthorizeCode(t *testing.T) {
 		{"no nonce, no state", func(p url.Values) { p.Del("nonce"); p.Del("state") }, appCB, "openid", "", false},
 		{"empty values count as omitted", func(p url.Values) { p.Set("nonce", ""); p.Set("state", ""); p.Set("prompt", ""); p.Set("max_age", "") }, appCB, "openid", "", false},
 		{"registered query kept", func(p url.Values) { p.Set("redirect_uri", appQueryCB) }, appQueryCB, "openid", "n-456", true},
-		{"loopback any port", func(p url.Values) { p.Set("redirect_uri", "http://127.0.0.1:53187/cb") }, "http://127.0.0.1:53187/cb", "openid", "n-456", true},
-		{"loopback no port", func(p url.Values) { p.Set("redirect_uri", loopbackCB) }, loopbackCB, "openid", "n-456", true},
+		// Loopback redirect URIs always go to the login page first
+		// (TestAuthorizeLoopback); TestResume covers their codes.
 		{"ignored parameters", func(p url.Values) {
 			for k, v := range map[string]string{
 				"claims": `{"id_token":{"email":null}}`, "login_hint": "bob", "acr_values": "urn:x",

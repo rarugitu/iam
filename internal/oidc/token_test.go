@@ -35,6 +35,11 @@ func (e *authEnv) issueCode(sub string, edit func(url.Values)) string {
 		edit(p)
 	}
 	loc := e.authorize(http.MethodGet, p, sub).Header().Get("Location")
+	if id, ok := strings.CutPrefix(loc, "/login?request="); ok && rbac.IsLoopback(p.Get("redirect_uri")) {
+		// A loopback redirect URI always needs the login page's ceremony
+		// (PRD §5.4).
+		loc = e.resume(id, sub)
+	}
 	u, err := url.Parse(loc)
 	if err != nil || u.Query().Get("code") == "" {
 		e.t.Fatalf("Location = %q, want a code", loc)
@@ -233,9 +238,13 @@ func TestTokenExchange(t *testing.T) {
 			if got := claimNames(id); !slices.Equal(got, want) {
 				t.Errorf("ID token claims %v, want %v", got, want)
 			}
+			authTime := signedInAt
+			if rbac.IsLoopback(form.Get("redirect_uri")) {
+				authTime = e.now.Unix() // the login page's ceremony (PRD §5.4)
+			}
 			if claim[string](t, id, "iss") != issuer || claim[string](t, id, "sub") != c.sub ||
 				claim[string](t, id, "aud") != aud || claim[int64](t, id, "iat") != iat ||
-				claim[int64](t, id, "exp") != exp || claim[int64](t, id, "auth_time") != signedInAt ||
+				claim[int64](t, id, "exp") != exp || claim[int64](t, id, "auth_time") != authTime ||
 				claim[string](t, id, "preferred_username") != c.user ||
 				!slices.Equal(claim[[]string](t, id, "roles"), c.roles) {
 				t.Errorf("ID token claims %s", mustJSON(id))

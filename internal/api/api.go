@@ -32,11 +32,14 @@ type API struct {
 //   - Hold records that login and keeps the request pending while the page
 //     shows the single-passkey nudge; it returns "", or resumes the
 //     request as Resume does when it can't or mustn't wait (max_age);
-//   - Continue finishes a held request for sub, the session's user.
+//   - Continue finishes a held request for sub, the session's user;
+//   - Loopback returns the client_id and redirect host of request id when
+//     its redirect URI is a loopback one, for the login page to show.
 type Pending struct {
 	Resume   func(r *http.Request, id, sub string, authTime time.Time) (string, error)
 	Hold     func(r *http.Request, id, sub string, authTime time.Time) (string, error)
 	Continue func(r *http.Request, id, sub string) (string, error)
+	Loopback func(r *http.Request, id string) (clientID, host string, ok bool)
 }
 
 // LogoutRedirect returns where the browser goes after a confirmed logout:

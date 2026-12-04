@@ -10,10 +10,11 @@ import {
 } from "@playwright/test";
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
+import { createServer as createHTTPSServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { authDir, issuer, serverLog } from "./iam";
+import { authDir, iamEnv, issuer, serverLog } from "./iam";
 
 export { expect };
 
@@ -221,22 +222,37 @@ export async function hold(
 
 // ---- Fake relying party (PRD §5.4, §5.5) ----
 //
-// The app is a real HTTP server on loopback in each worker process, so its
-// pages load after iam's redirects in every browser. A routed fake origin
-// does not work: Playwright does not route the request that follows a
-// server redirect (checked with 1.65), and an unresolvable app host leaves
-// a failed navigation that lands late and interrupts the next goto
-// (Firefox). Its URIs are registered exactly, port included.
-const appServer = createServer((_req, res) => {
+// The app is a real HTTPS server on 127.0.0.1 in each worker process (with
+// iam's test certificate), so its pages load after iam's redirects in
+// every browser. A routed fake origin does not work: Playwright does not
+// route the request that follows a server redirect (checked with 1.65),
+// and an unresolvable app host leaves a failed navigation that lands late
+// and interrupts the next goto (Firefox). Its URIs are registered exactly,
+// port included. It is https, not a loopback http URI: those always need a
+// passkey ceremony (PRD §5.4), so SSO and silent renewal need an https
+// app. It is cross-site to iam (another host).
+function appPage(_req: unknown, res: ServerResponse) {
   res.writeHead(200, { "Content-Type": "text/html" });
   res.end("<!doctype html><title>app</title><p>app</p>");
-});
+}
+const appServer = createHTTPSServer(
+  { cert: readFileSync(iamEnv.IAM_TLS_CERT!), key: readFileSync(iamEnv.IAM_TLS_KEY!) },
+  appPage,
+);
 await new Promise<void>((resolve) => appServer.listen(0, "127.0.0.1", resolve));
 appServer.unref();
 
-export const rp = `http://127.0.0.1:${(appServer.address() as AddressInfo).port}`;
+export const rp = `https://127.0.0.1:${(appServer.address() as AddressInfo).port}`;
 export const callback = `${rp}/cb`;
 export const afterLogout = `${rp}/bye`;
+
+// A native app or dev server on a loopback http URI (PRD §5.4, RFC 8252
+// §7.3): registered without a port, it matches this one's.
+const loopbackServer = createServer(appPage);
+await new Promise<void>((resolve) => loopbackServer.listen(0, "127.0.0.1", resolve));
+loopbackServer.unref();
+
+export const loopbackApp = `http://127.0.0.1:${(loopbackServer.address() as AddressInfo).port}`;
 
 // appRedirect runs navigate and waits for the browser to land on the app;
 // it returns the app page's URL.
