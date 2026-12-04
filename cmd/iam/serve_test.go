@@ -159,6 +159,22 @@ func TestServe(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
+	// The first signing key was created at start (PRD §5.5), and a CLI
+	// rotation is witnessed like any CLI write.
+	if !strings.Contains(stderr.String(), `"actor":"system","action":"key.created"`) {
+		t.Fatalf("no first-run key.created in the server log: %s", stderr)
+	}
+	if r := e.run("keys", "rotate"); r.code != exitOK {
+		t.Fatalf("keys rotate while serving: exit %d, %s", r.code, r.stderr)
+	}
+	deadline = time.Now().Add(audit.WitnessPoll + 3*time.Second)
+	for !strings.Contains(stderr.String(), `"actor":"cli","action":"key.created"`) {
+		if time.Now().After(deadline) {
+			t.Fatalf("CLI key rotation not in the server log within one poll: %s", stderr)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
 	cancel()
 	select {
 	case code := <-done:

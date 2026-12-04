@@ -26,6 +26,7 @@ import (
 	"github.com/rarugitu/iam/internal/api"
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/authn"
+	"github.com/rarugitu/iam/internal/keys"
 	"github.com/rarugitu/iam/internal/session"
 	"github.com/rarugitu/iam/internal/store"
 )
@@ -56,7 +57,16 @@ func testRoutes(t *testing.T, s *store.Store) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return routes(s, logger, api.New("https://iam.example.com", s, log, c, logger, time.Now), testDist)
+	k, err := keys.New(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first signing key, as `iam serve` creates it at start. On a
+	// database that has one already this writes nothing.
+	if err := log.Write(t.Context(), s, func(tx *audit.Tx) error { return k.Maintain(t.Context(), tx, time.Now()) }); err != nil {
+		t.Fatal(err)
+	}
+	return routes(s, k, logger, api.New("https://iam.example.com", s, log, c, logger, time.Now), testDist)
 }
 
 func testHandler(t *testing.T) http.Handler {

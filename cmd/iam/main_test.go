@@ -28,8 +28,8 @@ func TestRun(t *testing.T) {
 		{"admin create no env", []string{"admin", "create", "bob"}, exitError, "iam admin create: IAM_ISSUER is not set"},
 		{"admin reenroll no env", []string{"admin", "reenroll", "bob"}, exitError, "iam admin reenroll: IAM_ISSUER is not set"},
 		{"backup", []string{"backup", "/tmp/x.db"}, exitError, "iam backup: not implemented"},
-		{"keys rotate", []string{"keys", "rotate"}, exitError, "iam keys rotate: not implemented"},
-		{"keys rotate emergency", []string{"keys", "rotate", "--emergency"}, exitError, "iam keys rotate: not implemented"},
+		{"keys rotate no env", []string{"keys", "rotate"}, exitError, "iam keys rotate: IAM_DB is not set"},
+		{"keys rotate emergency no env", []string{"keys", "rotate", "--emergency"}, exitError, "iam keys rotate: IAM_DB is not set"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -49,6 +49,9 @@ func count(t *testing.T, s *Store, query string, args ...any) int {
 
 func hash32(b byte) []byte { return bytes.Repeat([]byte{b}, 32) }
 
+// kid43 is a kid-shaped string (an RFC 7638 thumbprint is 43 characters).
+func kid43(c byte) string { return string(bytes.Repeat([]byte{c}, 43)) }
+
 // seedUser inserts a user with one of everything that belongs to them.
 func seedUser(t *testing.T, s *Store, sub, username string, credID byte) {
 	t.Helper()
@@ -81,7 +84,7 @@ func TestSchemaTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	// PRD §7 tables so far; auth_codes and signing_keys arrive later in M2.
-	want := []string{"audit_log", "clients", "invites", "passkeys", "redirect_uris", "roles", "sessions", "user_roles", "users"}
+	want := []string{"audit_log", "clients", "invites", "passkeys", "redirect_uris", "roles", "sessions", "signing_keys", "user_roles", "users"}
 	if !slices.Equal(got, want) {
 		t.Errorf("tables = %v, want %v", got, want)
 	}
@@ -179,6 +182,8 @@ func TestSchemaConstraints(t *testing.T) {
 		{"username 64 characters", `UPDATE users SET username = ? WHERE sub = ?`, []any{string(bytes.Repeat([]byte("z"), 64)), subB}},
 		{"disabled status", `UPDATE users SET status = 'disabled' WHERE sub = ?`, []any{subB}},
 		{"sign count max uint32", `UPDATE passkeys SET sign_count = 4294967295`, nil},
+		{"signing key", `INSERT INTO signing_keys (kid, public_key, private_key, created_at, signs_from) VALUES (?, x'01', x'02', 10, 10)`, []any{kid43('a')}},
+		{"next signing key", `INSERT INTO signing_keys (kid, public_key, private_key, created_at, signs_from) VALUES (?, x'01', x'02', 10, 20)`, []any{kid43('b')}},
 	}
 	for _, tc := range ok {
 		t.Run("ok/"+tc.name, func(t *testing.T) {
@@ -222,6 +227,11 @@ func TestSchemaConstraints(t *testing.T) {
 		{"empty redirect URI", `INSERT INTO redirect_uris (client_id, kind, uri) VALUES ('iam', 'login', '')`, nil},
 		{"redirect URI too long", `INSERT INTO redirect_uris (client_id, kind, uri) VALUES ('iam', 'login', ?)`, []any{"https://a.example/" + string(bytes.Repeat([]byte("a"), 2048))}},
 		{"redirect URI null", `INSERT INTO redirect_uris (client_id, kind, uri) VALUES ('iam', 'login', NULL)`, nil},
+		{"short kid", `INSERT INTO signing_keys (kid, public_key, private_key, created_at, signs_from) VALUES ('k1', x'01', x'02', 1, 1)`, nil},
+		{"duplicate kid", `INSERT INTO signing_keys (kid, public_key, private_key, created_at, signs_from) VALUES (?, x'01', x'02', 1, 30)`, []any{kid43('a')}},
+		{"two keys signing from the same time", `INSERT INTO signing_keys (kid, public_key, private_key, created_at, signs_from) VALUES (?, x'01', x'02', 1, 10)`, []any{kid43('c')}},
+		{"key signing before it is published", `INSERT INTO signing_keys (kid, public_key, private_key, created_at, signs_from) VALUES (?, x'01', x'02', 40, 39)`, []any{kid43('c')}},
+		{"key without private part", `INSERT INTO signing_keys (kid, public_key, private_key, created_at, signs_from) VALUES (?, x'01', NULL, 1, 50)`, []any{kid43('c')}},
 		{"audit null target", `INSERT INTO audit_log (seq, time, actor, action, target, client_ip, details, prev_hash, hash)
 			VALUES (1, 1, 'cli', 'x', NULL, '', '', ?, ?)`, []any{hash32(0), hash32(1)}},
 		{"audit short hash", `INSERT INTO audit_log (seq, time, actor, action, target, client_ip, details, prev_hash, hash)

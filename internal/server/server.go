@@ -17,6 +17,7 @@ import (
 	"github.com/rarugitu/iam/internal/api"
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/authn"
+	"github.com/rarugitu/iam/internal/keys"
 	"github.com/rarugitu/iam/internal/rbac"
 	"github.com/rarugitu/iam/internal/store"
 	"github.com/rarugitu/iam/web"
@@ -57,6 +58,7 @@ type Config struct {
 	Issuer  string // validated https://<host>: WebAuthn RP ID and origin
 	Store   *store.Store
 	Audit   *audit.Log
+	Keys    *keys.Keys
 	Logger  *slog.Logger
 }
 
@@ -78,6 +80,13 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	defer stopWitness()
+	// PRD §5.5: refuse to start when the master key can't open the stored
+	// keys, create the first key on first run, then rotate automatically.
+	if err := startKeys(ctx, cfg.Keys, cfg.Audit, cfg.Store); err != nil {
+		return err
+	}
+	stopKeys := maintainKeys(ctx, cfg.Keys, cfg.Audit, cfg.Store, keys.MaintainInterval, time.Now, cfg.Logger)
+	defer stopKeys()
 	ui := api.New(cfg.Issuer, cfg.Store, cfg.Audit, ceremonies, cfg.Logger, time.Now)
 	dist, err := fs.Sub(web.Dist, "dist")
 	if err != nil {
@@ -87,7 +96,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("server: %w", err)
 	}
-	return serve(ctx, ln, routes(cfg.Store, cfg.Logger, ui, dist), certs, certPollInterval, cfg.Logger)
+	return serve(ctx, ln, routes(cfg.Store, cfg.Keys, cfg.Logger, ui, dist), certs, certPollInterval, cfg.Logger)
 }
 
 // serve runs h over TLS on ln until ctx is done. It closes ln.
@@ -134,10 +143,10 @@ func serve(ctx context.Context, ln net.Listener, h http.Handler, certs *certRelo
 // routes registers every route (iam-conventions: one function). Later
 // tasks add the OIDC endpoints on mux (and keep spa.go's serverPaths in
 // step) and the UI's JSON API on apiMux. dist is the built web UI.
-func routes(s *store.Store, logger *slog.Logger, ui *api.API, dist fs.FS) http.Handler {
+func routes(s *store.Store, k *keys.Keys, logger *slog.Logger, ui *api.API, dist fs.FS) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz)
-	mux.Handle("GET /readyz", newReadiness(s.CheckWritable, time.Now, logger))
+	mux.Handle("GET /readyz", newReadiness(readyCheck(s, k, time.Now), time.Now, logger))
 
 	apiMux := http.NewServeMux()
 	// Enrollment and re-enroll links (PRD §5.2).

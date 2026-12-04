@@ -166,7 +166,7 @@ func TestReadyzFailureCached(t *testing.T) {
 		t.Fatalf("failing check: status codes %v, want 50 × 503", codes)
 	}
 	fail = false // the volume came back; the cache still says 503
-	if w := do(h, "GET", "/readyz", nil); w.Code != 503 || w.Body.String() != "database not writable\n" {
+	if w := do(h, "GET", "/readyz", nil); w.Code != 503 || w.Body.String() != "not ready\n" {
 		t.Fatalf("within the interval: %d %q, want the cached 503", w.Code, w.Body)
 	}
 	mu.Lock()

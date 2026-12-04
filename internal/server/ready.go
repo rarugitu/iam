@@ -18,8 +18,8 @@ const readyInterval = 5 * time.Second
 
 // readiness serves /readyz (PRD §8) from a cached check result. check runs
 // at most once per readyInterval; callers that arrive while it runs wait
-// for it and share its result. check is Store.CheckWritable; M2.03 adds
-// the active signing key to it.
+// for it and share its result. check is readyCheck: the database is
+// writable and an active signing key opens.
 type readiness struct {
 	check  func(context.Context) error
 	now    func() time.Time
@@ -58,7 +58,7 @@ func (rd *readiness) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if err := rd.status(r.Context()); err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte("database not writable\n"))
+		w.Write([]byte("not ready\n"))
 		return
 	}
 	w.Write([]byte("ok\n"))

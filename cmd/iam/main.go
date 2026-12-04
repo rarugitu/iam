@@ -94,9 +94,9 @@ func parse(args []string) (command, error) {
 	case "keys":
 		switch {
 		case len(args) == 2 && args[1] == "rotate":
-			return command{name: "keys rotate"}, nil
+			return command{name: "keys rotate", run: keysRotate}, nil
 		case len(args) == 3 && args[1] == "rotate" && args[2] == "--emergency":
-			return command{name: "keys rotate", emergency: true}, nil
+			return command{name: "keys rotate", emergency: true, run: keysRotate}, nil
 		}
 		return command{}, fmt.Errorf("expected keys rotate [--emergency]")
 	}

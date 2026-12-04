@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/rarugitu/iam/internal/audit"
+	"github.com/rarugitu/iam/internal/keys"
 	"github.com/rarugitu/iam/internal/server"
 	"github.com/rarugitu/iam/internal/store"
 )
@@ -24,6 +25,10 @@ func serveCmd(ctx context.Context, _ command, env env) error {
 	if err != nil {
 		return err
 	}
+	k, err := keys.New(cfg.masterKey)
+	if err != nil {
+		return err
+	}
 	s, err := store.Open(ctx, cfg.db)
 	if err != nil {
 		return err
@@ -37,6 +42,7 @@ func serveCmd(ctx context.Context, _ command, env env) error {
 		Issuer:  cfg.issuer,
 		Store:   s,
 		Audit:   log,
+		Keys:    k,
 		Logger:  logger,
 	})
 }
