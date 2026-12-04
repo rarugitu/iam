@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M2.R3 Browser-bound pending requests (66b541a)
+- Done: `/authorize` sets `oidc.BrowserCookieName` = `__Host-iam_authorize` (32 random bytes, Lax, Max-Age = PendingTTL, refreshed and reused per browser; malformed → new value) only when it parks a request; entries keep its SHA-256 (`pendingStore.add(req, browser)`, `take(id, browser)` constant-time, wrong browser leaves the entry). `oidc.Resume(r, id, sub, authTime)` now takes the login request (api.Resume type changed). Error page "expired" text adds "or was started in another browser".
+- Per-browser, not per-request (PLAN said "cookie with the pending ID"): keeps multiple tabs working. Known gap: a cross-site POST /authorize carries no Lax cookie and replaces the value, so other tabs' pending logins hit "expired". Folded into **M2.R6** (its check now covers it); not a bypass.
+- Tests: oidc `TestResumeOtherBrowser`, `TestAuthorizeBrowserCookie`, `TestPendingTakeWrongBrowser` (helpers `e.browser`, `e.resumeFrom(cookie, id, sub)`, `e.pendingIDFrom`, `anyBrowser`); api `TestLoginResumeOtherBrowser` (a signed-in api browser gets a direct code, so use `prompt=login` to reach the login page); E2E login.spec "a leaked login page URL…".
+- Numbers: E2E 128/128; login bundle 85.68 KB gz; conformance rerun 0 failures, only the 4 M2.12b warnings + codereuse. Next: M2.R4 response_modes_supported.
+
 ### 2026-12-04 M2.R2 Long state values (58e56a4)
 - Done: `maxEchoed` (state and nonce, `internal/oidc/authorize.go`) is now 4096 bytes; /logout and /api/logout share it through `postLogout`. Pending store also caps total bytes: `MaxPendingBytes` = 32 MiB, `entrySize` = strings + 256 B overhead, oldest evicted until the new entry fits both caps; `pendingStore.size()` for tests. Worst-case entry ~10.5 KB, so the byte cap applies at ~3,000 large entries.
 - Tests in new `internal/oidc/longstate_test.go` (`longValue(n)`, `bigRequest()`): 2,000-byte state round-trips on direct code, Resume, /logout (hint, no session incl. POST→GET 303, confirmation page), `/api/logout` case in `TestLogoutConfirm`; byte accounting; `TestAuthorizeFloodBytes`. Go-only change, no E2E added; `npm run build` green, login bundle 85.67 KB gz.
