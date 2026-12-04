@@ -8,6 +8,11 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M2.R5 id_token_hint must not fail open (155152e)
+- Done: hint verification moved from `parseAuthRequest` (no longer takes `r`) into `Authorize`; only `errors.Is(err, errBadIDToken)` means "no hint", any other error → `internalError` (500, no code, nothing parked). `/logout` got the same switch (500, session kept); it was fail-safe there (no hint → confirmation page) but the same pattern.
+- Tests: new `internal/oidc/hintstore_test.go` — `e.breakKeys()` renames `signing_keys` (sessions/clients still work), `e.send(h, method, path, p, sub)` sends without `checkBare`. Both tests fail without the fix (302/303 with a code). Go-only change; E2E and conformance not rerun (no behaviour change on the happy path).
+- Clean start: tree was clean, nothing reset. Next: M2.R6 cross-site `POST /authorize` without session cookie → 303 to `GET /authorize` (mirror `/logout`'s redirect at logout.go:60).
+
 ### 2026-12-04 M2.R4 response_modes_supported (454b1b3)
 - Done: `providerMetadata.ResponseModesSupported` = `["query"]` in `internal/oidc/discovery.go` (placed after `response_types_supported`); golden JSON updated; `TestDiscoveryNegative` lost its "must be absent" row and now forbids `fragment` in the list. Mutation check: both discovery tests fail without the field.
 - Go-only change; `/authorize` already ignores a `response_mode` parameter (authorize_test.go "ignored parameters" row), so nothing else changed. No conformance or E2E rerun: discovery is not asserted in E2E, and the plan is already `response_mode=default`.
