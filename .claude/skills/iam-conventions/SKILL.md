@@ -5,7 +5,7 @@ description: Coding conventions and YAGNI guardrails for iam, the passkey-only O
 
 # iam conventions
 
-`prd/prd-iam.md` (v3.3) is the source of truth. Every change must trace to a PRD section; cite it (`PRD §5.4`) in the commit or PR body. If no section asks for it, don't build it.
+`prd/prd-iam.md` (v3.3, cite `PRD §5.4`) and `prd/prd-navigation.md` (navigation and phone layouts for v0.2.0, cite `NAV §5.2`) are the source of truth. Every change must trace to a section of one of them; cite it in the commit or PR body. If no section asks for it, don't build it.
 
 ## Repository layout
 
