@@ -179,6 +179,7 @@ func TestDiscoveryGolden(t *testing.T) {
   "end_session_endpoint": "https://iam.example.com/logout",
   "scopes_supported": ["openid", "profile"],
   "response_types_supported": ["code"],
+  "response_modes_supported": ["query"],
   "grant_types_supported": ["authorization_code"],
   "subject_types_supported": ["public"],
   "id_token_signing_alg_values_supported": ["RS256"],
@@ -217,7 +218,6 @@ func TestDiscoveryNegative(t *testing.T) {
 		"registration_endpoint",         // no dynamic registration
 		"revocation_endpoint",           // no revocation (PRD §5.5)
 		"introspection_endpoint",        // apps verify locally
-		"response_modes_supported",      // query only, the default
 		"claims_parameter_supported",    // claims is ignored
 		"check_session_iframe",          // no session management
 		"frontchannel_logout_supported", // no front/back-channel logout (PRD §5.3)
@@ -237,6 +237,7 @@ func TestDiscoveryNegative(t *testing.T) {
 		"code_challenge_methods_supported":      "plain",
 		"grant_types_supported":                 "refresh_token",
 		"response_types_supported":              "id_token",
+		"response_modes_supported":              "fragment",
 		"scopes_supported":                      "email",
 	} {
 		list, _ := doc[field].([]any)
