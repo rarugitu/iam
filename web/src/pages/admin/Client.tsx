@@ -49,16 +49,19 @@ function ClientDetails({ id }: { id: string }) {
   }, [load]);
 
   // change runs one admin action, then reloads the client. It reports
-  // whether the action succeeded. The action's own error wins over a
-  // failed reload.
-  async function change(action: () => Promise<unknown>, done: string): Promise<boolean> {
+  // whether the action succeeded. succeeded runs as soon as the action
+  // succeeds, so a field it clears keeps what is typed during the reload.
+  // done is announced with the buttons usable again: the page is ready
+  // when it is said to be. The action's own error wins over a failed
+  // reload.
+  async function change(action: () => Promise<unknown>, done: string, succeeded?: () => void): Promise<boolean> {
     setBusy(true);
     setError("");
     setStatus("");
     let ok = true;
     try {
       await action();
-      setStatus(done);
+      succeeded?.();
     } catch (err) {
       ok = false;
       setError(errorText(err));
@@ -69,6 +72,9 @@ function ClientDetails({ id }: { id: string }) {
       if (ok) {
         setError(errorText(err));
       }
+    }
+    if (ok) {
+      setStatus(done);
     }
     setBusy(false);
     return ok;
@@ -91,8 +97,8 @@ function ClientDetails({ id }: { id: string }) {
 
   const builtIn = client.client_id === builtInClient;
 
-  async function addURI(kind: UriKind, uri: string): Promise<boolean> {
-    return change(() => post(`${api}/${kind}`, { uri }), `${uri} added.`);
+  async function addURI(kind: UriKind, uri: string, added: () => void) {
+    await change(() => post(`${api}/${kind}`, { uri }), `${uri} added.`, added);
   }
 
   // After a removal the pressed button is gone, so focus moves to its
@@ -106,9 +112,7 @@ function ClientDetails({ id }: { id: string }) {
   async function createRole(e: FormEvent) {
     e.preventDefault();
     const name = newRole;
-    if (await change(() => post(`${api}/roles`, { name }), `Role ${name} created.`)) {
-      setNewRole("");
-    }
+    await change(() => post(`${api}/roles`, { name }), `Role ${name} created.`, () => setNewRole(""));
   }
 
   function startRename(role: string) {
@@ -319,7 +323,7 @@ type UriListProps = {
   label: string;
   uris: string[];
   busy: boolean;
-  onAdd: (kind: UriKind, uri: string) => Promise<boolean>;
+  onAdd: (kind: UriKind, uri: string, added: () => void) => Promise<void>;
   onRemove: (kind: UriKind, uri: string) => Promise<void>;
 };
 
@@ -331,9 +335,7 @@ function UriList({ kind, title, hint, label, uris, busy, onAdd, onRemove }: UriL
 
   async function add(e: FormEvent) {
     e.preventDefault();
-    if (await onAdd(kind, uri)) {
-      setURI("");
-    }
+    await onAdd(kind, uri, () => setURI(""));
   }
 
   return (

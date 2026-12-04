@@ -95,12 +95,15 @@ function UserDetails({ sub }: { sub: string }) {
   // change runs one admin action, then reloads the user. A change to the
   // account hides the shown link: disabling revokes it, and the panel must
   // not outlive the state it was issued for. Role changes (keepLink) leave
-  // links alone, so they keep it. The action's own error wins over a
-  // failed reload. It reports whether the action succeeded.
+  // links alone, so they keep it. succeeded runs as soon as the action
+  // succeeds, so a field it clears keeps what is chosen during the reload.
+  // done is announced with the buttons usable again: the page is ready
+  // when it is said to be. The action's own error wins over a failed
+  // reload. It reports whether the action succeeded.
   async function change(
     action: () => Promise<unknown>,
     done: string,
-    { syncDescription = false, keepLink = false } = {},
+    { syncDescription = false, keepLink = false, succeeded = () => {} } = {},
   ): Promise<boolean> {
     setBusy(true);
     setError("");
@@ -111,7 +114,7 @@ function UserDetails({ sub }: { sub: string }) {
     let failed = false;
     try {
       await action();
-      setStatus(done);
+      succeeded();
     } catch (err) {
       failed = true;
       setError(errorText(err));
@@ -122,6 +125,9 @@ function UserDetails({ sub }: { sub: string }) {
       if (!failed) {
         setError(errorText(err));
       }
+    }
+    if (!failed) {
+      setStatus(done);
     }
     setBusy(false);
     return !failed;
@@ -182,9 +188,10 @@ function UserDetails({ sub }: { sub: string }) {
       return;
     }
     const a = { client_id: client, role };
-    change(() => put(rolePath(a), {}), `${name} now has ${roleLabel(a)}.`, { keepLink: true }).then(
-      (ok) => ok && setGrantChoice(""),
-    );
+    change(() => put(rolePath(a), {}), `${name} now has ${roleLabel(a)}.`, {
+      keepLink: true,
+      succeeded: () => setGrantChoice(""),
+    });
   }
 
   // The Revoke button goes away with the role, so focus moves to the

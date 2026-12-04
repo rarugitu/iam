@@ -49,15 +49,18 @@ export function Users() {
     setError("");
     setStatus("");
     setCreated(undefined);
+    // Announced with the form usable again, after the list reloads.
+    let done = "";
     try {
       const res = await post<CreateResponse>("/api/admin/users", { username });
       setCreated(res);
       setUsername("");
-      setStatus(`${res.user.username} created.`);
+      done = `${res.user.username} created.`;
       await load();
     } catch (err) {
       setError(errorText(err));
     }
+    setStatus(done);
     setBusy(false);
   }
 

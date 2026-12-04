@@ -44,14 +44,17 @@ export function Clients() {
     setBusy(true);
     setError("");
     setStatus("");
+    // Announced with the form usable again, after the list reloads.
+    let done = "";
     try {
       await post(apiClientsPath, { client_id: clientID });
-      setStatus(`${clientID} created. Open it to add its redirect URIs and roles.`);
       setClientID("");
+      done = `${clientID} created. Open it to add its redirect URIs and roles.`;
       await load();
     } catch (err) {
       setError(errorText(err));
     }
+    setStatus(done);
     setBusy(false);
   }
 

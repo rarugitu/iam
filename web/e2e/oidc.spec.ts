@@ -275,11 +275,22 @@ test.describe("cross-site POST /authorize", () => {
     const client = await registerApp(page.request);
     await context.clearCookies({ name: sessionCookie });
 
+    // A login page begins its WebAuthn ceremony on load, and the browser
+    // holds one ceremony: one that lands late replaces the ceremony another
+    // tab is signing in with (seen in CI under load). So each step waits
+    // for its page's ceremony; only the authorization requests are under
+    // test here.
+    async function loginPage(tab: Page, load: () => Promise<unknown>) {
+      const begun = tab.waitForResponse((r) => r.url() === `${issuer}/api/login/begin`);
+      await load();
+      await expect(tab).toHaveURL(/\/login\?request=[\w-]{43}$/);
+      expect((await begun).ok()).toBe(true);
+    }
+
     // Tab 1 starts a request with a GET and must sign in.
     const first = pkce();
     const tab1 = await context.newPage();
-    await tab1.goto(authorizeURL(client, first.challenge));
-    await expect(tab1).toHaveURL(/\/login\?request=[\w-]{43}$/);
+    await loginPage(tab1, () => tab1.goto(authorizeURL(client, first.challenge)));
     const binding = async () => (await context.cookies(issuer)).find((c) => c.name === "__Host-iam_authorize")?.value;
     const before = await binding();
     expect(before).toBeDefined();
@@ -287,19 +298,16 @@ test.describe("cross-site POST /authorize", () => {
     // Tab 2: an app's cross-site form POST, which also needs a login.
     const second = pkce();
     const tab2 = await context.newPage();
-    await crossSitePost(tab2, fieldsOf(authorizeURL(client, second.challenge, { state: "st-tab2" })));
-    await expect(tab2).toHaveURL(/\/login\?request=[\w-]{43}$/);
+    await loginPage(tab2, () => crossSitePost(tab2, fieldsOf(authorizeURL(client, second.challenge, { state: "st-tab2" }))));
     expect(await binding()).toBe(before);
 
-    // Both tabs finish in this browser. Each login page starts its
-    // WebAuthn ceremony on load and the browser holds one challenge, so
-    // reload before signing in: only the authorization requests are under
-    // test here.
+    // Both tabs finish in this browser, each after a reload: the other
+    // tab's page replaced its ceremony.
     for (const [tab, { verifier }, state] of [
       [tab1, first, "st-e2e"],
       [tab2, second, "st-tab2"],
     ] as const) {
-      await tab.reload();
+      await loginPage(tab, () => tab.reload());
       const landed = await appRedirect(tab, () => appSignIn(tab));
       await tab.close();
       expect(`${landed.origin}${landed.pathname}`).toBe(callback);

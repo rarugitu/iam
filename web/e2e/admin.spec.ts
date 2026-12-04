@@ -344,6 +344,24 @@ test("a user without the admin role is refused", async ({ page, browser }) => {
   await other.close();
 });
 
+// slowReloads delays the admin pages' reload after each change (the
+// clients list, which the client and user pages both fetch), as a loaded
+// machine does. The status line must still mean the page is ready, so the
+// next action right after it works: announced before the reload, the next
+// click hit a busy button or the reload's late clearing wiped the next
+// choice (seen in CI).
+async function slowReloads(page: Page) {
+  await page.route(
+    (url) => url.pathname === "/api/admin/clients",
+    async (route) => {
+      if (route.request().method() === "GET") {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+      await route.fallback();
+    },
+  );
+}
+
 // items is the text of a list's entries without their buttons' hidden
 // labels.
 function items(list: ReturnType<typeof section>) {
@@ -375,6 +393,7 @@ function section(page: Page, heading: string) {
 test("register a client with redirect URIs, post-logout URIs and roles", async ({ page }) => {
   const client = uniqueName("adm-client");
   await createClient(page, client);
+  await slowReloads(page);
   const redirects = section(page, "Redirect URIs");
   const postLogout = section(page, "Post-logout redirect URIs");
   const roles = section(page, "Roles");
@@ -474,6 +493,7 @@ test("roles granted on a user's page reach the user's tokens; revoking removes t
   const other = await freshContext(browser);
   const userPage = await enrollElsewhere(other, link, username);
 
+  await slowReloads(page);
   await openUser(page, username);
   const roles = section(page, "Roles");
   await expect(roles.getByText("No roles.")).toBeVisible();
