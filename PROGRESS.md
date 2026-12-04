@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M4.01 Backup CLI (7e6612e)
+- Done: `store.(*Store).Backup(ctx, path)` = `VACUUM INTO` a fixed temp `.<name>.tmp` (0600) next to the target, fsync, rename over the target, fsync dir. **Overwrites an existing target**, so M4.02's CronJob can write one fixed file. Refuses the live DB or its -wal/-shm (or a temp name that is one) by `os.SameFile`. The copy is rollback-journal mode, one self-contained file (no -wal to ship).
+- `iam backup <file>` needs **`IAM_DB` + `IAM_MASTER_KEY_FILE`** (audited: `cli backup.started` before the copy, so the copy records its own making, then `backup.written`). **The CronJob must mount the master-key Secret** as well as the DB PVC (pod affinity) and the backup PVC. Stdout: `backup written to <file>`; witness JSON on stderr.
+- Gotcha (independent review, fixed + test): modernc opens files with `SQLITE_OPEN_URI`, so a relative `file:...` path given to SQL is parsed as a URI. `Backup` makes the path absolute first. Keep that in mind for any other path handed to SQLite.
+- Numbers: ~8 writes commit during each copy of a 10 MB DB, writer never blocked > 10 ms; `-race` store tests ~9 s. All checks green, login bundle 85.87 KB gz. Clean start: tree was clean, nothing reset. Next: M4.02 Helm chart (log the CronJob naming/14-copy pruning decision in BLOCKED.md as PLAN says).
+
 ### 2026-12-04 M3.99 Close M3 (369d9c5)
 - Done: `/security-review` on the M3 diff (`a50e68b..f82f7aa`: M3.01–M3.06 plus M2.R2–M2.R7) found nothing at confidence ≥ 7, so no code changed. PR #6 body has a new `### M3` subsection (areas checked + accepted-by-design items), **M3 is ticked**, and the M2 "no browser binding" item is struck through as fixed by M2.R3.
 - The review ran as one subagent over the non-test code (~70 s); with no findings, the false-positive step had nothing to verify. `go vet`, `go test ./...` and `npm run build` green (login bundle 85.87 KB gz); E2E not rerun (no code change).
