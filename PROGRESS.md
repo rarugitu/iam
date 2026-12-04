@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M2.10 Dockerfile (e704982)
+- Done: `Dockerfile` (node:24 → golang:1.27.4 → `gcr.io/distroless/static-debian13:nonroot`, all pinned by multi-arch index digest; build stages on `$BUILDPLATFORM` cross-compile, amd64 + arm64 both build) and an allowlist `.dockerignore`. Final image: only `/iam`, `USER 65532:65532`, `EXPOSE 8443`, `ENTRYPOINT ["/iam","serve"]`, no ENV.
+- Smoke check (manual, no script committed): `docker run --read-only --cap-drop ALL` with the §8 env, cert/master key bind-mounted read-only, DB dir owned by 65532 → `/readyz` 200 in ~130 ms incl. container start, idle ~14 MiB, `docker exec <c> /iam admin create alice` works, SIGTERM exits 0. **A fresh Docker named volume is root-owned → `unable to open database file (14)`**; use a 65532-owned dir (compose) or `fsGroup: 65532` (chart).
+- Numbers: binary layer 14,024,864 B; `docker image inspect .Size` says 26.8 MB on this containerd image store (it counts blobs + unpacked), not the skill's "binary + 2 MiB". Base layers are ~0.3 MB.
+- Next: M2.11 conformance harness (skill `oidc-conformance`); suite images `release-v5.3.5` and `iam:dev` are already in the local Docker cache.
+
 ### 2026-12-04 M2.09 E2E for OIDC (b933b19)
 - Done: `web/e2e/oidc.spec.ts` (code flow + claims + signatures vs /jwks.json, roles per client, prompt=login/max_age=0, redirect safety), `renewal.spec.ts` (prompt=none bare 302 / login_required; `@same-site` iframe test), `logout.spec.ts` "from an app" (hint, confirm, near-miss incl. other loopback port). Helpers in `fixtures.ts`: `signIn`, `registerApp`, `grant`, `pkce`, `authorizeURL`, `appRedirect`, `codeFlow`, `exchange`, `verified`. `login.spec.ts` resume test now uses them (real PKCE). `resume_test.go` uses the RFC 7636 challenge.
 - Fake app = real HTTP server on `127.0.0.1:<random>` per worker (`rp`/`callback`/`afterLogout`), URIs registered exactly. **Playwright 1.65 doesn't route the request after a server redirect**, so `context.route` can't fake the app (skill corrected). WebKit hits a Playwright "Assertion error" on the 4th iam→app redirect on a page that ran a ceremony: `codeFlow` uses a new tab per round trip.
