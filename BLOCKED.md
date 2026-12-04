@@ -94,3 +94,10 @@ Things only the owner can settle. Each entry:
 - Tasks skipped because of it: none.
 - **Decided by the owner (2026-12-04):** A. PRD v3.2 §5.2/§5.7 amended; no code change.
 
+## M5-review: three owner decisions from the independent M5 review (asked 2026-12-04)
+- Date: 2026-12-04
+- What blocks it: found by the independent M5 review at ce2775b.
+  1. Proving the master key was really replaced before `--emergency` writes an anchor. Options: A keep the text-only mitigation (M5.R2); B a non-secret HKDF key fingerprint on every audit slog line, printed by `--emergency` (equal fingerprint on entry N's line = key not replaced); C `--emergency` requires `--witness-head <seq>:<hash>` (§8 CLI change; catches tail removal only). Recommendation: B.
+  2. `https` redirect URIs on loopback hosts (`https://localhost:8443/cb`, `https://127.0.0.1/cb`) keep silent SSO; §5.4 defines loopback as the `http` forms. Options: A apply the ceremony rule to them too (E2E fake app needs a mapped hostname); B refuse registering them; C document it. Recommendation: C now.
+  3. CLI writers (`iam backup`, `iam admin create/reenroll`) run when the signing keys don't decrypt, writing audit entries under a new key (root cause of M5.R1). Options: A they refuse like `iam serve` (§5.5) until `--emergency` runs, so the daily backup fails loudly during a lost-key incident; B keep running (M5.R1 only adds a message). Recommendation: A.
+- Tasks skipped because of it: none yet; each becomes a task after the decision.
