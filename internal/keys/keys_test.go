@@ -3,12 +3,14 @@ package keys
 import (
 	"bytes"
 	"crypto"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
@@ -576,6 +578,26 @@ func TestWrongMasterKey(t *testing.T) {
 	// Now master A is the one that can't open them.
 	if err := a.check(); !errors.Is(err, ErrUndecryptable) {
 		t.Fatalf("Check with the old master key = %v, want ErrUndecryptable", err)
+	}
+}
+
+// The audit witness's master-key fingerprint (PRD §5.8) is derived under
+// another HKDF label than the sealing key: HKDF-Expand under one label
+// gives prefixes of the same stream, so a fingerprint that is no part of
+// the sealing key comes from a different label and reveals nothing of it.
+func TestFingerprintIsNotKEK(t *testing.T) {
+	for _, mk := range [][]byte{masterA, masterB} {
+		kek, err := hkdf.Key(sha256.New, mk, nil, hkdfInfo, 32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, err := audit.New(mk, slog.New(slog.NewJSONHandler(io.Discard, nil)), time.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fp := l.Fingerprint(); fp == "" || strings.Contains(hex.EncodeToString(kek), fp) {
+			t.Fatalf("fingerprint %q is part of the sealing key", fp)
+		}
 	}
 }
 

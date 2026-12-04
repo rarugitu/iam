@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,9 +16,41 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rarugitu/iam/internal/audit"
 )
 
 var keyLine = regexp.MustCompile(`^signing key ([A-Za-z0-9_-]{43}) published, signs from (\S+)\n$`)
+
+// fingerprintOf is the master-key fingerprint audit witness lines carry
+// for key (PRD §5.8).
+func fingerprintOf(t *testing.T, key []byte) string {
+	t.Helper()
+	l, err := audit.New(key, slog.New(slog.NewJSONHandler(io.Discard, nil)), time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l.Fingerprint()
+}
+
+// witnessFingerprints maps the seq of every audit witness line in a
+// command's stderr to its master_key_fingerprint.
+func witnessFingerprints(t *testing.T, stderr string) map[int64]string {
+	t.Helper()
+	out := map[int64]string{}
+	for line := range strings.Lines(stderr) {
+		var w struct {
+			Msg string `json:"msg"`
+			Seq int64  `json:"seq"`
+			FP  string `json:"master_key_fingerprint"`
+		}
+		if json.Unmarshal([]byte(line), &w) != nil || w.Msg != "audit" {
+			continue
+		}
+		out[w.Seq] = w.FP
+	}
+	return out
+}
 
 // rotated parses a successful `keys rotate` and returns the kid and when
 // it signs from.
@@ -111,8 +147,10 @@ func TestKeysRotate(t *testing.T) {
 // --emergency; --emergency recovers (PRD §5.5).
 func TestKeysWrongMasterKey(t *testing.T) {
 	e := newCLIEnv(t)
-	e.rotated(e.run("keys", "rotate"))
+	first := e.run("keys", "rotate")
+	e.rotated(first)
 	old := e.kids()
+	oldFP := fingerprintOf(t, e.key)
 
 	newKey := bytes.Repeat([]byte{7}, 32)
 	keyFile := filepath.Join(t.TempDir(), "master.key")
@@ -152,19 +190,41 @@ func TestKeysWrongMasterKey(t *testing.T) {
 	if !strings.Contains(r.stderr, wantMsg) {
 		t.Fatalf("stderr %q, want %q", r.stderr, wantMsg)
 	}
-	// The database alone can't tell a replaced key from a log whose every
-	// entry and signing key were changed, so the operator is told how to
-	// check the anchor against the witness (M5.99 security review), and
-	// that a match only shows nothing was removed from the end (M5.R2).
+	// PRD §5.8 Re-keying: --emergency prints the new key's fingerprint
+	// next to the anchor's last_seq, and entry N's witness line, written
+	// under the old key, shows another one; the same fingerprint there
+	// would mean the key wasn't replaced (restore a backup). A matching
+	// last_hash only shows that nothing was removed from the end (M5.R2).
+	newFP := fingerprintOf(t, newKey)
+	if newFP == oldFP {
+		t.Fatal("old and new master keys have the same fingerprint")
+	}
 	for _, wantHint := range []string{
-		fmt.Sprintf("the hash of entry %d must equal its last_hash and no entry may come after %d, or entries were removed before this rotation", before, before),
-		fmt.Sprintf("a match doesn't show that entries up to %d are unchanged", before),
-		"can change their contents and keep their hashes, and this anchor then labels the change as a key replacement",
+		fmt.Sprintf("this master key's fingerprint is %s; find entry %d's witness line in the log pipeline: "+
+			"if its master_key_fingerprint is also %s, the master key was not replaced and the database was changed outside iam: "+
+			"restore a backup instead", newFP, before, newFP),
+		fmt.Sprintf("entry %d's witness hash must equal the anchor's last_hash and no entry may come after %d, or entries were removed before this rotation", before, before),
+		"a database writer without the master key can change their contents and keep their hashes",
 		"trust one of them only after comparing it with its witness line",
 	} {
 		if !strings.Contains(r.stderr, wantHint) {
 			t.Fatalf("stderr %q, want %q", r.stderr, wantHint)
 		}
+	}
+	if got := witnessFingerprints(t, first.stderr); got[int64(before)] != oldFP {
+		t.Fatalf("entry %d witnessed with fingerprint %q, want the old key's %s (all: %v)", before, got[int64(before)], oldFP, got)
+	}
+	got := witnessFingerprints(t, r.stderr)
+	if len(got) != 3 {
+		t.Fatalf("--emergency witnessed %v, want 3 entries", got)
+	}
+	for seq, fp := range got {
+		if fp != newFP {
+			t.Fatalf("--emergency witnessed entry %d with fingerprint %q, want %s", seq, fp, newFP)
+		}
+	}
+	if strings.Contains(r.stderr, hex.EncodeToString(newKey)) || strings.Contains(r.stderr, base64.StdEncoding.EncodeToString(newKey)) {
+		t.Fatal("master key in the output")
 	}
 	if got := e.actions()[before:]; !slices.Equal(got, []string{"cli audit.rekeyed", "cli key.deleted", "cli key.created"}) {
 		t.Fatalf("audit after --emergency: %v", got)

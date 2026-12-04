@@ -36,6 +36,12 @@ const (
 	// hkdfInfo binds the derived key to this one use of the master key
 	// (which also encrypts the signing keys, PRD §6).
 	hkdfInfo = "iam audit-log HMAC-SHA-256 v1"
+	// fingerprintInfo derives the master-key fingerprint on every witness
+	// line (PRD §5.8 Witness). Its own label keeps it independent of the
+	// HMAC key above and the signing-key sealing key (internal/keys), so
+	// publishing it reveals neither.
+	fingerprintInfo = "iam master-key fingerprint v1"
+	fingerprintSize = 16
 	// macDomain starts every MAC input so the encoding can change later
 	// without ambiguity.
 	macDomain = "iam-audit-v1"
@@ -81,6 +87,7 @@ type Entry struct {
 // may have appended since (PRD §7).
 type Log struct {
 	key    []byte
+	fp     string // Fingerprint
 	logger *slog.Logger
 	now    func() time.Time
 	w      *cursor // set by Witness in `iam serve`; nil in the CLI
@@ -100,7 +107,11 @@ func New(masterKey []byte, logger *slog.Logger, now func() time.Time) (*Log, err
 	if err != nil {
 		return nil, fmt.Errorf("audit: derive key: %w", err)
 	}
-	return &Log{key: key, logger: logger, now: now, cp: checkpoint{sem: make(chan struct{}, 1)}}, nil
+	fp, err := hkdf.Key(sha256.New, masterKey, nil, fingerprintInfo, fingerprintSize)
+	if err != nil {
+		return nil, fmt.Errorf("audit: derive fingerprint: %w", err)
+	}
+	return &Log{key: key, fp: hex.EncodeToString(fp), logger: logger, now: now, cp: checkpoint{sem: make(chan struct{}, 1)}}, nil
 }
 
 // Tx is a write transaction that can append audit entries. Use the embedded
@@ -218,6 +229,15 @@ func (l *Log) mac(e Entry) []byte {
 	return m.Sum(nil)
 }
 
+// Fingerprint is the non-secret fingerprint of l's master key: 16 bytes
+// derived with HKDF under their own label, in hex. Every witness line
+// carries it, so an operator can tell whether the key that wrote an entry's
+// line is the one in use now (PRD §5.8 Re-keying).
+func (l *Log) Fingerprint() string { return l.fp }
+
+// emit writes e's witness line. master_key_fingerprint is the fingerprint
+// of the master key of the process that writes the line; for entries
+// `iam serve` witnesses on behalf of a CLI command, that is the server's.
 func (l *Log) emit(ctx context.Context, e Entry) {
 	l.logger.LogAttrs(ctx, slog.LevelInfo, "audit",
 		slog.Int64("seq", e.Seq),
@@ -229,6 +249,7 @@ func (l *Log) emit(ctx context.Context, e Entry) {
 		slog.String("details", e.Details),
 		slog.String("prev_hash", hex.EncodeToString(e.PrevHash)),
 		slog.String("hash", hex.EncodeToString(e.Hash)),
+		slog.String("master_key_fingerprint", l.fp),
 	)
 }
 

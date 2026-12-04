@@ -95,6 +95,11 @@ func (e *witnessEnv) seen() (map[int64]string, []int64) {
 			e.t.Fatalf("unexpected server log record: %v", r)
 		}
 		seq := int64(r["seq"].(float64))
+		// Every line carries the fingerprint of the server's master key,
+		// also for entries other processes appended (PRD §5.8 Witness).
+		if fp := r["master_key_fingerprint"]; fp != e.serverLog.Fingerprint() {
+			e.t.Fatalf("entry %d witnessed with master_key_fingerprint %v, want %s", seq, fp, e.serverLog.Fingerprint())
+		}
 		if _, dup := hashes[seq]; dup {
 			e.t.Fatalf("entry %d witnessed twice", seq)
 		}

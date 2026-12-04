@@ -3,12 +3,15 @@ package audit
 import (
 	"bytes"
 	"context"
+	"crypto/hkdf"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -142,6 +145,40 @@ func TestKeyIsDerived(t *testing.T) {
 	}
 }
 
+// The master-key fingerprint on witness lines (PRD §5.8 Witness, Re-keying)
+// is stable for a key, differs between keys, and is derived under its own
+// HKDF label, so it is neither the master key nor the HMAC key. HKDF-Expand
+// under one label gives prefixes of the same stream, so a fingerprint that
+// isn't the HMAC key's first 16 bytes comes from a different label; the
+// sealing-key side is checked in internal/keys (TestFingerprintIsNotKEK).
+func TestFingerprint(t *testing.T) {
+	l := newLog(t, masterKey, nil)
+	fp := l.Fingerprint()
+	// The label is fixed: changing it would make old witness lines
+	// incomparable with a new binary's output.
+	raw, err := hkdf.Key(sha256.New, masterKey, nil, "iam master-key fingerprint v1", 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fp != hex.EncodeToString(raw) {
+		t.Fatalf("Fingerprint = %s, want HKDF(master key, \"iam master-key fingerprint v1\")[:16] = %x", fp, raw)
+	}
+	if again := newLog(t, masterKey, nil).Fingerprint(); again != fp {
+		t.Errorf("fingerprint not stable: %s then %s", fp, again)
+	}
+	if other := newLog(t, otherKey, nil).Fingerprint(); other == fp {
+		t.Error("different master keys have the same fingerprint")
+	}
+	for name, secret := range map[string][]byte{"master key": masterKey, "HMAC key": l.key} {
+		if strings.Contains(hex.EncodeToString(secret), fp) {
+			t.Errorf("fingerprint %s is part of the %s", fp, name)
+		}
+	}
+	if fingerprintInfo == hkdfInfo {
+		t.Error("fingerprint and HMAC key share an HKDF label")
+	}
+}
+
 func TestChainContinuity(t *testing.T) {
 	s := openStore(t, filepath.Join(t.TempDir(), "iam.db"))
 	l := newLog(t, masterKey, nil)
@@ -226,6 +263,7 @@ func TestWitnessEmitted(t *testing.T) {
 		"msg": "audit", "seq": float64(1), "time": float64(t0.Unix()), "actor": subA,
 		"action": "login.succeeded", "target": "", "client_ip": "10.0.0.9:5555", "details": "passkey 3",
 		"prev_hash": hex.EncodeToString(make([]byte, 32)), "hash": hex.EncodeToString(e.Hash),
+		"master_key_fingerprint": l.Fingerprint(),
 	}
 	for k, v := range want {
 		if r[k] != v {

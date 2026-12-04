@@ -68,17 +68,23 @@ func keysRotate(ctx context.Context, cmd command, env env) error {
 		fmt.Fprintf(env.stderr, "removed %d signing keys; tokens they signed no longer verify once apps refetch /jwks.json\n", removed)
 		switch {
 		case rk.Last > 0:
-			// The anchor's last_hash matching the witness only shows that
-			// nothing was removed from the end: a database writer without
-			// the master key can change every entry's contents and keep the
-			// stored hashes (M5.R2).
+			// The database alone can't tell a replaced key from a log
+			// whose every hash and signing key were changed (M5.99), so the
+			// operator compares the master-key fingerprint with entry N's
+			// witness line (PRD §5.8 Re-keying). A matching last_hash only
+			// shows that nothing was removed from the end: a database writer
+			// without the master key can change entries' contents and keep
+			// their stored hashes (M5.R2).
 			fmt.Fprintf(env.stderr, "audit log: no entry verifies under this master key; appended %s: "+
-				"entries up to %[2]d were written under a replaced master key and can't be verified, verification starts after them; "+
-				"in the log pipeline's witness copy, the hash of entry %[2]d must equal its last_hash and no entry may come after %[2]d, "+
-				"or entries were removed before this rotation; a match doesn't show that entries up to %[2]d are unchanged "+
-				"(a database writer without the master key can change their contents and keep their hashes, and this anchor then labels the change as a key replacement): "+
+				"entries up to %[2]d were written under a replaced master key and can't be verified, verification starts after them\n"+
+				"audit log: this master key's fingerprint is %[3]s; find entry %[2]d's witness line in the log pipeline: "+
+				"if its master_key_fingerprint is also %[3]s, the master key was not replaced and the database was changed outside iam: "+
+				"restore a backup instead (see \"Lost master key\" in docs/runbooks.md)\n"+
+				"audit log: entry %[2]d's witness hash must equal the anchor's last_hash and no entry may come after %[2]d, "+
+				"or entries were removed before this rotation; even then entries up to %[2]d can't be verified "+
+				"(a database writer without the master key can change their contents and keep their hashes): "+
 				"trust one of them only after comparing it with its witness line\n",
-				audit.ActionRekeyed, rk.Last)
+				audit.ActionRekeyed, rk.Last, log.Fingerprint())
 		case rk.NotReplaced:
 			fmt.Fprintf(env.stderr, "audit log: no entry verifies under this master key, but the signing keys open with it, so it wasn't replaced: "+
 				"the log was changed outside iam; no %s entry appended\n", audit.ActionRekeyed)
