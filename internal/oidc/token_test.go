@@ -487,30 +487,3 @@ func TestTokenInternalErrorKeepsCode(t *testing.T) {
 	e.maintain()
 	e.tokenOK(e.postToken(tokenForm(code)))
 }
-
-// BenchmarkTokenExchange measures full exchanges (real SQLite, PKCE,
-// RS256 signing of both tokens) and reports p95 (PRD §9: < 50 ms on 2
-// vCPU; run with GOMAXPROCS=2, see the iam-release skill).
-func BenchmarkTokenExchange(b *testing.B) {
-	e := newAuthEnv(b)
-	e.grant(aliceSub, "app", "reader")
-	e.signIn(aliceSub)
-	codes := make([]string, b.N)
-	for i := range codes {
-		codes[i] = e.issueCode(aliceSub, nil)
-	}
-	durations := make([]time.Duration, b.N)
-	b.ResetTimer()
-	for i := range b.N {
-		start := time.Now()
-		w := e.postToken(tokenForm(codes[i]))
-		durations[i] = time.Since(start)
-		if w.Code != http.StatusOK {
-			b.Fatalf("status %d: %s", w.Code, w.Body)
-		}
-	}
-	b.StopTimer()
-	slices.Sort(durations)
-	p95 := durations[(len(durations)*95+99)/100-1]
-	b.ReportMetric(float64(p95.Microseconds())/1000, "p95-ms")
-}

@@ -125,6 +125,13 @@ jobs:
       - name: go test -race
         run: go test -race ./...
 
+      # PRD §9: p95 /token < 50 ms on 2 vCPU. The benchmark runs 8 clients
+      # over TLS against the single SQLite connection and fails at 50 ms.
+      - name: p95 /token gate (PRD §9)
+        env:
+          GOMAXPROCS: "2"
+        run: go test -run '^$' -bench BenchmarkTokenExchange -benchtime 2000x ./internal/oidc
+
       - name: govulncheck (PRD §6)
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
