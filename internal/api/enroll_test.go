@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,6 +39,7 @@ type testEnv struct {
 	logs   *bytes.Buffer
 	clock  time.Time
 	step   time.Duration // added to clock after every read of it
+	mu     sync.Mutex    // guards clock while handlers run concurrently
 	tokens []string      // every link token and session ID issued, for the log check
 }
 
@@ -50,6 +52,8 @@ func newTestEnv(t *testing.T) *testEnv {
 	t.Cleanup(func() { s.Close() })
 	e := &testEnv{t: t, store: s, logs: &bytes.Buffer{}, clock: time.Unix(1_800_000_000, 0)}
 	now := func() time.Time {
+		e.mu.Lock()
+		defer e.mu.Unlock()
 		t := e.clock
 		e.clock = e.clock.Add(e.step)
 		return t

@@ -414,3 +414,127 @@ func TestCheckAcrossPrune(t *testing.T) {
 		}
 	}
 }
+
+// PRD §5.8, §7: the server prunes while the CLI, a second process with
+// its own store and Log, appends. The appends race both Prune's full
+// verification and its write transactions: entries appended after the
+// verification read the head must still be linked to by the anchors.
+// Every append lands, the chain doesn't fork, and it verifies from the
+// last anchor in a new process and in the pruning one. (An append landing
+// between two prune batches can't be forced without a hook: the server
+// begins the next batch at once.)
+func TestPruneWhileCLIAppends(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "iam.db")
+	server, cli := openStore(t, path), openStore(t, path)
+	c := &clock{t: t0}
+	l := clockedLog(t, c, nil)
+	cliLog := clockedLog(t, c, nil)
+	old := pruneBatch + 5 // two prune transactions
+	if err := l.Write(t.Context(), server, func(tx *Tx) error {
+		for i := range old {
+			if _, err := tx.Append(t.Context(), Event{Actor: ActorSystem, Action: "test", Details: fmt.Sprint(i)}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c.set(t0.Add(Retention + day))
+
+	// The CLI appends until Prune is done, pausing between appends as a
+	// person would (without a pause, SQLite's unfair busy waiting lets it
+	// starve Prune for seconds). during counts the appends that landed
+	// while Prune ran; beforePrune is the last CLI entry before it began.
+	var mu sync.Mutex
+	var appended, during int
+	var beforePrune int64
+	phase := 0 // 0 before Prune, 1 while it runs, 2 after
+	stop, started, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				done <- nil
+				return
+			default:
+			}
+			var e Entry
+			if err := cliLog.Write(t.Context(), cli, func(tx *Tx) error {
+				var err error
+				e, err = tx.Append(t.Context(), Event{Actor: ActorCLI, Action: "cli.test", Details: fmt.Sprint(i)})
+				return err
+			}); err != nil {
+				done <- err
+				return
+			}
+			mu.Lock()
+			appended++
+			switch phase {
+			case 0:
+				beforePrune = e.Seq
+			case 1:
+				during++
+			}
+			mu.Unlock()
+			if i == 0 {
+				close(started)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("CLI append: %v", err)
+	}
+	mu.Lock()
+	phase = 1
+	mu.Unlock()
+	n, err := l.Prune(t.Context(), server)
+	mu.Lock()
+	phase = 2
+	mu.Unlock()
+	close(stop)
+	if err := <-done; err != nil {
+		t.Fatalf("CLI append: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	if during == 0 {
+		t.Fatal("no CLI append landed while Prune ran; the test proves nothing")
+	}
+	if n != int64(old) {
+		t.Errorf("pruned %d, want %d", n, old)
+	}
+
+	var cliRows, anchors int
+	var firstAnchor int64
+	if err := server.Read(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), `SELECT
+			(SELECT count(*) FROM audit_log WHERE action = 'cli.test'),
+			(SELECT count(*) FROM audit_log WHERE action = ?1),
+			(SELECT COALESCE(MIN(seq), 0) FROM audit_log WHERE action = ?1)`, ActionPruned).Scan(&cliRows, &anchors, &firstAnchor)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if cliRows != appended || anchors != 2 {
+		t.Fatalf("%d CLI entries and %d anchors, want %d and 2", cliRows, anchors, appended)
+	}
+	// The first anchor follows a CLI entry made while Prune ran, so the
+	// prune write raced the CLI, not just the verification before it.
+	if e := entryAt(t, server, firstAnchor-1); e.Action != "cli.test" || e.Seq <= beforePrune {
+		t.Errorf("entry %d before the first anchor: %s, want a CLI entry after %d", e.Seq, e.Action, beforePrune)
+	}
+	lo, hi := seqRange(t, server)
+	if lo != int64(old)+1 || hi != int64(old+appended+anchors) {
+		t.Errorf("entries %d..%d, want %d..%d", lo, hi, old+1, old+appended+anchors)
+	}
+	for name, l := range map[string]*Log{"pruning process": l, "new process": clockedLog(t, c, nil)} {
+		if st := fullCheck(t, l, server); st.Broken != nil || st.First != lo || st.Head != hi {
+			t.Errorf("%s: %+v, want %d..%d intact", name, st, lo, hi)
+		}
+	}
+	t.Logf("%d CLI appends, %d of them while Prune ran", appended, during)
+}
