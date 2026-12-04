@@ -83,37 +83,47 @@ func TestRemovePasskey(t *testing.T) {
 	if err := e.remove(alice, a1); err != nil {
 		t.Fatal(err)
 	}
-	// An admin may remove a non-admin user's last passkey.
-	if err := e.remove(alice, a2); err != nil {
-		t.Fatalf("last passkey of a non-admin: %v", err)
-	}
-	if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, alice); n != 0 {
-		t.Errorf("alice has %d passkeys", n)
-	}
-	if n := e.count(`SELECT count(*) FROM audit_log WHERE actor = ? AND action = 'passkey.removed' AND target = ?`, admin.ID, alice); n != 2 {
-		t.Errorf("%d passkey.removed entries, want 2", n)
-	}
-	if e.status(alice) != rbac.StatusActive {
-		t.Error("removing passkeys changed the status")
+	if n := e.count(`SELECT count(*) FROM audit_log WHERE actor = ? AND action = 'passkey.removed' AND target = ? AND details = ?`,
+		admin.ID, alice, fmt.Sprintf("passkey=%d", a1)); n != 1 {
+		t.Errorf("%d passkey.removed entries, want 1", n)
 	}
 
-	// The last admin's last passkey stays (PRD §5.1): without it nobody
-	// could sign in to administer iam.
+	// An active user's last passkey stays (PRD §5.1: an active user
+	// without a passkey isn't a lifecycle state; §5.2: re-enroll instead).
+	// That covers the last admin too.
 	e.makeAdmin(bob)
-	if err := e.remove(bob, b1); !errors.Is(err, rbac.ErrLastAdmin) {
-		t.Errorf("last admin's last passkey: %v, want ErrLastAdmin", err)
+	for _, tc := range []struct {
+		sub string
+		id  int64
+	}{{alice, a2}, {bob, b1}} {
+		before := e.count(`SELECT count(*) FROM audit_log`)
+		if err := e.remove(tc.sub, tc.id); !errors.Is(err, ErrLastPasskey) {
+			t.Errorf("active user's last passkey: %v, want ErrLastPasskey", err)
+		}
+		if n := e.count(`SELECT count(*) FROM passkeys WHERE id = ?`, tc.id); n != 1 {
+			t.Error("the last passkey was removed")
+		}
+		if n := e.count(`SELECT count(*) FROM audit_log`); n != before {
+			t.Error("a refused removal was audited")
+		}
 	}
-	// A second passkey of the last admin can go.
+	// A second passkey can go, also the last admin's.
 	b2 := e.passkey(bob, 4)
 	if err := e.remove(bob, b2); err != nil {
 		t.Errorf("last admin's second passkey: %v", err)
 	}
-	// With another admin who can sign in, the last passkey can go too.
-	carol := e.user("carol", rbac.StatusActive)
-	e.makeAdmin(carol)
-	e.passkey(carol, 5)
-	if err := e.remove(bob, b1); err != nil {
-		t.Errorf("admin's last passkey beside another admin: %v", err)
+
+	// A disabled user's last passkey can go: re-enabling makes them
+	// invited (PRD §5.1).
+	e.exec(`UPDATE users SET status = ? WHERE sub = ?`, rbac.StatusDisabled, alice)
+	if err := e.remove(alice, a2); err != nil {
+		t.Fatalf("disabled user's last passkey: %v", err)
+	}
+	if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, alice); n != 0 {
+		t.Errorf("alice has %d passkeys", n)
+	}
+	if e.status(alice) != rbac.StatusDisabled {
+		t.Error("removing passkeys changed the status")
 	}
 	e.verify()
 }

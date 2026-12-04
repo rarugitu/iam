@@ -371,7 +371,7 @@ func TestAdminLastAdmin(t *testing.T) {
 func TestAdminRemovePasskey(t *testing.T) {
 	e := newTestEnv(t)
 	root, _, b := e.enrolledAdmin("root")
-	gus, k, _ := e.enrolled("gus")
+	gus, k, gb := e.enrolled("gus")
 	id := e.passkeyID(k.ID)
 	remove := func(sub, id string) *httptest.ResponseRecorder {
 		return b.admin(e.api.RemovePasskey, "DELETE", "/api/admin/users/x/passkeys/y", nil, "sub", sub, "id", id)
@@ -385,7 +385,17 @@ func TestAdminRemovePasskey(t *testing.T) {
 	if e.count(`SELECT count(*) FROM passkeys WHERE id = ?`, id) != 1 {
 		t.Fatal("passkey removed by a mismatched request")
 	}
-	// An admin may remove the last passkey (lost device).
+	// An active user's last passkey stays (PRD §5.1, §5.2): the admin
+	// issues a re-enroll link instead.
+	before := e.count(`SELECT count(*) FROM audit_log`)
+	wantStatus(t, remove(gus, itoa(id)), http.StatusConflict, msgOnlyPasskey)
+	if e.count(`SELECT count(*) FROM passkeys WHERE id = ?`, id) != 1 || e.count(`SELECT count(*) FROM audit_log`) != before {
+		t.Fatal("the refused removal changed something")
+	}
+
+	// With a second passkey, either can go (lost device).
+	k2 := authntest.New(t, []byte(gus))
+	id2 := gb.addPasskey(k2)
 	if w := remove(gus, itoa(id)); w.Code != http.StatusNoContent {
 		t.Fatalf("remove: %d %s", w.Code, w.Body)
 	}
@@ -397,6 +407,23 @@ func TestAdminRemovePasskey(t *testing.T) {
 	}
 	if w := remove(gus, itoa(id)); w.Code != http.StatusNotFound {
 		t.Errorf("remove twice: %d, want 404", w.Code)
+	}
+	// The remaining one is the last again.
+	wantStatus(t, remove(gus, itoa(id2)), http.StatusConflict, msgOnlyPasskey)
+
+	// A disabled user's last passkey can go; re-enabling then makes the
+	// user invited (PRD §5.1 lifecycle).
+	if w := b.admin(e.api.DisableUser, "POST", "/api/admin/users/x/disable", nil, "sub", gus); w.Code != http.StatusNoContent {
+		t.Fatalf("disable: %d %s", w.Code, w.Body)
+	}
+	if w := remove(gus, itoa(id2)); w.Code != http.StatusNoContent {
+		t.Fatalf("disabled user's last passkey: %d %s", w.Code, w.Body)
+	}
+	if w := b.admin(e.api.EnableUser, "POST", "/api/admin/users/x/enable", nil, "sub", gus); w.Code != http.StatusNoContent {
+		t.Fatalf("enable: %d %s", w.Code, w.Body)
+	}
+	if got := e.status(gus); got != rbac.StatusInvited {
+		t.Errorf("status after re-enabling = %q, want invited", got)
 	}
 }
 
@@ -432,12 +459,13 @@ func TestAdminEndSessions(t *testing.T) {
 }
 
 // The last admin can't remove their own last passkey either: they would be
-// locked out once the session ends (PRD §5.1).
+// locked out once the session ends (PRD §5.1). The active-user rule
+// refuses it.
 func TestAdminRemoveLastAdminPasskey(t *testing.T) {
 	e := newTestEnv(t)
 	root, k, b := e.enrolledAdmin("root")
 	w := b.admin(e.api.RemovePasskey, "DELETE", "/api/admin/users/x/passkeys/y", nil, "sub", root, "id", itoa(e.passkeyID(k.ID)))
-	if w.Code != http.StatusConflict || errorMessage(t, w) != msgLastAdmin {
+	if w.Code != http.StatusConflict || errorMessage(t, w) != msgOnlyPasskey {
 		t.Errorf("%d %s, want 409", w.Code, w.Body)
 	}
 	if e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, root) != 1 {

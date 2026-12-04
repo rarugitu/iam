@@ -264,16 +264,10 @@ func roleID(ctx context.Context, tx *audit.Tx, clientID, role string) (int64, er
 // checkNotLastAdmin returns ErrLastAdmin if sub is an active holder of
 // admin on iam and no other active user holds it (PRD §5.1). Invited and
 // disabled holders don't count: they can't sign in to administer iam.
-// Neither does an active holder without a passkey (an admin removed it,
-// see authn.RemovePasskey): they can't sign in either.
+// Neither does an active holder without a passkey, who can't sign in
+// either (authn refuses to remove an active user's last passkey, but a
+// database may predate that rule).
 func checkNotLastAdmin(ctx context.Context, tx *audit.Tx, sub string) error {
-	return CheckNotLastAdmin(ctx, tx, sub)
-}
-
-// CheckNotLastAdmin is checkNotLastAdmin for other packages: authn refuses
-// to remove the last passkey of the last admin, which would lock iam's
-// administration out just like disabling them.
-func CheckNotLastAdmin(ctx context.Context, tx *audit.Tx, sub string) error {
 	var isActiveAdmin bool
 	var others int
 	err := tx.QueryRowContext(ctx, `

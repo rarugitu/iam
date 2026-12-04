@@ -160,7 +160,20 @@ test("remove one of two passkeys; the removed one no longer signs in", async ({ 
   await expect(page.getByRole("status")).toHaveText("Passkey renamed.");
   await expect(names(page)).toHaveText(["Passkey", "Security key"]);
 
+  // Removing asks first, and doesn't claim the device is signed out
+  // (PRD §5.3: sessions end only by sign-out, expiry or an admin).
+  const dialog = page.getByRole("dialog", { name: "Remove Passkey?" });
   await page.getByRole("button", { name: "Remove Passkey" }).click();
+  await expect(dialog).toContainText("You can no longer sign in with it.");
+  await expect(dialog).toContainText(
+    "Browsers already signed in, including on the device that holds it, stay signed in until you sign out there " +
+      "or the session ends, which can take up to 7 days.",
+  );
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(names(page)).toHaveText(["Passkey", "Security key"]);
+  await page.getByRole("button", { name: "Remove Passkey" }).click();
+  await dialog.getByRole("button", { name: "Remove passkey" }).click();
   await expect(page.getByRole("status")).toHaveText("Passkey removed.");
   await expect(names(page)).toHaveText(["Security key"]);
   await expect(page.getByText(nudge)).toBeVisible();

@@ -342,3 +342,21 @@ button.danger {
   justify-content: space-between;
   margin-top: 1rem;
 }
+
+/* Confirmation dialog (ConfirmDialog.tsx). */
+dialog.confirm {
+  max-width: min(32rem, calc(100% - 2rem));
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+
+dialog.confirm h2 {
+  margin-top: 0;
+}
+
+dialog.confirm::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}

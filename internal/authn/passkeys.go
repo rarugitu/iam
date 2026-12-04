@@ -28,7 +28,8 @@ const MaxPasskeyNameLen = 64
 var (
 	// ErrTooManyPasskeys: the user already has MaxPasskeys passkeys.
 	ErrTooManyPasskeys = errors.New("authn: the user already has the maximum number of passkeys")
-	// ErrLastPasskey: users can't remove their own last passkey (PRD §5.2).
+	// ErrLastPasskey: a user's last passkey can't be removed by the user
+	// (PRD §5.2), nor by an admin while the user is active (§5.1).
 	ErrLastPasskey = errors.New("authn: the last passkey can't be removed")
 	// ErrInvalidPasskeyName: empty after trimming, longer than
 	// MaxPasskeyNameLen, not UTF-8 or with control or format characters.
@@ -74,27 +75,28 @@ func ListPasskeys(ctx context.Context, tx *sql.Tx, sub string) ([]Passkey, error
 // passkey.removed (PRD §5.2, §5.8). It returns rbac.ErrNotFound unless that
 // passkey belongs to sub.
 //
-// It may remove the user's last passkey: an admin does that for a lost or
-// compromised device (PRD §5.2), and the user then needs a re-enroll link.
-// The one exception is the last admin's last passkey (rbac.ErrLastAdmin):
-// without it nobody could sign in to administer iam (PRD §5.1).
+// It refuses an active user's last passkey (ErrLastPasskey): an active
+// user without a passkey is not a state of the §5.1 lifecycle, and the way
+// to replace a lost device's only passkey is a re-enroll link (§5.2). That
+// also keeps the last admin able to sign in (§5.1). A disabled user's last
+// passkey may go: re-enabling such a user makes them invited (§5.1).
 // Self-service removal goes through RemoveOwnPasskey, which refuses every
 // last passkey.
 func RemovePasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, sub string, id int64) error {
 	var owned bool
 	var count int
+	var status sql.NullString
 	if err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM passkeys WHERE id = ?1 AND user_sub = ?2),
-		       (SELECT count(*) FROM passkeys WHERE user_sub = ?2)`, id, sub).Scan(&owned, &count); err != nil {
+		       (SELECT count(*) FROM passkeys WHERE user_sub = ?2),
+		       (SELECT status FROM users WHERE sub = ?2)`, id, sub).Scan(&owned, &count, &status); err != nil {
 		return fmt.Errorf("authn: remove passkey: %w", err)
 	}
 	if !owned {
 		return rbac.ErrNotFound
 	}
-	if count == 1 {
-		if err := rbac.CheckNotLastAdmin(ctx, tx, sub); err != nil {
-			return err
-		}
+	if count <= 1 && status.String == rbac.StatusActive {
+		return ErrLastPasskey
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM passkeys WHERE id = ? AND user_sub = ?`, id, sub); err != nil {

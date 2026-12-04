@@ -201,8 +201,8 @@ func (a *API) IssueLink(w http.ResponseWriter, r *http.Request, by audit.Actor) 
 }
 
 // RemovePasskey handles DELETE /api/admin/users/{sub}/passkeys/{id} (PRD
-// §5.2, §5.7). An admin may remove a user's last passkey (the user then
-// needs a re-enroll link), except the last admin's: 409.
+// §5.2, §5.7). An active user's last passkey can't go (409): the admin
+// issues a re-enroll link instead (§5.1, §5.2). A disabled user's can.
 func (a *API) RemovePasskey(w http.ResponseWriter, r *http.Request, by audit.Actor) {
 	id, ok := passkeyID(w, r)
 	if !ok {

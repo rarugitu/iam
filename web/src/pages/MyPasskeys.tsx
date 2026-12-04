@@ -1,7 +1,8 @@
 // My passkeys (PRD §5.2, §5.7): a signed-in user lists, adds, renames and
 // removes their own passkeys. With only one passkey the page urges adding
 // a second on another device or a security key, the primary recovery path;
-// that last passkey can't be removed (the API refuses too). The add
+// that last passkey can't be removed (the API refuses too). Removing one
+// asks first, and says that browsers already signed in stay signed in. The add
 // ceremony is fetched before the click, so navigator.credentials.create
 // runs inside the user gesture (Safari requires it), and a fresh one is
 // fetched after every attempt, since each is single-use. After each change
@@ -10,6 +11,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { del, get, post, put } from "../api";
 import { createPasskey, passkeyError, type CreationOptionsJSON } from "../webauthn";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { Page } from "./Page";
 
 type Passkey = { id: number; name: string; created_at: number };
@@ -23,6 +25,8 @@ export function MyPasskeys() {
   const [options, setOptions] = useState<CreationOptionsJSON>();
   const [busy, setBusy] = useState<"add" | "change">();
   const [editing, setEditing] = useState<number>();
+  // The passkey whose removal the dialog is asking about.
+  const [removing, setRemoving] = useState<Passkey>();
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -113,6 +117,7 @@ export function MyPasskeys() {
   }
 
   async function remove(k: Passkey) {
+    setRemoving(undefined);
     setBusy("change");
     await change(async () => {
       await del(`/api/passkeys/${k.id}`);
@@ -195,7 +200,7 @@ export function MyPasskeys() {
                     <button
                       type="button"
                       className="secondary"
-                      onClick={() => remove(k)}
+                      onClick={() => setRemoving(k)}
                       disabled={busy !== undefined || only}
                       aria-describedby={only ? "only-passkey" : undefined}
                     >
@@ -208,6 +213,20 @@ export function MyPasskeys() {
           );
         })}
       </ul>
+      {removing && (
+        <ConfirmDialog
+          title={`Remove ${removing.name}?`}
+          confirm="Remove passkey"
+          onConfirm={() => remove(removing)}
+          onCancel={() => setRemoving(undefined)}
+        >
+          <p>You can no longer sign in with it.</p>
+          <p>
+            Browsers already signed in, including on the device that holds it, stay signed in until you sign out there
+            or the session ends, which can take up to 7 days.
+          </p>
+        </ConfirmDialog>
+      )}
       <button type="button" onClick={add} disabled={busy !== undefined}>
         {busy === "add" ? "Waiting for your passkey…" : "Add a passkey"}
       </button>

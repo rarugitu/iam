@@ -22,6 +22,7 @@ const (
 	msgWrongStatus     = "Not possible in the user's current status."
 	msgLastAdmin       = "The last active admin can't be disabled, deleted or lose the admin role."
 	msgLinkDisabled    = "Disabled users can't get a link. Re-enable the user first."
+	msgOnlyPasskey     = "This is the user's only passkey, so it can't be removed. If they lost it, issue a re-enroll link instead; if it may be stolen, disable the user first."
 	msgExists          = "That already exists."
 	msgBuiltIn         = "The built-in client iam and its admin role can't be changed."
 	msgInvalidClientID = "A client_id is 1-64 characters: lowercase letters, digits, dot, underscore and hyphen; not . or .."
@@ -97,6 +98,8 @@ func (a *API) adminError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, msgWrongStatus)
 	case errors.Is(err, rbac.ErrLastAdmin):
 		writeError(w, http.StatusConflict, msgLastAdmin)
+	case errors.Is(err, authn.ErrLastPasskey):
+		writeError(w, http.StatusConflict, msgOnlyPasskey)
 	case errors.Is(err, authn.ErrLinkDisabledUser):
 		writeError(w, http.StatusConflict, msgLinkDisabled)
 	case errors.Is(err, rbac.ErrExists):

@@ -1,7 +1,8 @@
 // Admin users (PRD §5.1, §5.2, §5.3, §5.7): create with link and QR,
 // enroll through it, edit the description, disable (sessions end, login
-// fails), re-enable, end sessions, re-enroll link, remove a passkey,
-// delete; non-admins are refused. Admin clients and roles (PRD §5.4,
+// fails), re-enable, end sessions, re-enroll link, remove a passkey
+// (not an active user's only one; the dialog says signed-in browsers stay
+// signed in), delete; non-admins are refused. Admin clients and roles (PRD §5.4,
 // §5.6, §5.7): register a client with its URIs, create, rename and delete
 // roles, grant and revoke them on a user's page (tokens follow), delete
 // the client; the built-in iam is read-only. The admin signs in with this slot's
@@ -169,7 +170,7 @@ test("end all sessions signs the user out", async ({ page, browser }) => {
   await other.close();
 });
 
-test("a re-enroll link, then removing a passkey and deleting the user", async ({ page, browser }) => {
+test("a re-enroll link, then deleting the user", async ({ page, browser }) => {
   const username = uniqueName("adm-reenroll");
   const link = await createUser(page, username);
   const other = await freshContext(browser);
@@ -181,10 +182,14 @@ test("a re-enroll link, then removing a passkey and deleting the user", async ({
   await expect(page.getByRole("heading", { name: `Re-enroll link for ${username}` })).toBeVisible();
   await expect(page.getByRole("img", { name: `QR code of the re-enroll link for ${username}` })).toBeVisible();
 
-  page.once("dialog", (d) => d.accept());
-  await page.getByRole("button", { name: /^Remove passkey / }).click();
-  await expect(page.getByText("No passkeys.")).toBeVisible();
+  // An active user's only passkey can't be removed (PRD §5.1): the page
+  // points to the re-enroll link instead.
+  await expect(page.getByText(`This is ${username}'s only passkey, so it can't be removed.`)).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Remove passkey / })).toHaveCount(0);
+
   // Any other change hides the issued link.
+  await page.getByRole("button", { name: "End all sessions" }).click();
+  await expect(page.getByRole("status").first()).toHaveText(`${username}'s sessions ended.`);
   await expect(page.getByRole("heading", { name: `Re-enroll link for ${username}` })).toBeHidden();
 
   page.once("dialog", (d) => d.dismiss());
@@ -196,6 +201,91 @@ test("a re-enroll link, then removing a passkey and deleting the user", async ({
   await expect(page.getByRole("heading", { name: "Users" })).toBeVisible();
   await expect(page.getByRole("status").first()).toHaveText(`${username} deleted.`);
   await expect(page.getByRole("link", { name: username, exact: true })).toBeHidden();
+});
+
+test("removing a passkey asks first and says signed-in browsers stay signed in", async ({ page, browser }) => {
+  const username = uniqueName("adm-rmkey");
+  const link = await createUser(page, username);
+  const other = await freshContext(browser);
+  const userPage = await enrollElsewhere(other, link, username);
+  // A second passkey "on another device": the first leaves the virtual
+  // authenticator, or excludeCredentials refuses.
+  const [first] = await other.credentials.get();
+  await other.credentials.delete(first!.id);
+  await userPage.goto("/passkeys");
+  await userPage.getByRole("button", { name: "Add a passkey" }).click();
+  await expect(userPage.getByRole("status")).toHaveText("Passkey added.");
+
+  await openUser(page, username);
+  const removeButtons = page.getByRole("button", { name: /^Remove passkey / });
+  await expect(removeButtons).toHaveCount(2);
+  const dialog = page.getByRole("dialog", { name: `Remove the passkey "Passkey" of ${username}?` });
+
+  // Cancel keeps both, and focus returns to the button.
+  await removeButtons.first().click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(`${username} can no longer sign in with it.`);
+  await expect(dialog).toContainText(
+    "Browsers already signed in, including on the device that holds it, stay signed in until their sessions end, " +
+      `which can take up to 7 days. Ending all of ${username}'s sessions signs them out; apps notice within 10 minutes.`,
+  );
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(removeButtons.first()).toBeFocused();
+  await expect(removeButtons).toHaveCount(2);
+
+  // Esc cancels too.
+  await removeButtons.first().click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(removeButtons).toHaveCount(2);
+
+  // The link removes nothing and leads to the End all sessions button.
+  await removeButtons.first().click();
+  await dialog.getByRole("link", { name: "Cancel and go to End all sessions" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "End all sessions" })).toBeFocused();
+  await expect(removeButtons).toHaveCount(2);
+
+  await removeButtons.first().click();
+  await dialog.getByRole("button", { name: "Remove passkey" }).click();
+  await expect(page.getByRole("status").first()).toHaveText("Passkey removed.");
+  await expect(page.getByRole("heading", { name: "Passkeys", exact: true })).toBeFocused();
+  // The other one is now the only one.
+  await expect(removeButtons).toHaveCount(0);
+  await expect(page.getByText(`This is ${username}'s only passkey, so it can't be removed.`)).toBeVisible();
+
+  // As the dialog says, the user's browser is still signed in.
+  await userPage.goto("/passkeys");
+  await expect(userPage.getByText(`Signed in as ${username}`)).toBeVisible();
+  await other.close();
+});
+
+test("a disabled user's only passkey can be removed; re-enabling makes them invited", async ({ page, browser }) => {
+  const username = uniqueName("adm-rmdis");
+  const link = await createUser(page, username);
+  const other = await freshContext(browser);
+  await enrollElsewhere(other, link, username);
+  await other.close();
+
+  await openUser(page, username);
+  await page.getByRole("button", { name: "Disable user" }).click();
+  await expect(statusOf(page)).toHaveText("Disabled");
+  await expect(page.getByText(`This is ${username}'s only passkey`)).toBeHidden();
+  await page.getByRole("button", { name: "Remove passkey Passkey" }).click();
+  const dialog = page.getByRole("dialog", { name: `Remove the passkey "Passkey" of ${username}?` });
+  await expect(dialog).toContainText(
+    `It is their only passkey: re-enabling ${username} then makes them invited, with a new enrollment link.`,
+  );
+  await expect(dialog).not.toContainText("stay signed in");
+  await dialog.getByRole("button", { name: "Remove passkey" }).click();
+  await expect(page.getByText("No passkeys.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Re-enable user" }).click();
+  await expect(statusOf(page)).toHaveText("Invited");
+  await expect(page.getByRole("button", { name: "Issue enrollment link" })).toBeVisible();
 });
 
 test("a user without the admin role is refused", async ({ page, browser }) => {

@@ -1,12 +1,13 @@
 // Admin: one user (PRD §5.1, §5.2, §5.3, §5.6, §5.7). Edit the description,
 // disable or re-enable, issue an enrollment or re-enroll link (copyable,
-// with QR), remove single passkeys, end all sessions, grant and revoke
-// roles, delete. Which actions
+// with QR), remove single passkeys (not an active user's only one: §5.1
+// has no active user without a passkey, so the page points to a re-enroll
+// link), end all sessions, grant and revoke roles, delete. Which actions
 // show depends on the status (§5.1 lifecycle); the server enforces every
 // rule, including the last-admin one, and its message is shown. The page
 // reloads the user after each change, so it shows what the server stored.
 // Loaded lazily (App.tsx).
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import { Link as RouterLink, useNavigate, useParams } from "react-router";
 import { del, get, post, put } from "../../api";
 import { Page } from "../Page";
@@ -25,6 +26,7 @@ import {
   type Passkey,
   type User,
 } from "./admin";
+import { closeDialog, ConfirmDialog } from "../ConfirmDialog";
 import { LinkPanel } from "./LinkPanel";
 
 type UserResponse = { user: User; passkeys: Passkey[]; roles: Assignment[] };
@@ -59,6 +61,8 @@ function UserDetails({ sub }: { sub: string }) {
   const [grantChoice, setGrantChoice] = useState("");
   const [description, setDescription] = useState("");
   const [link, setLink] = useState<Link>();
+  // The passkey whose removal the dialog is asking about.
+  const [removing, setRemoving] = useState<Passkey>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -133,6 +137,8 @@ function UserDetails({ sub }: { sub: string }) {
 
   const { user, passkeys, roles } = data;
   const name = user.username;
+  // PRD §5.1: an active user always has a passkey.
+  const onlyPasskey = user.status === "active" && passkeys.length === 1;
   const held = new Set(roles.map(roleValue));
   // Every role the user doesn't hold yet, grouped by client.
   const grantable = (clients ?? [])
@@ -158,10 +164,20 @@ function UserDetails({ sub }: { sub: string }) {
     setBusy(false);
   }
 
-  function removePasskey(k: Passkey) {
-    if (window.confirm(`Remove the passkey "${k.name}" of ${name}? It can no longer be used to sign in.`)) {
-      change(() => del(`${api}/passkeys/${k.id}`), `${k.name} removed.`);
-    }
+  // The Remove button goes away with the passkey (or, after a refusal, with
+  // the reload), so focus moves to the section's heading (WCAG 2.4.3).
+  async function removePasskey(k: Passkey) {
+    setRemoving(undefined);
+    await change(() => del(`${api}/passkeys/${k.id}`), `${k.name} removed.`);
+    document.getElementById("passkeys-heading")?.focus();
+  }
+
+  // The dialog's "Cancel and go to End all sessions" link: no removal,
+  // focus on that button.
+  function toEndSessions(e: MouseEvent<HTMLAnchorElement>) {
+    e.preventDefault();
+    closeDialog(e.currentTarget);
+    document.getElementById("end-sessions")?.focus();
   }
 
   function grantRole(e: FormEvent) {
@@ -264,7 +280,15 @@ function UserDetails({ sub }: { sub: string }) {
       </section>
 
       <section aria-labelledby="passkeys-heading">
-        <h2 id="passkeys-heading">Passkeys</h2>
+        <h2 id="passkeys-heading" tabIndex={-1}>
+          Passkeys
+        </h2>
+        {onlyPasskey && (
+          <p className="muted">
+            This is {name}'s only passkey, so it can't be removed. If they lost it, issue a re-enroll link instead; if
+            it may be stolen, disable the user first.
+          </p>
+        )}
         {passkeys.length === 0 ? (
           <p className="muted">No passkeys.</p>
         ) : (
@@ -277,15 +301,41 @@ function UserDetails({ sub }: { sub: string }) {
                   <p className="muted">
                     Added <time dateTime={added.toISOString()}>{date.format(added)}</time>
                   </p>
-                  <div className="actions">
-                    <button type="button" className="secondary" onClick={() => removePasskey(k)} disabled={busy}>
-                      Remove<span className="visually-hidden"> passkey {k.name}</span>
-                    </button>
-                  </div>
+                  {!onlyPasskey && (
+                    <div className="actions">
+                      <button type="button" className="secondary" onClick={() => setRemoving(k)} disabled={busy}>
+                        Remove<span className="visually-hidden"> passkey {k.name}</span>
+                      </button>
+                    </div>
+                  )}
                 </li>
               );
             })}
           </ul>
+        )}
+        {removing && (
+          <ConfirmDialog
+            title={`Remove the passkey "${removing.name}" of ${name}?`}
+            confirm="Remove passkey"
+            onConfirm={() => removePasskey(removing)}
+            onCancel={() => setRemoving(undefined)}
+          >
+            <p>{name} can no longer sign in with it.</p>
+            {user.status === "active" ? (
+              <p>
+                Browsers already signed in, including on the device that holds it, stay signed in until their sessions
+                end, which can take up to 7 days. Ending all of {name}'s sessions signs them out; apps notice within 10
+                minutes.{" "}
+                <a href="#end-sessions" onClick={toEndSessions}>
+                  Cancel and go to End all sessions
+                </a>
+              </p>
+            ) : (
+              passkeys.length === 1 && (
+                <p>It is their only passkey: re-enabling {name} then makes them invited, with a new enrollment link.</p>
+              )
+            )}
+          </ConfirmDialog>
         )}
       </section>
 
@@ -356,7 +406,7 @@ function UserDetails({ sub }: { sub: string }) {
         <h2 id="access-heading">Access</h2>
         <div className="actions">
           {user.status === "active" && (
-            <button type="button" className="secondary" onClick={endSessions} disabled={busy}>
+            <button type="button" id="end-sessions" className="secondary" onClick={endSessions} disabled={busy}>
               End all sessions
             </button>
           )}
