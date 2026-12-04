@@ -154,9 +154,17 @@ func TestKeysWrongMasterKey(t *testing.T) {
 	}
 	// The database alone can't tell a replaced key from a log whose every
 	// entry and signing key were changed, so the operator is told how to
-	// check the anchor against the witness (M5.99 security review).
-	if wantHint := fmt.Sprintf("its last_hash must equal the hash of entry %d in the log pipeline's witness copy", before); !strings.Contains(r.stderr, wantHint) {
-		t.Fatalf("stderr %q, want %q", r.stderr, wantHint)
+	// check the anchor against the witness (M5.99 security review), and
+	// that a match only shows nothing was removed from the end (M5.R2).
+	for _, wantHint := range []string{
+		fmt.Sprintf("the hash of entry %d must equal its last_hash and no entry may come after %d, or entries were removed before this rotation", before, before),
+		fmt.Sprintf("a match doesn't show that entries up to %d are unchanged", before),
+		"can change their contents and keep their hashes, and this anchor then labels the change as a key replacement",
+		"trust one of them only after comparing it with its witness line",
+	} {
+		if !strings.Contains(r.stderr, wantHint) {
+			t.Fatalf("stderr %q, want %q", r.stderr, wantHint)
+		}
 	}
 	if got := e.actions()[before:]; !slices.Equal(got, []string{"cli audit.rekeyed", "cli key.deleted", "cli key.created"}) {
 		t.Fatalf("audit after --emergency: %v", got)

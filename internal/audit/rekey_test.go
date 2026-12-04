@@ -176,6 +176,37 @@ func TestRekeyNotWritten(t *testing.T) {
 	}
 }
 
+// The limit of the witness check (M5.R2): a database writer without the
+// master key changes every entry's contents but keeps the stored hashes
+// (and corrupts the sealed signing keys, so they look re-keyed). An
+// emergency rotation under the unchanged key then anchors over the
+// change, and the anchor's last_hash still equals entry N's original
+// hash, the one the slog witness emitted. So that comparison shows only
+// that nothing was removed from the end; the changed contents show only
+// when an entry is compared with its witness line, which is what the
+// --emergency output and the lost-master-key runbook say.
+func TestRekeyHidesChangedContents(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "iam.db"))
+	l := keyedLog(t, masterKey, &clock{t: t0})
+	es := seed(t, l, s, 5)
+	sqlExec(t, s, `UPDATE audit_log SET details = details || ' forged'`)
+
+	if r := rekey(t, l, s); r.Last != 5 {
+		t.Fatalf("Rekey = %+v, want an anchor over entry 5", r)
+	}
+	wantRekeyAnchor(t, s, 6, es[4])
+	if a := entryAt(t, s, 6); a.Details != fmt.Sprintf(anchorFormat, 5, es[4].Hash) {
+		t.Errorf("anchor details %q, want entry 5's original hash", a.Details)
+	}
+	wantOK(t, "after the anchor", fullCheck(t, l, s), 6, 6, 5)
+	for _, e := range es {
+		got := entryAt(t, s, e.Seq)
+		if !bytes.Equal(got.Hash, e.Hash) || got.Details != e.Details+" forged" {
+			t.Errorf("entry %d = %q hash %x, want the forged contents under the original hash %x", e.Seq, got.Details, got.Hash, e.Hash)
+		}
+	}
+}
+
 // Rekey runs in the caller's transaction: if the rotation it belongs to
 // fails, no anchor is written.
 func TestRekeyRollsBack(t *testing.T) {

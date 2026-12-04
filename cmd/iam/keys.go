@@ -68,10 +68,17 @@ func keysRotate(ctx context.Context, cmd command, env env) error {
 		fmt.Fprintf(env.stderr, "removed %d signing keys; tokens they signed no longer verify once apps refetch /jwks.json\n", removed)
 		switch {
 		case rk.Last > 0:
+			// The anchor's last_hash matching the witness only shows that
+			// nothing was removed from the end: a database writer without
+			// the master key can change every entry's contents and keep the
+			// stored hashes (M5.R2).
 			fmt.Fprintf(env.stderr, "audit log: no entry verifies under this master key; appended %s: "+
-				"entries up to %d were written under a replaced master key and can't be verified, verification starts after them; "+
-				"its last_hash must equal the hash of entry %d in the log pipeline's witness copy, or the log was changed before this rotation\n",
-				audit.ActionRekeyed, rk.Last, rk.Last)
+				"entries up to %[2]d were written under a replaced master key and can't be verified, verification starts after them; "+
+				"in the log pipeline's witness copy, the hash of entry %[2]d must equal its last_hash and no entry may come after %[2]d, "+
+				"or entries were removed before this rotation; a match doesn't show that entries up to %[2]d are unchanged "+
+				"(a database writer without the master key can change their contents and keep their hashes, and this anchor then labels the change as a key replacement): "+
+				"trust one of them only after comparing it with its witness line\n",
+				audit.ActionRekeyed, rk.Last)
 		case rk.NotReplaced:
 			fmt.Fprintf(env.stderr, "audit log: no entry verifies under this master key, but the signing keys open with it, so it wasn't replaced: "+
 				"the log was changed outside iam; no %s entry appended\n", audit.ActionRekeyed)
