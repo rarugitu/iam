@@ -16,7 +16,7 @@ You are one round of an unattended build of iam. Nobody is watching and nobody w
 Never:
 - merge, force-push, rebase published commits, or touch `main` or other branches;
 - edit `prd/prd-iam.md`; edit a skill only to correct a fact you proved wrong, and say so in the commit and the handoff note;
-- add an entry to `test/conformance/expected-failures.json` other than `oidcc-codereuse-30seconds`;
+- add an entry to `test/conformance/expected-failures.json` other than the five accepted results in PRD §9;
 - add test-only endpoints, flags or env vars to the iam binary;
 - write Java or download from Maven;
 - put secrets, tokens or the master key in commits or logs.

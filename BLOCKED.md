@@ -25,6 +25,7 @@ Things only the owner can settle. Each entry:
   - C. Keep §11 strict and run the plan without these modules. The runner has no clean way to exclude modules, and it hides real results; not recommended.
 - Recommendation: A. The warnings show deliberate PRD design choices, not protocol bugs. After the PRD change, add the four entries and M2.12b is a single rerun.
 - Tasks skipped because of it: M2.12b and M4.05b. The conformance workflow (M4.05a, `.github/workflows/conformance.yml`, on `workflow_dispatch` and `v*` tags) is built and will fail on these four warnings until this is decided; after A it needs no change.
+- **Decided by the owner (2026-12-04):** A. PRD v3.2 §9/§11 list the four warnings as accepted results. Task: reopened M2.12b, then M4.05b.
 
 ## M2.R1: loopback redirect URIs get codes silently through SSO (needs a PRD §5.4 change)
 - Date: 2026-12-04
@@ -35,6 +36,7 @@ Things only the owner can settle. Each entry:
   - C. Drop the loopback rule from §5.4 (exact match only). Breaks native and local-dev clients that pick random ports.
 - Recommendation: A (the reviewer's suggestion), plus B's guidance in the developer docs.
 - Tasks skipped because of it: none yet. Implement as `M2.R1` once §5.4 is amended.
+- **Decided by the owner (2026-12-04):** A. PRD v3.2 §5.4: loopback redirect URIs always need a passkey ceremony. Task: M5.01.
 
 ## M4.02: backup file naming and keeping 14 copies (owner decision, deferred)
 - Date: 2026-12-04
@@ -45,6 +47,7 @@ Things only the owner can settle. Each entry:
   - C. Keep one fixed file and get the 14 days from the cluster's volume snapshots (e.g. a daily `VolumeSnapshot` schedule on the backup claim with 14 retained). No code change, but depends on a CSI snapshot controller and tooling outside the chart, and §8 assigns only the off-cluster copy to cluster tooling.
 - Recommendation: A. It keeps one image and no shell, and the retention rule lives in code next to the other constants.
 - Tasks skipped because of it: none. M4.02 is done in the narrow form; after the decision, add a task (e.g. `M4.R1`) for A or B and update the chart's CronJob command.
+- **Decided by the owner (2026-12-04):** A. PRD v3.2 §8: `iam backup <dir>` keeps 14 dated copies. Task: M5.02.
 
 ## M3.R2-followup: should removing a passkey also end the user's sessions?
 - Date: 2026-12-04
@@ -55,6 +58,7 @@ Things only the owner can settle. Each entry:
   - C. Keep as is (wording fixed by M3.R2); rely on admins pressing "End sessions".
 - Recommendation: A. It closes the stolen-device path with the least UI.
 - Tasks skipped because of it: none; implement as a new task once §5.2/§5.3 are amended.
+- **Decided by the owner (2026-12-04):** A. PRD v3.2 §5.2/§5.3: removing a passkey ends the user's other sessions. Task: M5.03.
 
 ## M4.03-followup: after a master-key replacement the audit log never verifies again, and pruning stops for good
 - Date: 2026-12-04
@@ -65,6 +69,7 @@ Things only the owner can settle. Each entry:
   - C. Keep today's behaviour and document it (done in `docs/runbooks.md`). Retention never runs again unless someone edits the database by hand.
 - Recommendation: A. It matches §8's wording, adds no command, and keeps §5.8 retention working.
 - Tasks skipped because of it: none. Implement as a new task (e.g. `M4.R2`) once §5.8/§8 confirm A, with negative tests: an anchor without a valid HMAC, an anchor that isn't the newest, and an emergency rotation with an unchanged key appending no anchor.
+- **Decided by the owner (2026-12-04):** A. PRD v3.2 §5.8/§8: `--emergency` appends an `audit.rekeyed` anchor. Task: M5.04.
 
 ## Deploy downtime: §9's "< 10 s" when the pod moves to another node
 - Date: 2026-12-04
@@ -76,6 +81,7 @@ Things only the owner can settle. Each entry:
 - Recommendation: decide after M4.R1's numbers: B if it keeps the gap under 10 s, otherwise A.
 - M4.R1 numbers (`test/deploy/downtime.sh`, two-node kind, 3 runs each): longest `/readyz` gap 3.45–3.49 s when `iam-0` stays on its node, 3.46–3.56 s when it moves. The move used a hostPath volume both nodes share, so it has no detach/attach time: Kubernetes itself stays well under 10 s, and whether a move meets §9 depends only on the storage's attach time, which kind can't measure. So B would keep deploys at ~3.5 s (except when the node is full or gone); A matches what cloud disks can promise.
 - Tasks skipped because of it: none.
+- **Decided by the owner (2026-12-04):** A. PRD v3.2 §8/§9: < 10 s applies when the pod restarts on its node. Task: M5.05 (docs).
 
 ## M3.R2-wording: PRD §5.2/§5.7 still say admins can remove any single passkey
 - Date: 2026-12-04
@@ -86,3 +92,5 @@ Things only the owner can settle. Each entry:
   - C. Leave them inconsistent.
 - Recommendation: A.
 - Tasks skipped because of it: none.
+- **Decided by the owner (2026-12-04):** A. PRD v3.2 §5.2/§5.7 amended; no code change.
+

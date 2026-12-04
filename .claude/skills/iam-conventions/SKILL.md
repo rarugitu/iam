@@ -5,7 +5,7 @@ description: Coding conventions and YAGNI guardrails for iam, the passkey-only O
 
 # iam conventions
 
-`prd/prd-iam.md` (v3.1) is the source of truth. Every change must trace to a PRD section; cite it (`PRD §5.4`) in the commit or PR body. If no section asks for it, don't build it.
+`prd/prd-iam.md` (v3.2) is the source of truth. Every change must trace to a PRD section; cite it (`PRD §5.4`) in the commit or PR body. If no section asks for it, don't build it.
 
 ## Repository layout
 
@@ -92,7 +92,7 @@ Nothing else is allowed. In particular there is no UI kit, no CSS framework, no 
 - `db.SetMaxOpenConns(1)`. Inside a transaction use only the `*sql.Tx`; calling `db.*` deadlocks.
 - Migrations are embedded, applied at startup inside a transaction, versioned with `PRAGMA user_version`, and forward-only.
 - Tables are exactly those in §7. A new table or column cites a requirement. Times are `INTEGER` unix seconds UTC. `sub` is a stdlib UUIDv7.
-- Backups use `VACUUM INTO` (`iam backup <file>`).
+- Backups use `VACUUM INTO` (`iam backup <file|dir>`; a directory gets `iam-<UTC date>.db` and keeps 14).
 
 ## HTTP, API and audit
 

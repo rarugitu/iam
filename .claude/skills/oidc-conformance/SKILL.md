@@ -21,7 +21,7 @@ PRD §9 and §11: iam passes the conformance suite's **Config OP plan** and the 
    iam still verifies PKCE on every request. Never relax PKCE in iam and never add a test-only bypass to the binary.
 
    The runner (`scripts/run-test-plan.py`) starts `oidcc-server-rotate-keys` without rotating anything. A small **Python** patch (`test/conformance/runner.patch`) runs `$CONFORMANCE_ROTATE_KEYS_CMD` just before `start_test`.
-3. **One accepted warning.** `oidcc-codereuse-30seconds` expects tokens from a reused code to be revoked (a SHOULD). iam has no revocation (§3). This is the only entry in `expected-failures.json`.
+3. **Five accepted warnings** (PRD §9, v3.2): `oidcc-codereuse-30seconds` (no revocation, §3) and four from the claim design: `oidcc-server` / `EnsureIdTokenDoesNotContainNonRequestedClaims`, `oidcc-claims-essential` / `EnsureUserInfoContainsName`, `oidcc-scope-profile` / `VerifyScopesReturnedInUserInfoClaims`, `oidcc-ensure-request-with-acr-values-succeeds` / `ValidateIdTokenACRClaimAgainstAcrValuesRequest`. These are the only entries in `expected-failures.json`.
 4. **Must pass:** `oidcc-prompt-login`, `oidcc-max-age-1`, `oidcc-max-age-10000`, `oidcc-id-token-hint` and `oidcc-prompt-none-*`. PRD §5.3–§5.5 require re-authentication, `auth_time` and the `id_token_hint` rules.
 
 ## What iam must expose (PRD §5.4, §5.5)
@@ -71,7 +71,7 @@ test/conformance/runner.patch             Python: rotate-keys hook (decision 2)
 test/conformance/pkceproxy/main.go        Go, stdlib only: adds PKCE (decision 2); never part of the iam binary
 test/conformance/compose.iam.yml          iam + pkceproxy on the suite network
 test/conformance/iam.json                 suite config (alias, discoveryUrl, client, client2)
-test/conformance/expected-failures.json   only oidcc-codereuse-30seconds (decision 3)
+test/conformance/expected-failures.json   the five accepted results of PRD §9 (decision 3)
 test/conformance/expected-skips.json      modules skipped by design, each with a reason
 web/e2e/conformance-driver.mjs            Playwright driver
 ```
@@ -121,7 +121,7 @@ Facts the script relies on (checked against `release-v5.3.5`):
 
 ## Expected results discipline
 
-- `expected-failures.json` holds exactly one entry, the `oidcc-codereuse-30seconds` revocation warning, citing PRD §3 and §9. Any other failure means fixing iam or proposing a PRD change, never a new entry.
+- `expected-failures.json` holds exactly the five accepted results of PRD §9, each citing its PRD section. Any other failure means fixing iam or proposing a PRD change, never a new entry.
 - `expected-skips.json` lists modules that skip because iam doesn't advertise the feature: refresh tokens, extra scopes, unsigned ID tokens, request objects, client-assertion and dynamic-registration modules. Build the list from the first run, and give each entry a comment naming the PRD non-goal.
 - Entry shape follows the suite's `.gitlab-ci/expected-*-oidcc.json`: `test-name`, `variant`, `configuration-filename`, plus `current-block`, `condition`, `expected-result` and `comment` for failures.
 - When the suite version changes, update `SUITE_VERSION`, the `commit` in `run.sh` (`git ls-remote https://gitlab.com/openid/conformance-suite.git 'refs/tags/<tag>*'`: the `^{}` line if the tag is annotated), `runner.sha256`, the image digests in `compose.iam.yml` (`docker buildx imagetools inspect`) and, if needed, `requirements.txt`; re-apply `runner.patch`, rerun, and commit the results in one change.
