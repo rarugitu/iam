@@ -8,6 +8,12 @@ STATUS: RUNNING
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-04 M4.R5 Drop orphan passkeys after a refused add (5e4fa31)
+- Done: `registerPasskey` in `web/src/webauthn.ts` (enroll page, My passkeys, second-passkey prompt) calls `PublicKeyCredential.signalUnknownCredential({rpId, credentialId})`, feature-detected, only when finish answers 400/401/404; never on 409, 5xx or network errors.
+- Server change (review finding): a finish sent twice after it was stored (lost response, browser/proxy resend) used to get 400/404, which would have dropped a stored passkey. `api.refuseUnlessStored` + `authn.CredentialStored` now answer 409 when the posted `rawId` is stored. Side effect: enroll/finish with a bad link answers 409, not 404, for a stored credential ID (judged harmless; worth a look in M4.R99's /security-review).
+- Check: `web/e2e/orphan.spec.ts` (Playwright's authenticator is a JS shim without the Signal API, so the test records the call in sessionStorage; it swaps the `__Host-iam_ceremony` value for one iam never issued to mimic a restart). Each test and the new Go tests failed with their rule removed. Full E2E 240 passed (all projects), go vet/test green, login bundle 86.99 KB gz.
+- Clean start: tree was clean, nothing reset. Next: M4.R99 (security review on the diff since 82f94ad, update PR #6 body, then STATUS).
+
 ### 2026-12-04 M4.R4 Pin the conformance runner's inputs (159dabf)
 - Done: `run.sh` fetches the runner files at commit `246b2c14…` (lightweight tag `release-v5.3.5`) into `~/.cache/iam/conformance-runner/<commit>/src`, checks them against `test/conformance/runner.sha256` every run (exit 2 before compose starts), copies only the listed files into a patched working copy; `test/conformance/requirements.txt` (hashed, from `uv pip compile --generate-hashes`) goes into a venv rebuilt every run with `--require-hashes --only-binary :all:`; `compose.iam.yml` overrides server/nginx/mongo with today's index digests (same as the registry's). The old tag-keyed cache dir `…/release-v5.3.5` is unused now (root-owned `mongo/` inside; left in place).
 - Check: tampered file, missing file, wrong pip hash, planted `scripts/httpx.py` (not copied) all OK; two full runs ~1.5 min each: 37 modules, 1534 successes, 0 failures, only the four M2.12b warnings + codereuse (exit 1 as before). Skill `oidc-conformance` text updated to match the new run.sh (facts changed by this task).
