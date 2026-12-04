@@ -84,6 +84,7 @@ type Log struct {
 	logger *slog.Logger
 	now    func() time.Time
 	w      *cursor // set by Witness in `iam serve`; nil in the CLI
+	cp     checkpoint
 }
 
 // New derives the HMAC key from the 32-byte master key. logger receives the
@@ -99,7 +100,7 @@ func New(masterKey []byte, logger *slog.Logger, now func() time.Time) (*Log, err
 	if err != nil {
 		return nil, fmt.Errorf("audit: derive key: %w", err)
 	}
-	return &Log{key: key, logger: logger, now: now}, nil
+	return &Log{key: key, logger: logger, now: now, cp: checkpoint{sem: make(chan struct{}, 1)}}, nil
 }
 
 // Tx is a write transaction that can append audit entries. Use the embedded

@@ -88,6 +88,8 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	stopKeys := maintainKeys(ctx, cfg.Keys, cfg.Audit, cfg.Store, keys.MaintainInterval, time.Now, cfg.Logger)
 	defer stopKeys()
+	stopPrune := pruneAudit(ctx, cfg.Audit, cfg.Store, audit.PruneInterval, cfg.Logger)
+	defer stopPrune()
 	op, err := oidc.New(cfg.Issuer, cfg.Store, cfg.Keys, cfg.Audit, cfg.Logger, time.Now)
 	if err != nil {
 		return err

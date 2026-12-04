@@ -128,14 +128,29 @@ func check(t *testing.T, l *Log, s *store.Store) Status {
 	return st
 }
 
+// fullCheck verifies from the anchor, ignoring l's checkpoint, as a new
+// process or the daily Prune does.
+func fullCheck(t *testing.T, l *Log, s *store.Store) Status {
+	t.Helper()
+	if err := l.cp.lock(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer l.cp.unlock()
+	st, err := l.check(t.Context(), s, true)
+	if err != nil {
+		t.Fatalf("full check: %v", err)
+	}
+	return st
+}
+
 func TestCheck(t *testing.T) {
 	s := openStore(t, filepath.Join(t.TempDir(), "iam.db"))
 	l := newLog(t, masterKey, nil)
-	if st := check(t, l, s); st.Head != 0 || st.HeadHash != nil || st.Broken != nil {
+	if st := check(t, l, s); st.First != 0 || st.Head != 0 || st.HeadHash != nil || st.Broken != nil {
 		t.Errorf("empty log: %+v", st)
 	}
 	es := seed(t, l, s, 4)
-	if st := check(t, l, s); st.Head != 4 || !bytes.Equal(st.HeadHash, es[3].Hash) || st.Broken != nil {
+	if st := check(t, l, s); st.First != 1 || st.Head != 4 || !bytes.Equal(st.HeadHash, es[3].Hash) || st.Broken != nil {
 		t.Errorf("intact log: %+v", st)
 	}
 	// Another master key can't verify anything.
@@ -143,13 +158,79 @@ func TestCheck(t *testing.T) {
 		t.Errorf("other key: %+v", st)
 	}
 	sqlExec(t, s, `UPDATE audit_log SET details = 'x' WHERE seq = 2`)
-	if st := check(t, l, s); st.Head != 4 || st.Broken == nil || st.Broken.Seq != 2 ||
+	if st := check(t, newLog(t, masterKey, nil), s); st.Head != 4 || st.Broken == nil || st.Broken.Seq != 2 ||
 		st.Broken.Reason != "hash does not match the entry" {
 		t.Errorf("tampered entry: %+v", st.Broken)
 	}
 	sqlExec(t, s, `DELETE FROM audit_log WHERE seq = 2`)
-	if st := check(t, l, s); st.Broken == nil || st.Broken.Seq != 2 || st.Broken.Reason != "missing" {
+	if st := check(t, newLog(t, masterKey, nil), s); st.Broken == nil || st.Broken.Seq != 2 || st.Broken.Reason != "missing" {
 		t.Errorf("deleted entry: %+v", st.Broken)
+	}
+}
+
+// PRD §5.8: verification is incremental from the last verified
+// checkpoint. Check doesn't reread verified entries (so a changed one
+// shows only in a full check), but a deleted one, a changed checkpoint
+// entry and new entries are all checked.
+func TestCheckIncremental(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change string
+		seq    int64  // the first bad entry, which Check reports
+		reason string // "" when only a full check sees the change
+	}{
+		{"changed verified entry", `UPDATE audit_log SET details = 'x' WHERE seq = 2`, 2, ""},
+		{"deleted verified entry", `DELETE FROM audit_log WHERE seq = 2`, 2, "missing"},
+		{"deleted first entry", `DELETE FROM audit_log WHERE seq = 1`, 1, "missing"},
+		{"changed checkpoint hash", `UPDATE audit_log SET hash = zeroblob(32) WHERE seq = 4`, 4, "hash does not match the entry"},
+		{"changed new entry", `UPDATE audit_log SET details = 'x' WHERE seq = 5`, 5, "hash does not match the entry"},
+		{"deleted new entry", `DELETE FROM audit_log WHERE seq = 5`, 5, "missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openStore(t, filepath.Join(t.TempDir(), "iam.db"))
+			l := newLog(t, masterKey, nil)
+			seed(t, l, s, 4)
+			if st := check(t, l, s); st.Broken != nil {
+				t.Fatalf("intact: %+v", st.Broken)
+			}
+			seed(t, l, s, 2) // entries 5 and 6 are new to the checkpoint
+			sqlExec(t, s, tc.change)
+			st := check(t, l, s)
+			switch {
+			case tc.reason == "" && st.Broken != nil:
+				t.Errorf("Check reread a verified entry: %+v", st.Broken)
+			case tc.reason != "" && (st.Broken == nil || st.Broken.Seq != tc.seq || st.Broken.Reason != tc.reason):
+				t.Errorf("Check: %+v, want entry %d %q", st.Broken, tc.seq, tc.reason)
+			}
+			// A full check sees every change, and a failure drops the
+			// checkpoint, so later Checks keep reporting it.
+			for i, st := range []Status{fullCheck(t, l, s), check(t, l, s)} {
+				if st.Broken == nil || st.Broken.Seq != tc.seq {
+					t.Errorf("check %d after the full check: %+v, want entry %d", i, st.Broken, tc.seq)
+				}
+			}
+		})
+	}
+}
+
+// A restore from a backup moves the head back, and later entries differ
+// from the ones this process verified: Check starts over and accepts the
+// restored chain.
+func TestCheckAfterRestore(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "iam.db"))
+	l := newLog(t, masterKey, nil)
+	seed(t, l, s, 6)
+	if st := check(t, l, s); st.Head != 6 || st.Broken != nil {
+		t.Fatalf("before restore: %+v", st)
+	}
+	sqlExec(t, s, `DELETE FROM audit_log WHERE seq > 3`) // the backup's state
+	seed(t, l, s, 3)                                     // entries 4..6 again, other times would differ
+	sqlExec(t, s, `DELETE FROM audit_log WHERE seq > 4`)
+	for range 3 { // entry 6 differs from the checkpoint; 7 links to the new 6
+		appendOne(t, l, s, Event{Actor: ActorSystem, Action: "other"})
+	}
+	if st := check(t, l, s); st.Head != 7 || st.Broken != nil {
+		t.Errorf("after restore: %+v", st)
 	}
 }
 
@@ -186,6 +267,8 @@ func TestVerifyAcrossChunks(t *testing.T) {
 	if st := check(t, l, s); st.Head != int64(n) || st.Broken != nil {
 		t.Fatalf("intact log: head %d, %+v", st.Head, st.Broken)
 	}
+	// Each check below starts from entry 1, as a new process would.
+	check := func(t *testing.T, _ *Log, s *store.Store) Status { return fullCheck(t, l, s) }
 	if err := l.Verify(t.Context(), s, verifyChunk+5, int64(n)); err != nil {
 		t.Errorf("Verify from the middle: %v", err)
 	}

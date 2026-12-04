@@ -24,7 +24,7 @@ type Entry = {
 
 type ListResponse = { entries: Entry[]; next: number };
 
-type Verification = { head: number; head_hash: string; ok: boolean; broken_seq?: number; reason?: string };
+type Verification = { first: number; head: number; head_hash: string; ok: boolean; broken_seq?: number; reason?: string };
 
 // Entries need the second and the zone (the slog copy is in UTC); the
 // shared admin format stops at the minute.
@@ -88,6 +88,10 @@ export function Audit() {
             logs, where iam writes every entry as structured JSON.
           </li>
           <li>Anything done by someone who holds the master key: they can rewrite entries and recompute the chain.</li>
+          <li>
+            Until the next daily full verification, changes to entries that an earlier check already verified.
+            Verification is incremental, but an entry deleted from the middle of the log still shows at once.
+          </li>
         </ul>
       </div>
       <h2 tabIndex={-1} ref={entriesHeading}>
@@ -167,9 +171,15 @@ function VerificationStatus({ verification: v, error }: { verification?: Verific
           : v.head === 0
             ? "The log is empty."
             : v.ok
-              ? `Verified: entries 1 to ${v.head} are intact.`
+              ? `Verified: entries ${v.first} to ${v.head} are intact.`
               : `Verification failed at entry ${v.broken_seq}: ${v.reason}. The log has been changed outside iam.`}
       </p>
+      {v !== undefined && v.first > 1 && (
+        <p>
+          Entries before {v.first} were deleted after the one-year retention period. The newest audit.pruned entry
+          records the last one deleted, and verification starts from it.
+        </p>
+      )}
       {v !== undefined && v.head > 0 && (
         <dl className="facts">
           <dt>Newest entry</dt>

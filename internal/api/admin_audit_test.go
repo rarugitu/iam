@@ -17,6 +17,7 @@ type auditPage struct {
 }
 
 type auditStatus struct {
+	First     int64  `json:"first"`
 	Head      int64  `json:"head"`
 	HeadHash  string `json:"head_hash"`
 	OK        bool   `json:"ok"`
@@ -159,11 +160,14 @@ func TestAuditStatus(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if st := status(); !st.OK || st.Head != head || st.HeadHash != hex.EncodeToString(hash) || st.BrokenSeq != 0 || st.Reason != "" {
+	if st := status(); !st.OK || st.First != 1 || st.Head != head || st.HeadHash != hex.EncodeToString(hash) ||
+		st.BrokenSeq != 0 || st.Reason != "" {
 		t.Errorf("intact: %+v", st)
 	}
-	e.exec(`UPDATE audit_log SET details = 'forged' WHERE seq = 1`)
-	if st := status(); st.OK || st.Head != head || st.BrokenSeq != 1 || st.Reason != "hash does not match the entry" {
-		t.Errorf("tampered: %+v", st)
+	// Verification is incremental: an entry the last check verified is
+	// not reread, but one deleted shows at once.
+	e.exec(`DELETE FROM audit_log WHERE seq = 1`)
+	if st := status(); st.OK || st.Head != head || st.BrokenSeq != 1 || st.Reason != "missing" {
+		t.Errorf("deleted entry: %+v", st)
 	}
 }

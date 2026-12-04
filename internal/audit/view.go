@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -62,34 +63,123 @@ func List(ctx context.Context, tx *sql.Tx, before int64, limit int) ([]Listed, e
 
 // Status is the result of verifying the chain up to its newest entry.
 type Status struct {
+	First    int64       // the oldest entry kept: 1, or the one after the last pruned entry
 	Head     int64       // sequence number of the newest entry; 0 when the log is empty
 	HeadHash []byte      // its hash, to compare with the slog witness copy
-	Broken   *ChainError // the first bad entry; nil when entries 1..Head verify
+	Broken   *ChainError // the first bad entry; nil when entries First..Head verify
 }
 
-// Check verifies the whole chain, from entry 1 to the newest entry when
-// the check starts. Entries appended meanwhile are left for the next
-// check. What it cannot detect is in Verify's comment.
+// checkpoint is the newest entry this process has verified, with its
+// hash (PRD §5.8: verification is incremental from the last verified
+// checkpoint). Like the witness cursor it is not a copy of database
+// state: Check rereads the entry and starts over from the anchor when
+// it is gone or its hash changed, as after a restore or another
+// process's rewrite. A new process starts with none and verifies in full.
+type checkpoint struct {
+	// sem serializes checks and pruning, so a check never sees a prune
+	// half done; a waiting request gives up when its context ends.
+	sem  chan struct{}
+	seq  int64 // 0: none
+	hash []byte
+}
+
+func (c *checkpoint) lock(ctx context.Context) error {
+	select {
+	case c.sem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("audit: %w", context.Cause(ctx))
+	}
+}
+
+func (c *checkpoint) unlock() { <-c.sem }
+
+// Check verifies the chain up to the newest entry when the check starts;
+// entries appended meanwhile are left for the next check. It starts after
+// the last entry this process verified, or, without one, at the pruning
+// anchor (entry 1 before any pruning). Entries verified before are not
+// read again, but they are counted, so a deleted entry still shows at
+// once; a changed one shows only in the next full verification, which
+// Prune runs daily. What verification can't detect at all is in
+// Verify's comment.
 func (l *Log) Check(ctx context.Context, s *store.Store) (Status, error) {
-	var st Status
+	if err := l.cp.lock(ctx); err != nil {
+		return Status{}, err
+	}
+	defer l.cp.unlock()
+	return l.check(ctx, s, false)
+}
+
+// check is Check with l.cp locked; full ignores the checkpoint and
+// verifies everything from the anchor.
+func (l *Log) check(ctx context.Context, s *store.Store, full bool) (Status, error) {
+	var (
+		st     Status
+		start  anchor
+		minSeq int64
+		cpHash []byte
+	)
 	err := s.Read(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx,
 			`SELECT seq, hash FROM audit_log ORDER BY seq DESC LIMIT 1`).Scan(&st.Head, &st.HeadHash)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if start, err = l.readAnchor(ctx, tx); err != nil {
+			return err
+		}
+		// A deleted entry anywhere shows in the count, without verifying.
+		var count int64
+		if err := tx.QueryRowContext(ctx, `SELECT MIN(seq), COUNT(*) FROM audit_log`).Scan(&minSeq, &count); err != nil {
+			return err
+		}
+		if !full && count == st.Head-start.seq && l.cp.seq > start.seq && l.cp.seq <= st.Head {
+			err := tx.QueryRowContext(ctx, `SELECT hash FROM audit_log WHERE seq = ?`, l.cp.seq).Scan(&cpHash)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil // a missing entry: verify from the anchor, which reports it
+			}
+			return err
+		}
+		return nil
 	})
+	if ce, ok := errors.AsType[*ChainError](err); ok {
+		l.cp.seq, l.cp.hash = 0, nil
+		st.Broken = ce
+		return st, nil
+	}
 	if err != nil {
 		return Status{}, fmt.Errorf("audit: check: %w", err)
 	}
 	if st.Head == 0 {
+		l.cp.seq, l.cp.hash = 0, nil
 		return st, nil
 	}
-	err = l.Verify(ctx, s, 1, st.Head)
-	if ce, ok := errors.AsType[*ChainError](err); ok {
-		st.Broken = ce
+	st.First = start.seq + 1
+	if minSeq < st.First {
+		// Pruning deletes these in the same transaction that appends
+		// the anchor, so they were written afterwards.
+		l.cp.seq, l.cp.hash = 0, nil
+		st.Broken = &ChainError{Seq: minSeq, Reason: "present although an earlier audit.pruned entry deleted it"}
 		return st, nil
 	}
-	return st, err
+	from, prev := st.First, start.hash
+	if cpHash != nil && bytes.Equal(cpHash, l.cp.hash) {
+		from, prev = l.cp.seq+1, l.cp.hash
+	}
+	for lo := from; lo <= st.Head; lo += verifyChunk {
+		hi := min(lo+verifyChunk-1, st.Head)
+		if prev, err = l.verifyRange(ctx, s, lo, hi, prev); err != nil {
+			l.cp.seq, l.cp.hash = 0, nil
+			if ce, ok := errors.AsType[*ChainError](err); ok {
+				st.Broken = ce
+				return st, nil
+			}
+			return Status{}, err
+		}
+	}
+	l.cp.seq, l.cp.hash = st.Head, st.HeadHash
+	return st, nil
 }

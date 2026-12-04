@@ -65,6 +65,9 @@ test("the audit log shows the verified chain and the newest entries with names",
   await expect(page.getByText("Verification can't detect:")).toBeVisible();
   await expect(page.getByText(/Removal of the newest entries/)).toBeVisible();
   await expect(page.getByText(/someone who holds the master key/)).toBeVisible();
+  await expect(page.getByText(/Until the next daily full verification/)).toBeVisible();
+  // Nothing in a fresh test database is a year old, so nothing is pruned.
+  await expect(page.getByText(/were deleted after the one-year retention period/)).toHaveCount(0);
 
   // The creation names the admin as actor and the new user as target.
   // Other workers append meanwhile, so open the page that starts with it.
