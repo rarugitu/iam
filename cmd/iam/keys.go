@@ -79,8 +79,38 @@ func keysRotate(ctx context.Context, cmd command, env env) error {
 			fmt.Fprintf(env.stderr, "audit log: the newest entry doesn't verify under this master key but entry %d does: "+
 				"the log was changed outside iam; no %s entry appended\n", rk.Changed, audit.ActionRekeyed)
 		}
+		if rk.Last == 0 {
+			// No anchor: say so whenever the chain still doesn't verify,
+			// including when the newest entries do (entries written under
+			// this master key before the rotation), where Rekey reports
+			// nothing (M5.R1).
+			if err := explainBroken(ctx, env, log, s, rk); err != nil {
+				return fmt.Errorf("signing key %s published, but the audit log wasn't checked: %w", info.Kid, err)
+			}
+		}
 	}
 	_, err = fmt.Fprintf(env.stdout, "signing key %s published, signs from %s\n",
 		info.Kid, info.SignsFrom.Format(time.RFC3339))
 	return err
+}
+
+// explainBroken runs a full verification of the audit log after an
+// emergency rotation that appended no audit.rekeyed anchor, and when it
+// fails names the first failing entry on stderr. Rekey stays silent when
+// the newest entry verifies, so that case gets its own explanation: it
+// is what a command run under the new master key before --emergency
+// leaves (PRD §5.8, §8).
+func explainBroken(ctx context.Context, env env, log *audit.Log, s *store.Store, rk audit.Rekeying) error {
+	st, err := log.Check(ctx, s)
+	if err != nil || st.Broken == nil {
+		return err
+	}
+	if rk == (audit.Rekeying{}) {
+		fmt.Fprintf(env.stderr, "audit log: the newest entry verifies under this master key, so no %s entry appended, "+
+			"but an older one doesn't: either a command (such as the daily iam backup) wrote entries under this master key "+
+			"before this rotation, or the log was changed outside iam\n", audit.ActionRekeyed)
+	}
+	fmt.Fprintf(env.stderr, "audit log: verification fails at entry %d (%s); the Audit log page keeps reporting it "+
+		"and pruning stays skipped: see \"Lost master key\" in docs/runbooks.md\n", st.Broken.Seq, st.Broken.Reason)
+	return nil
 }

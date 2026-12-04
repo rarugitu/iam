@@ -178,6 +178,49 @@ func TestKeysWrongMasterKey(t *testing.T) {
 	}
 }
 
+// A command run under a new master key before --emergency (the daily
+// backup while the server crash-loops) leaves a newest entry that
+// verifies, so no anchor is appended; --emergency must still say that the
+// chain doesn't verify, name the entry and point at the runbook (M5.R1;
+// PRD §5.8, §8).
+func TestKeysEmergencyAfterCommandUnderNewKey(t *testing.T) {
+	e := newCLIEnv(t)
+	e.token(e.run("admin", "create", "alice"))
+	e.rotated(e.run("keys", "rotate"))
+
+	newKey := bytes.Repeat([]byte{7}, 32)
+	keyFile := filepath.Join(t.TempDir(), "master.key")
+	if err := os.WriteFile(keyFile, []byte(base64.StdEncoding.EncodeToString(newKey)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.vars[envMasterKeyFile] = keyFile
+	if r := e.run("backup", filepath.Join(t.TempDir(), "copy.db")); r.code != exitOK {
+		t.Fatalf("backup under the new key: exit %d, stderr %q", r.code, r.stderr)
+	}
+
+	r := e.run("keys", "rotate", "--emergency")
+	e.rotated(r)
+	if slices.Contains(e.actions(), "cli audit.rekeyed") {
+		t.Fatalf("anchor appended over entries that verify: %v", e.actions())
+	}
+	for _, want := range []string{
+		"the newest entry verifies under this master key, so no audit.rekeyed entry appended, but an older one doesn't",
+		"such as the daily iam backup",
+		"verification fails at entry 1 (hash does not match the entry)",
+		`see "Lost master key" in docs/runbooks.md`,
+	} {
+		if !strings.Contains(r.stderr, want) {
+			t.Fatalf("stderr %q, want %q", r.stderr, want)
+		}
+	}
+	e.key = newKey
+	s, l := e.open()
+	defer s.Close()
+	if st, err := l.Check(t.Context(), s); err != nil || st.Broken == nil || st.Broken.Seq != 1 || st.Rekeyed != 0 {
+		t.Fatalf("Check = %+v, %v; want entry 1 broken, no anchor", st, err)
+	}
+}
+
 // A changed newest entry is not a re-keying: --emergency still rotates but
 // appends no anchor and says why, so verification keeps reporting it.
 func TestKeysEmergencyChangedLog(t *testing.T) {
@@ -190,6 +233,9 @@ func TestKeysEmergencyChangedLog(t *testing.T) {
 	e.rotated(r)
 	want := fmt.Sprintf("the newest entry doesn't verify under this master key but entry %d does", n-1)
 	if !strings.Contains(r.stderr, want) {
+		t.Fatalf("stderr %q, want %q", r.stderr, want)
+	}
+	if want := fmt.Sprintf("verification fails at entry %d (hash does not match the entry)", n); !strings.Contains(r.stderr, want) {
 		t.Fatalf("stderr %q, want %q", r.stderr, want)
 	}
 	if slices.Contains(e.actions(), "cli audit.rekeyed") {
@@ -212,7 +258,8 @@ func TestKeysEmergencyEveryEntryChanged(t *testing.T) {
 	e.exec(`UPDATE audit_log SET hash = zeroblob(32)`)
 	r := e.run("keys", "rotate", "--emergency")
 	e.rotated(r)
-	if !strings.Contains(r.stderr, "but the signing keys open with it, so it wasn't replaced") {
+	if !strings.Contains(r.stderr, "but the signing keys open with it, so it wasn't replaced") ||
+		!strings.Contains(r.stderr, "verification fails at entry 1 (") {
 		t.Fatalf("stderr %q", r.stderr)
 	}
 	if slices.Contains(e.actions(), "cli audit.rekeyed") {

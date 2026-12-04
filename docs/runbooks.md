@@ -367,11 +367,13 @@ Use this when the master key is lost, or when it leaked: anyone holding it can o
 
 What is lost (§8): the signing keys, so tokens in flight stop verifying, and verification of the audit entries written so far. Users, passkeys, sessions, clients and roles are not encrypted, and they stay. Entries written after the rotation verify as before (§5.8).
 
-1. Stop iam. A server still running with the old key couldn't open keys sealed with the new one:
+1. Stop iam, and suspend the backup CronJob. A server still running with the old key couldn't open keys sealed with the new one, and a backup run with the new key before step 3 would write audit entries that keep step 3 from appending its `audit.rekeyed` entry:
 
    ```bash
    kubectl -n iam scale sts/iam --replicas=0
    kubectl -n iam wait --for=delete pod/iam-0 --timeout=2m
+   kubectl -n iam patch cronjob iam-backup -p '{"spec":{"suspend":true}}'
+   kubectl -n iam get jobs   # wait until no backup job is active (COMPLETIONS 0/1)
    ```
 
 2. Create a new key and replace the Secret, then back the new key up as in [Install](#install). The commands delete and recreate the Secret rather than `kubectl apply` it, because `apply` would keep a copy of the key in the `last-applied-configuration` annotation:
@@ -432,14 +434,18 @@ What is lost (§8): the signing keys, so tokens in flight stop verifying, and ve
 
    Then find entry N in the cluster log pipeline's witness copy (the slog JSON from before the key was lost) and compare its hash with `last_hash` in the `audit.rekeyed` entry. They must be equal. If they differ, or the witness holds entries after N, the log was changed before this rotation: keep the witness copy as the record and treat it as an incident.
 
-   If instead the log says "the newest entry doesn't verify under this master key but entry N does", some entries do verify under the new key, so iam appends no `audit.rekeyed` entry, and the Audit log page keeps reporting the failure. Either the log was changed outside iam, or another command wrote entries with the new key before this step. Keep the cluster log pipeline's witness copy as the record, and treat it as an incident if nobody ran such a command. If it says "no entry verifies under this master key, but the signing keys open with it", the master key wasn't replaced and every audit entry was changed: treat it as an incident.
+   If no `audit.rekeyed` entry was appended, the log says why, and then "audit log: verification fails at entry M (<reason>); the Audit log page keeps reporting it and pruning stays skipped". The Audit log page keeps reporting the failure at entry M, and the daily pruning stays skipped, until the log verifies again. Keep the cluster log pipeline's witness copy as the record. The cases:
+   - "the newest entry verifies under this master key, so no audit.rekeyed entry appended, but an older one doesn't": some iam command wrote entries with the new key before this step (a backup run, `iam admin create`, `iam admin reenroll`; their entries say `actor=cli`), so the newest entries verify, or the log was changed outside iam. iam can't tell where the old key's entries end, so it appends nothing. If such a command ran, the only way back to a verifying log is to [restore](#restore) a backup made before the key was lost and run step 3 on it first, which loses every change since that backup. If no such command ran, treat it as an incident.
+   - "the newest entry doesn't verify under this master key but entry N does": entry N verifies under the new key but a newer one doesn't, so the log was changed outside iam after entry N: treat it as an incident.
+   - "no entry verifies under this master key, but the signing keys open with it": the master key wasn't replaced and every audit entry was changed: treat it as an incident.
 
-4. Start iam:
+4. Start iam and resume the backups:
 
    ```bash
    kubectl -n iam scale sts/iam --replicas=1
    kubectl -n iam rollout status sts/iam --timeout=10m
    curl -fsS https://iam.example.com/readyz
+   kubectl -n iam patch cronjob iam-backup -p '{"spec":{"suspend":false}}'
    ```
 
 Afterwards:
