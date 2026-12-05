@@ -6,8 +6,24 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { post } from "../api";
+import { messages } from "../i18n";
 import { BusyButton } from "./BusyButton";
 import { Page } from "./Page";
+
+const t = messages({
+  en: {
+    title: "Sign out of iam?",
+    asked: "An application asked iam to sign you out. If you didn't ask to sign out, close this page.",
+    signingOut: "Signing out…",
+    signOut: "Sign out",
+  },
+  pl: {
+    title: "Wylogować się z\u00a0iam?",
+    asked: "Aplikacja poprosiła iam o\u00a0wylogowanie Cię. Jeśli to nie Ty prosisz o\u00a0wylogowanie, zamknij tę stronę.",
+    signingOut: "Wylogowywanie…",
+    signOut: "Wyloguj się",
+  },
+});
 
 type LogoutResponse = { redirect: string };
 
@@ -34,10 +50,10 @@ export function SignOut() {
   }
 
   return (
-    <Page title="Sign out of iam?" error={error}>
-      <p>An application asked iam to sign you out. If you didn&apos;t ask to sign out, close this page.</p>
+    <Page title={t.title} error={error}>
+      <p>{t.asked}</p>
       <BusyButton type="button" onClick={signOut} busy={busy}>
-        {busy ? "Signing out…" : "Sign out"}
+        {busy ? t.signingOut : t.signOut}
       </BusyButton>
     </Page>
   );

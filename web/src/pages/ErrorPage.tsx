@@ -4,29 +4,58 @@
 // page. Unknown client routes show "not found". Both end with Home
 // (NAV §5.5).
 import { useSearchParams } from "react-router";
+import { messages } from "../i18n";
 import { Page } from "./Page";
 
-const reasons: Record<string, string> = {
-  client: "The application that sent you here is not registered with iam.",
-  redirect_uri: "The application that sent you here asked iam to return to an address it does not know.",
-  request: "The sign-in request from the application could not be read.",
-  expired: "The sign-in request from the application has expired, was already used, or was started in another browser.",
-};
+// The fixed reasons are the ones oidc/authorize.go sends.
+const reasons = messages({
+  en: {
+    client: "The application that sent you here is not registered with iam.",
+    redirect_uri: "The application that sent you here asked iam to return to an address it does not know.",
+    request: "The sign-in request from the application could not be read.",
+    expired:
+      "The sign-in request from the application has expired, was already used, or was started in another browser.",
+  },
+  pl: {
+    client: "Aplikacja, która Cię tu przekierowała, nie jest zarejestrowana w\u00a0iam.",
+    redirect_uri: "Aplikacja, która Cię tu przekierowała, poprosiła iam o\u00a0powrót pod adres, którego iam nie zna.",
+    request: "Nie udało się odczytać żądania logowania od aplikacji.",
+    expired: "Żądanie logowania od aplikacji wygasło, zostało już użyte albo rozpoczęto je w\u00a0innej przeglądarce.",
+  },
+});
+
+const t = messages({
+  en: {
+    notFound: "Page not found",
+    noPage: "There is no page at this address.",
+    failed: "Something went wrong.",
+    cantContinue: "Can't continue",
+    goBack: "Go back to the application and try again, or contact its administrator.",
+  },
+  pl: {
+    notFound: "Nie znaleziono strony",
+    noPage: "Pod tym adresem nie ma żadnej strony.",
+    failed: "Coś poszło nie tak.",
+    cantContinue: "Nie można kontynuować",
+    goBack: "Wróć do aplikacji i\u00a0spróbuj ponownie albo skontaktuj się z\u00a0jej administratorem.",
+  },
+});
 
 export function ErrorPage({ notFound = false }: { notFound?: boolean }) {
   const [params] = useSearchParams();
   if (notFound) {
     return (
-      <Page title="Page not found" homeLink>
-        <p>There is no page at this address.</p>
+      <Page title={t.notFound} homeLink>
+        <p>{t.noPage}</p>
       </Page>
     );
   }
-  const message = reasons[params.get("reason") ?? ""] ?? "Something went wrong.";
+  const reason = params.get("reason") ?? "";
+  const message = Object.hasOwn(reasons, reason) ? reasons[reason as keyof typeof reasons] : t.failed;
   return (
-    <Page title="Can't continue" homeLink>
+    <Page title={t.cantContinue} homeLink>
       <p>{message}</p>
-      <p>Go back to the application and try again, or contact its administrator.</p>
+      <p>{t.goBack}</p>
     </Page>
   );
 }

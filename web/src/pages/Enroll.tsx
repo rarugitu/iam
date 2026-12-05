@@ -5,6 +5,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { ApiError, post } from "../api";
+import { codeText } from "../errors";
+import { messages } from "../i18n";
 import { useCeremony } from "../ceremony";
 import { newPasskeyName, passkeyError, registerPasskey, type CreationOptionsJSON } from "../webauthn";
 import { BusyButton } from "./BusyButton";
@@ -16,7 +18,56 @@ type BeginResponse = {
   options: CreationOptionsJSON;
 };
 
-const invalidLink = "This link is invalid or has expired. Ask an administrator for a new one.";
+const t = messages({
+  en: {
+    registered: "Passkey registered",
+    registeredText: (username: string) => (
+      <p>
+        Your passkey for <strong>{username}</strong> is registered and you are signed in.
+      </p>
+    ),
+    addSecond: "Add a second passkey",
+    addSecondText: " on another device or a security key, so you can still sign in if you lose this one.",
+    notUsable: "Link not usable",
+    register: "Register a passkey",
+    checking: "Checking your link…",
+    replace: "Replace your passkeys",
+    account: (username: string) => (
+      <p>
+        Account: <strong>{username}</strong>
+      </p>
+    ),
+    replaceWarning:
+      "Registering a new passkey removes all of this account's existing passkeys and signs out its sessions.",
+    waiting: "Waiting for your passkey…",
+    create: "Create a passkey",
+  },
+  pl: {
+    registered: "Zarejestrowano klucz dostępu",
+    registeredText: (username) => (
+      <p>
+        Zarejestrowano klucz dostępu dla konta <strong>{username}</strong> i&nbsp;zalogowano Cię.
+      </p>
+    ),
+    addSecond: "Dodaj drugi klucz dostępu",
+    addSecondText: " na innym urządzeniu lub kluczu bezpieczeństwa, aby móc się zalogować, gdy stracisz ten.",
+    notUsable: "Nie można użyć linku",
+    register: "Zarejestruj klucz dostępu",
+    checking: "Sprawdzanie linku…",
+    replace: "Zastąp swoje klucze dostępu",
+    account: (username) => (
+      <p>
+        Konto: <strong>{username}</strong>
+      </p>
+    ),
+    replaceWarning:
+      "Zarejestrowanie nowego klucza dostępu usunie wszystkie dotychczasowe klucze dostępu tego konta i\u00a0zakończy wszystkie jego sesje.",
+    waiting: "Oczekiwanie na klucz dostępu…",
+    create: "Utwórz klucz dostępu",
+  },
+});
+
+const invalidLink = codeText("invalid_link");
 
 export function Enroll() {
   const [token] = useState(() => window.location.hash.slice(1));
@@ -79,37 +130,31 @@ export function Enroll() {
 
   if (done) {
     return (
-      <Page title="Passkey registered" focusHeading homeLink>
+      <Page title={t.registered} focusHeading homeLink>
+        {t.registeredText(link?.username ?? "")}
         <p>
-          Your passkey for <strong>{link?.username}</strong> is registered and you are signed in.
-        </p>
-        <p>
-          <Link to="/passkeys">Add a second passkey</Link> on another device or a security key, so you can still
-          sign in if you lose this one.
+          <Link to="/passkeys">{t.addSecond}</Link>
+          {t.addSecondText}
         </p>
       </Page>
     );
   }
   if (linkError) {
-    return <Page title="Link not usable" error={linkError} homeLink />;
+    return <Page title={t.notUsable} error={linkError} homeLink />;
   }
   if (!link) {
     return (
-      <Page title="Register a passkey" error={error} homeLink>
-        <p>Checking your link…</p>
+      <Page title={t.register} error={error} homeLink>
+        <p>{t.checking}</p>
       </Page>
     );
   }
   return (
-    <Page title={link.kind === "reenroll" ? "Replace your passkeys" : "Register a passkey"} error={error} homeLink>
-      <p>
-        Account: <strong>{link.username}</strong>
-      </p>
-      {link.kind === "reenroll" && (
-        <p>Registering a new passkey removes all of this account's existing passkeys and signs out its sessions.</p>
-      )}
+    <Page title={link.kind === "reenroll" ? t.replace : t.register} error={error} homeLink>
+      {t.account(link.username)}
+      {link.kind === "reenroll" && <p>{t.replaceWarning}</p>}
       <BusyButton type="button" onClick={register} busy={busy}>
-        {busy ? "Waiting for your passkey…" : "Create a passkey"}
+        {busy ? t.waiting : t.create}
       </BusyButton>
     </Page>
   );

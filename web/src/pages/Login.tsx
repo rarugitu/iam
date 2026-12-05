@@ -19,6 +19,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { get, post } from "../api";
 import { useCeremony } from "../ceremony";
 import { currentUser } from "../me";
+import { messages } from "../i18n";
 import { getPasskey, passkeyError, type RequestOptionsJSON } from "../webauthn";
 import { BusyButton } from "./BusyButton";
 import { Page } from "./Page";
@@ -26,6 +27,37 @@ import { SecondPasskey } from "./SecondPasskey";
 
 type BeginResponse = { options: RequestOptionsJSON };
 type FinishResponse = { redirect?: string; nudge?: boolean } | undefined;
+const t = messages({
+  en: {
+    title: "Sign in",
+    loopback: (client: string, host: string) => (
+      <p>
+        <strong>{client}</strong> asks you to sign in. The sign-in goes to a program on this device at{" "}
+        <span className="mono">{host}</span>.
+      </p>
+    ),
+    loopbackOnly: "Continue only if you just started that program.",
+    hint: "Use the passkey on this device, your phone or a security key.",
+    waiting: "Waiting for your passkey…",
+    signIn: "Sign in with a passkey",
+    requestFailed: "This sign-in request could not be loaded. Reload the page to try again.",
+  },
+  pl: {
+    title: "Zaloguj się",
+    loopback: (client, host) => (
+      <p>
+        Aplikacja <strong>{client}</strong> prosi o&nbsp;zalogowanie. Logowanie trafi do programu na tym urządzeniu
+        pod adresem <span className="mono">{host}</span>.
+      </p>
+    ),
+    loopbackOnly: "Kontynuuj tylko wtedy, gdy ten program został przed chwilą uruchomiony przez Ciebie.",
+    hint: "Użyj klucza dostępu na tym urządzeniu, telefonie lub kluczu bezpieczeństwa.",
+    waiting: "Oczekiwanie na klucz dostępu…",
+    signIn: "Zaloguj się kluczem dostępu",
+    requestFailed: "Nie udało się wczytać tego żądania logowania. Odśwież stronę, aby spróbować ponownie.",
+  },
+});
+
 // Set only for a loopback request (internal/api LoginRequest).
 type LoopbackApp = { client_id?: string; redirect_host?: string };
 
@@ -69,7 +101,7 @@ export function Login() {
         setLoopback(app);
         setChecked(true);
       })
-      .catch(() => setError("This sign-in request could not be loaded. Reload the page to try again."));
+      .catch(() => setError(t.requestFailed));
   }, [request]);
 
   // Kept fresh like the add-passkey ceremonies (ceremony.ts), which it
@@ -109,19 +141,16 @@ export function Login() {
     return <SecondPasskey request={request} />;
   }
   return (
-    <Page title="Sign in" error={error}>
+    <Page title={t.title} error={error}>
       {loopback.client_id && loopback.redirect_host && (
         <div className="note">
-          <p>
-            <strong>{loopback.client_id}</strong> asks you to sign in. The sign-in goes to a program on this device at{" "}
-            <span className="mono">{loopback.redirect_host}</span>.
-          </p>
-          <p>Continue only if you just started that program.</p>
+          {t.loopback(loopback.client_id, loopback.redirect_host)}
+          <p>{t.loopbackOnly}</p>
         </div>
       )}
-      <p>Use the passkey on this device, your phone or a security key.</p>
+      <p>{t.hint}</p>
       <BusyButton type="button" onClick={signIn} busy={busy || !checked || !signedOut}>
-        {busy ? "Waiting for your passkey…" : "Sign in with a passkey"}
+        {busy ? t.waiting : t.signIn}
       </BusyButton>
     </Page>
   );
