@@ -191,8 +191,12 @@ export const test = base.extend<{ admin: Credential; csp: Violation[] }>({
 // signed out first, as signing in again used to do: the login page now
 // sends a signed-in user home without asking (an app's prompt=login is the
 // way to sign in again over a live session). It works in either page
-// language.
+// language. The page leaves iam first: once the session has ended (here,
+// or by the test clearing cookies), a request an iam page still has in
+// flight gets a 401 and the page goes to /login on its own, cutting into
+// the page.goto below.
 export async function signIn(page: Page) {
+  await page.goto("about:blank");
   if (await session(page.context())) {
     expect((await page.request.post("/api/logout", { data: {} })).status()).toBe(200);
   }
