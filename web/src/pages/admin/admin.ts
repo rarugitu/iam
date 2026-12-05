@@ -8,6 +8,9 @@ export type Status = "invited" | "active" | "disabled";
 
 export type User = { sub: string; username: string; status: Status; description: string };
 
+// ListedUser is a user in the users list: admin says they hold admin on iam.
+export type ListedUser = User & { admin: boolean };
+
 export type Passkey = { id: number; name: string; created_at: number };
 
 // Link is a freshly issued enrollment (24 h) or re-enroll (1 h) link. The

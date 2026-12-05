@@ -9,7 +9,7 @@ import { messages } from "../../i18n";
 import { BusyButton } from "../BusyButton";
 import { Page } from "../Page";
 import { AdminNav } from "./AdminNav";
-import { errorText, statusLabel, userPath, type Link, type User } from "./admin";
+import { errorText, statusLabel, userPath, type Link, type ListedUser, type User } from "./admin";
 import { LinkPanel } from "./LinkPanel";
 
 const t = messages({
@@ -24,6 +24,7 @@ const t = messages({
     username: "Username",
     status: "Status",
     description: "Description",
+    admin: "Administrator",
   },
   pl: {
     title: "Użytkownicy",
@@ -37,10 +38,11 @@ const t = messages({
     username: "Nazwa użytkownika",
     status: "Stan",
     description: "Opis",
+    admin: "Administrator",
   },
 });
 
-type ListResponse = { users: User[] };
+type ListResponse = { users: ListedUser[] };
 type CreateResponse = { user: User; link: Link };
 
 export function Users() {
@@ -50,7 +52,7 @@ export function Users() {
   const location = useLocation();
   const navigate = useNavigate();
   const deleted = (location.state as { deleted?: string } | null)?.deleted;
-  const [users, setUsers] = useState<User[]>();
+  const [users, setUsers] = useState<ListedUser[]>();
   const [username, setUsername] = useState("");
   const [created, setCreated] = useState<CreateResponse>();
   const [busy, setBusy] = useState(false);
@@ -126,9 +128,8 @@ export function Users() {
       ) : (
         // Explicit table roles and data-label: on phones the rows stack
         // as labelled blocks (NAV §5.6), and CSS display changes drop
-        // table semantics in some browsers. "users" adds the ornament
-        // before each username (styles.css).
-        <table className="list users" role="table">
+        // table semantics in some browsers.
+        <table className="list" role="table">
           <caption className="visually-hidden">{t.title}</caption>
           <thead role="rowgroup">
             <tr role="row">
@@ -148,6 +149,13 @@ export function Users() {
               <tr key={u.sub} role="row">
                 <td role="cell" data-label={t.username}>
                   <RouterLink to={userPath(u.sub)}>{u.username}</RouterLink>
+                  {u.admin && (
+                    // A star after an admin's username (owner request),
+                    // drawn by CSS; screen readers get the word instead.
+                    <span className="admin-mark" title={t.admin}>
+                      <span className="visually-hidden">{t.admin}</span>
+                    </span>
+                  )}
                 </td>
                 <td role="cell" data-label={t.status}>
                   {statusLabel[u.status]}

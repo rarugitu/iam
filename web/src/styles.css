@@ -311,14 +311,14 @@ select {
   display: inline-block;
 }
 
-/* Users list: a four-pointed star before each username. It is left out of
-   the link's accessible name (the "/ ''" alternative text), and as an
-   inline block it doesn't take the link's underline. */
-.users a::before {
+/* Users list: a four-pointed star after each admin's username (owner
+   request). The star is hidden from assistive technology (the "/ ''"
+   alternative text); the span's visually hidden text names it instead. */
+.admin-mark::before {
   content: "\2726";
   content: "\2726" / "";
-  display: inline-block;
-  margin-right: 0.4em;
+  margin-left: 0.4em;
+  color: var(--accent);
   font-size: 0.8em;
 }
 

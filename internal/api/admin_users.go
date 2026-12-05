@@ -49,10 +49,16 @@ func (a *API) toLinkJSON(l authn.IssuedLink) linkJSON {
 	return linkJSON{URL: a.issuer + "/enroll#" + l.Token, Kind: l.Kind, ExpiresAt: l.ExpiresAt.Unix()}
 }
 
+// listedUserJSON is a user in the list, marked when they hold admin on iam.
+type listedUserJSON struct {
+	userJSON
+	Admin bool `json:"admin"`
+}
+
 // ListUsers handles GET /api/admin/users: every user, by username.
 func (a *API) ListUsers(w http.ResponseWriter, r *http.Request, _ audit.Actor) {
 	ctx := r.Context()
-	var users []rbac.User
+	var users []rbac.ListedUser
 	if err := a.store.Read(ctx, func(tx *sql.Tx) error {
 		var err error
 		users, err = rbac.ListUsers(ctx, tx)
@@ -62,10 +68,10 @@ func (a *API) ListUsers(w http.ResponseWriter, r *http.Request, _ audit.Actor) {
 		return
 	}
 	resp := struct {
-		Users []userJSON `json:"users"`
-	}{Users: make([]userJSON, len(users))}
+		Users []listedUserJSON `json:"users"`
+	}{Users: make([]listedUserJSON, len(users))}
 	for i, u := range users {
-		resp.Users[i] = toUserJSON(u)
+		resp.Users[i] = listedUserJSON{toUserJSON(u.User), u.Admin}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

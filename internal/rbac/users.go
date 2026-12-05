@@ -319,20 +319,30 @@ func UserByUsername(ctx context.Context, tx *audit.Tx, username string) (User, e
 	return u, nil
 }
 
+// ListedUser is a user in the admin list, with whether they hold admin on
+// iam, whatever their status: the list marks them (owner request).
+type ListedUser struct {
+	User
+	Admin bool
+}
+
 // ListUsers returns every user, ordered by username, for the admin UI (PRD
 // §5.7). There is no paging: the user pool is small (PRD §9 sizes it at
 // 3,000).
-func ListUsers(ctx context.Context, tx *sql.Tx) ([]User, error) {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT sub, username, status, description FROM users ORDER BY username`)
+func ListUsers(ctx context.Context, tx *sql.Tx) ([]ListedUser, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT u.sub, u.username, u.status, u.description, EXISTS (
+			SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+			WHERE ur.user_sub = u.sub AND r.client_id = ? AND r.name = ?)
+		FROM users u ORDER BY u.username`, IAMClient, AdminRole)
 	if err != nil {
 		return nil, fmt.Errorf("rbac: list users: %w", err)
 	}
 	defer rows.Close()
-	users := []User{}
+	users := []ListedUser{}
 	for rows.Next() {
-		var u User
-		if err := rows.Scan(&u.Sub, &u.Username, &u.Status, &u.Description); err != nil {
+		var u ListedUser
+		if err := rows.Scan(&u.Sub, &u.Username, &u.Status, &u.Description, &u.Admin); err != nil {
 			return nil, fmt.Errorf("rbac: list users: %w", err)
 		}
 		users = append(users, u)

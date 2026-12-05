@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -201,15 +202,19 @@ func TestAdminListAndGetUser(t *testing.T) {
 	carol, k, _ := e.enrolled("carol")
 	e.invite("bob")
 
+	// "admin" is always sent, false included; only root holds admin on iam.
 	w := b.admin(e.api.ListUsers, "GET", "/api/admin/users", nil)
+	if n := strings.Count(w.Body.String(), `"admin":`); n != 3 {
+		t.Errorf("admin field in %d of 3 users: %s", n, w.Body)
+	}
 	list := decode[struct {
-		Users []userJSON `json:"users"`
+		Users []listedUserJSON `json:"users"`
 	}](t, w)
 	var names []string
 	for _, u := range list.Users {
-		names = append(names, u.Username+":"+u.Status)
+		names = append(names, fmt.Sprintf("%s:%s:%t", u.Username, u.Status, u.Admin))
 	}
-	if got := strings.Join(names, " "); got != "bob:invited carol:active root:active" {
+	if got := strings.Join(names, " "); got != "bob:invited:false carol:active:false root:active:true" {
 		t.Errorf("users = %s", got)
 	}
 
