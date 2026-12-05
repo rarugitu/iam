@@ -120,7 +120,7 @@ func TestListAuditBadBefore(t *testing.T) {
 	_, _, b := e.enrolledAdmin("root")
 	for _, before := range []string{"0", "-1", "x", "1.5", "99999999999999999999"} {
 		w := b.admin(e.api.ListAudit, http.MethodGet, "/api/admin/audit?before="+before, nil)
-		if w.Code != http.StatusBadRequest || decode[errorBody](t, w).Error != msgInvalidBefore {
+		if w.Code != http.StatusBadRequest || decode[errorBody](t, w).Error != codeInvalidBefore {
 			t.Errorf("before=%s: %d %s", before, w.Code, w.Body)
 		}
 	}
@@ -168,7 +168,7 @@ func TestAuditStatus(t *testing.T) {
 	// Verification is incremental: an entry the last check verified is
 	// not reread, but one deleted shows at once.
 	e.exec(`DELETE FROM audit_log WHERE seq = 1`)
-	if st := status(); st.OK || st.Head != head || st.BrokenSeq != 1 || st.Reason != "missing" {
+	if st := status(); st.OK || st.Head != head || st.BrokenSeq != 1 || st.Reason != audit.FailMissing {
 		t.Errorf("deleted entry: %+v", st)
 	}
 }

@@ -7,7 +7,6 @@ import type { BrowserContext, Page } from "@playwright/test";
 import { createUser } from "./iam";
 
 const nudge = "Add a second passkey.";
-const onlyPasskey = "This is your only passkey. Add another one before you remove it.";
 
 // enroll creates a user and registers their first passkey through the
 // link page, which ends signed in. It returns the username.
@@ -258,7 +257,7 @@ test("the last passkey can't be removed in the UI or the API", async ({ page }) 
   expect(list.passkeys).toHaveLength(1);
   const res = await page.request.delete(`/api/passkeys/${list.passkeys[0]!.id}`);
   expect(res.status()).toBe(409);
-  expect(await res.json()).toEqual({ error: onlyPasskey });
+  expect(await res.json()).toEqual({ error: "last_passkey" });
 
   await page.reload();
   await expect(page.getByRole("listitem")).toHaveCount(1);

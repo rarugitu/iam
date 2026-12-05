@@ -15,8 +15,8 @@ import (
 // registration response, a few KB.
 const maxJSONBytes = 64 << 10
 
-// errorBody is every error response: a short message for the UI, never
-// internal details.
+// errorBody is every error response: a code from codes.go, which the UI
+// turns into text (LANG §5.4), never internal details.
 type errorBody struct {
 	Error string `json:"error"`
 }
@@ -28,9 +28,9 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// writeError writes {"error": msg} with the given status.
-func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, errorBody{Error: msg})
+// writeError writes {"error": code} with the given status (LANG §5.4).
+func writeError(w http.ResponseWriter, status int, code string) {
+	writeJSON(w, status, errorBody{Error: code})
 }
 
 // decodeJSON reads exactly one JSON object from r's body into v: the body
@@ -39,7 +39,7 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 // returns false, so handlers do `if !decodeJSON(w, r, &req) { return }`.
 func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
-		writeError(w, http.StatusUnsupportedMediaType, "request body must be application/json")
+		writeError(w, http.StatusUnsupportedMediaType, codeUnsupportedMediaType)
 		return false
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBytes))
@@ -53,9 +53,9 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	case err == nil:
 		return true
 	case errors.As(err, &tooBig):
-		writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+		writeError(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge)
 	default:
-		writeError(w, http.StatusBadRequest, "invalid request body")
+		writeError(w, http.StatusBadRequest, codeInvalidBody)
 	}
 	return false
 }

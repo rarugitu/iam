@@ -50,8 +50,10 @@ for (const signal of ["SIGTERM", "SIGINT"]) {
   process.on(signal, () => browser.close().finally(() => process.exit(0)));
 }
 
+// The driver selects by English text, so its browser is English whatever
+// the machine's language (LANG §5.1, §8).
 async function newContext() {
-  const context = await browser.newContext({ ignoreHTTPSErrors: true });
+  const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: "en-US" });
   await context.credentials.install();
   return context;
 }

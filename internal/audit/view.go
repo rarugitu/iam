@@ -186,7 +186,7 @@ func (l *Log) verifyChain(ctx context.Context, s *store.Store, full bool) (Statu
 		return Status{}, fmt.Errorf("audit: check: %w", err)
 	}
 	if l.cp.seq > 0 && !cpOK {
-		st.Broken = &ChainError{Seq: l.cp.seq, Reason: errReplaced}
+		st.Broken = chainError(l.cp.seq, FailReplaced)
 		if st.Head > 0 {
 			st.First = start.seq + 1
 			if start.rekeyed {
@@ -205,7 +205,7 @@ func (l *Log) verifyChain(ctx context.Context, s *store.Store, full bool) (Statu
 	if minSeq <= start.deleted {
 		// Pruning deletes these in the same transaction that appends
 		// the anchor, so they were written afterwards.
-		st.Broken = &ChainError{Seq: minSeq, Reason: "present although an earlier audit.pruned entry deleted it"}
+		st.Broken = chainError(minSeq, FailPrunedPresent)
 		return st, nil
 	}
 	from, prev := st.First, start.hash

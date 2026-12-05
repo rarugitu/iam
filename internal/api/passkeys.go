@@ -20,12 +20,6 @@ import (
 // never by credential ID. Every change is audited with the user as actor
 // (PRD §5.8).
 
-const (
-	msgTooManyPasskeys = "You already have 10 passkeys, the most iam allows. Remove one first."
-	msgLastPasskey     = "This is your only passkey. Add another one before you remove it."
-	msgPasskeyName     = "A passkey name is 1-64 characters, without control or invisible characters."
-)
-
 // SelfHandler is a handler for the signed-in user's own data. It runs only
 // after SignedIn has found a live session, and by is that user.
 type SelfHandler func(w http.ResponseWriter, r *http.Request, by audit.Actor)
@@ -103,17 +97,25 @@ type addPasskeyFinishRequest struct {
 	// Credential is the PublicKeyCredential from navigator.credentials.create
 	// as JSON (toJSON(), binary fields base64url).
 	Credential json.RawMessage `json:"credential"`
+	// Name is the new passkey's name in the page's language (LANG §5.9).
+	Name string `json:"name"`
 }
 
 // AddPasskeyFinish handles POST /api/passkeys/finish: it verifies the new
 // passkey against the ceremony bound to this browser, which must have been
 // started for this user, stores it and answers 201 {passkey} (PRD §5.2).
-// 400 when the ceremony is missing or expired or the passkey is rejected,
+// 400 for a missing or bad name (LANG §5.9), and when the ceremony is
+// missing or expired or the passkey is rejected,
 // 409 for a passkey already registered (even when its ceremony is used
 // up: refuseUnlessStored) or one too many.
 func (a *API) AddPasskeyFinish(w http.ResponseWriter, r *http.Request, by audit.Actor) {
 	var req addPasskeyFinishRequest
 	if !decodeJSON(w, r, &req) {
+		return
+	}
+	// A bad name is refused before the ceremony is used up (LANG §5.9).
+	if !authn.ValidPasskeyName(req.Name) {
+		writeError(w, http.StatusBadRequest, codeInvalidPasskeyName)
 		return
 	}
 	ctx := r.Context()
@@ -124,7 +126,7 @@ func (a *API) AddPasskeyFinish(w http.ResponseWriter, r *http.Request, by audit.
 	}
 	cred, err := a.ceremonies.FinishRegistration(w, r, u, req.Credential)
 	if errors.Is(err, authn.ErrNoCeremony) {
-		a.refuseUnlessStored(w, r, req.Credential, http.StatusBadRequest, msgStartAgain)
+		a.refuseUnlessStored(w, r, req.Credential, http.StatusBadRequest, codeStartAgain)
 		return
 	}
 	if err != nil {
@@ -134,7 +136,7 @@ func (a *API) AddPasskeyFinish(w http.ResponseWriter, r *http.Request, by audit.
 	var k authn.Passkey
 	if err := a.log.Write(ctx, a.store, func(tx *audit.Tx) error {
 		var err error
-		k, err = authn.AddPasskey(ctx, tx, by, a.now(), cred)
+		k, err = authn.AddPasskey(ctx, tx, by, a.now(), cred, req.Name)
 		return err
 	}); err != nil {
 		a.selfError(w, r, err)
@@ -205,7 +207,7 @@ func (a *API) registrant(r *http.Request, sub string) (*authn.User, error) {
 func passkeyID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		writeError(w, http.StatusNotFound, msgNotFound)
+		writeError(w, http.StatusNotFound, codeNotFound)
 		return 0, false
 	}
 	return id, true
@@ -226,25 +228,25 @@ func (a *API) selfChange(w http.ResponseWriter, r *http.Request, fn func(tx *aud
 func (a *API) selfError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, authn.ErrNoCeremony):
-		writeError(w, http.StatusBadRequest, msgStartAgain)
+		writeError(w, http.StatusBadRequest, codeStartAgain)
 	case errors.Is(err, authn.ErrCeremonyFailed):
 		// The user is signed in, but nothing was stored or changed, so
 		// nothing is audited (PRD §5.8 lists passkeys added).
 		a.logger.Info("new passkey rejected", "err", err)
-		writeError(w, http.StatusBadRequest, msgRejected)
+		writeError(w, http.StatusBadRequest, codeRegistrationRejected)
 	case errors.Is(err, authn.ErrPasskeyRegistered):
-		writeError(w, http.StatusConflict, msgPasskeyExists)
+		writeError(w, http.StatusConflict, codePasskeyExists)
 	case errors.Is(err, authn.ErrTooManyPasskeys):
-		writeError(w, http.StatusConflict, msgTooManyPasskeys)
+		writeError(w, http.StatusConflict, codeTooManyPasskeys)
 	case errors.Is(err, authn.ErrLastPasskey):
-		writeError(w, http.StatusConflict, msgLastPasskey)
+		writeError(w, http.StatusConflict, codeLastPasskey)
 	case errors.Is(err, authn.ErrInvalidPasskeyName):
-		writeError(w, http.StatusBadRequest, msgPasskeyName)
+		writeError(w, http.StatusBadRequest, codeInvalidPasskeyName)
 	case errors.Is(err, rbac.ErrNotFound):
-		writeError(w, http.StatusNotFound, msgNotFound)
+		writeError(w, http.StatusNotFound, codeNotFound)
 	case errors.Is(err, authn.ErrUserNotActive), errors.Is(err, session.ErrNoSession):
 		// Disabled or signed out since the session check.
-		writeError(w, http.StatusUnauthorized, msgSignIn)
+		writeError(w, http.StatusUnauthorized, codeSignIn)
 	default:
 		a.internalError(w, r, err)
 	}

@@ -70,7 +70,7 @@ func TestMe(t *testing.T) {
 	if e.clock.Unix() != end {
 		t.Fatalf("clock %d, want the end %d", e.clock.Unix(), end)
 	}
-	wantStatus(t, aliceB.me(), http.StatusUnauthorized, msgSignIn)
+	wantStatus(t, aliceB.me(), http.StatusUnauthorized, codeSignIn)
 	if _, ok := aliceB.cookies[session.CookieName]; ok {
 		t.Error("expired session cookie not cleared")
 	}
@@ -111,7 +111,7 @@ func TestMeNeedsLiveSession(t *testing.T) {
 			b.meOK()
 			tc.kill(e, sub, b, root)
 			w := b.me()
-			wantStatus(t, w, http.StatusUnauthorized, msgSignIn)
+			wantStatus(t, w, http.StatusUnauthorized, codeSignIn)
 			if body := w.Body.String(); strings.Contains(body, "alice") || strings.Contains(body, "session_ends_at") {
 				t.Errorf("401 body tells something: %s", body)
 			}
@@ -155,8 +155,8 @@ func TestAdminRevokedWhilePageOpen(t *testing.T) {
 		"audit":         {e.api.ListAudit, "GET", nil, nil},
 	} {
 		w := secondB.admin(req.h, req.method, "/api/admin/x", req.body, req.path...)
-		if w.Code != http.StatusForbidden || errorMessage(t, w) != msgNotAdmin {
-			t.Errorf("%s: %d %s, want 403 %q", name, w.Code, w.Body, msgNotAdmin)
+		if w.Code != http.StatusForbidden || errorMessage(t, w) != codeNotAdmin {
+			t.Errorf("%s: %d %s, want 403 %q", name, w.Code, w.Body, codeNotAdmin)
 		}
 	}
 	if n := e.count(`SELECT count(*) FROM audit_log`); n != before {

@@ -132,10 +132,14 @@ func TestRemovePasskey(t *testing.T) {
 }
 
 func (e *env) add(sub string, cred *webauthn.Credential) (Passkey, error) {
+	return e.addNamed(sub, cred, testPasskeyName)
+}
+
+func (e *env) addNamed(sub string, cred *webauthn.Credential, name string) (Passkey, error) {
 	var k Passkey
 	err := e.write(func(ctx context.Context, tx *audit.Tx) error {
 		var err error
-		k, err = AddPasskey(ctx, tx, audit.Actor{ID: sub, ClientIP: "10.0.0.2:443"}, t0, cred)
+		k, err = AddPasskey(ctx, tx, audit.Actor{ID: sub, ClientIP: "10.0.0.2:443"}, t0, cred, name)
 		return err
 	})
 	return k, err
@@ -197,6 +201,32 @@ func TestRegistrant(t *testing.T) {
 	}
 }
 
+// TestAddPasskeyName: a name that fails the rename rules is refused and
+// stores nothing (LANG §5.9, §6); a good one is stored trimmed.
+func TestAddPasskeyName(t *testing.T) {
+	e := newEnv(t)
+	alice := e.user("alice", rbac.StatusActive)
+	e.passkey(alice, 1)
+	before := e.count(`SELECT count(*) FROM audit_log`)
+	for what, name := range badPasskeyNames() {
+		t.Run(what, func(t *testing.T) {
+			if _, err := e.addNamed(alice, credential([]byte{2}, []byte{0xa2}, 0, true), name); !errors.Is(err, ErrInvalidPasskeyName) {
+				t.Fatalf("err = %v, want ErrInvalidPasskeyName", err)
+			}
+			if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, alice); n != 1 {
+				t.Errorf("%d passkeys, want 1", n)
+			}
+			if n := e.count(`SELECT count(*) FROM audit_log`); n != before {
+				t.Errorf("audit grew from %d to %d", before, n)
+			}
+		})
+	}
+	k, err := e.addNamed(alice, credential([]byte{2}, []byte{0xa2}, 0, true), " Passkey ")
+	if err != nil || k.Name != "Passkey" || e.passkeyName(k.ID) != "Passkey" {
+		t.Errorf("added %+v (%v), want the name trimmed", k, err)
+	}
+}
+
 func TestAddPasskey(t *testing.T) {
 	e := newEnv(t)
 	alice := e.user("alice", rbac.StatusActive)
@@ -206,7 +236,7 @@ func TestAddPasskey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k.Name != DefaultPasskeyName || !k.CreatedAt.Equal(t0) || k.ID == 0 {
+	if k.Name != testPasskeyName || !k.CreatedAt.Equal(t0) || k.ID == 0 {
 		t.Errorf("added %+v", k)
 	}
 	var sub string

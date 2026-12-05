@@ -5,7 +5,7 @@ description: Coding conventions and YAGNI guardrails for iam, the passkey-only O
 
 # iam conventions
 
-`prd/prd-iam.md` (v3.3, cite `PRD §5.4`) and `prd/prd-navigation.md` (navigation and phone layouts for v0.2.0, cite `NAV §5.2`) are the source of truth. Every change must trace to a section of one of them; cite it in the commit or PR body. If no section asks for it, don't build it.
+`prd/prd-iam.md` (v3.3, cite `PRD §5.4`), `prd/prd-navigation.md` (navigation and phone layouts for v0.2.0, cite `NAV §5.2`) and `prd/prd-lang.md` (English and Polish UI for v0.3.0, cite `LANG §5.3`) are the source of truth. Every change must trace to a section of one of them; cite it in the commit or PR body. If no section asks for it, don't build it.
 
 ## Repository layout
 
@@ -118,17 +118,24 @@ Nothing else is allowed. In particular there is no UI kit, no CSS framework, no 
 - TypeScript `strict`. A single `web/src/api.ts` wraps `fetch` and handles 401. Same-origin requests pass `CrossOriginProtection` with no extra header.
 - WebAuthn uses `navigator.credentials` directly, plus a small local base64url helper.
 - CSP is self-only: no inline `<script>`/`<style>`, no `eval`, no CDN. Prefer classes over `style={{}}`.
-- Plain CSS with custom properties. Light/dark via `prefers-color-scheme`. English only.
+- Plain CSS with custom properties. Light/dark via `prefers-color-scheme`.
+- Languages (LANG §5): English (default) and Polish, picked once per page load from `navigator.languages` in `web/src/i18n.ts`. No library, no server-side negotiation, no manual switch, `ui_locales` ignored.
+  - Every UI string lives in a catalog next to its code: `const t = messages({ en: {...}, pl: {...} })`. `pl` must match `en`'s keys and types, so a missing translation fails `tsc -b`. Never write literal text in JSX or in `aria-label`, `title`, `alt`, `placeholder` or `data-label`: the build's literal-text check fails on it.
+  - Values are function parameters; markup inside a sentence is a function returning JSX. Never build HTML strings.
+  - `/api/*` errors are codes (`{"error": "last_admin"}`, LANG §5.4); the UI holds their text. A new error needs a new code and its text in both languages.
+  - Dates use the `i18n.ts` formats (page language, browser time zone). Data (usernames, passkey names, client IDs, audit entries) is never translated.
+  - Polish follows LANG §5.7 and Appendix A: gender-neutral (impersonal -no/-to forms, present tense; statuses agree with *konto*), informal imperative, capitalized "Ty"/"Twój", „…” quotes, a non-breaking space (`\u00a0`, or `&nbsp;` in JSX) after one-letter words, "klucz dostępu" for passkey. Write the no-break space as an escape, never as the raw character, so it stays visible.
+  - Claude owns the Polish (LANG §8, §10): write it and review it yourself; the owner doesn't approve messages one by one. Ask the owner, with options, only for a wording choice you can't settle.
 - Phones (NAV §5.6): one breakpoint at 40rem. Admin tables stack rows as labelled blocks: each cell gets a `data-label`, and the table gets explicit ARIA table roles. Text in the card may break anywhere. The `narrow` E2E project checks every page at 320 and 390 px.
 - Signed-in pages live under the `SignedIn` layout route (top bar, `useMe()`). Every other page uses `Page homeLink` unless it is part of an app's sign-in or logout (NAV §5.5).
 - The login route stays under 200 KB gzipped. Admin and passkey routes use `React.lazy`, and the QR encoder lives only in the admin chunk.
 - Target current and previous major versions of Chrome, Edge, Firefox and Safari. Meet WCAG 2.2 AA: labelled controls, logical focus order, errors announced via `aria-live`.
-- Check with `npm run build` (`tsc -b` then `vite build`).
+- Check with `npm run build`: `tsc -b`, the literal-text check (`web/scripts/check-text.mjs`, which also fails on a Polish one-letter word before a plain space), then `vite build`.
 
 ## YAGNI check (run before finishing any change)
 
 1. Which PRD section requires this? If none, remove it.
 2. New dependency, env var, setting, endpoint, table, column, claim or scope? Each needs a citation.
 3. Interface, plugin point or generic layer with fewer than two implementations? Remove it.
-4. Does it prepare for a non-goal? Examples: rate limiting, refresh tokens, revocation, federation, tenants, Postgres, consent, client secrets, step-up beyond `prompt=login`/`max_age`, bulk import, localization, a metrics endpoint, OpenAPI. Remove it.
+4. Does it prepare for a non-goal? Examples: rate limiting, refresh tokens, revocation, federation, tenants, Postgres, consent, client secrets, step-up beyond `prompt=login`/`max_age`, bulk import, languages beyond English and Polish (LANG §3), a metrics endpoint, OpenAPI. Remove it.
 5. Could a setting be a constant, or code be deleted rather than configured? Do that.

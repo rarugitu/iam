@@ -62,5 +62,5 @@ func New(issuer string, s *store.Store, log *audit.Log, ceremonies *authn.Ceremo
 // never leaks internals).
 func (a *API) internalError(w http.ResponseWriter, r *http.Request, err error) {
 	a.logger.Error("api", "method", r.Method, "path", r.URL.Path, "err", err)
-	writeError(w, http.StatusInternalServerError, "Something went wrong. Please try again.")
+	writeError(w, http.StatusInternalServerError, codeInternal)
 }

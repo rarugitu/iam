@@ -138,8 +138,8 @@ test("an add refused because the session ended drops the passkey", async ({ page
 // user out, so none of these signal. The answers are faked; the page
 // can't tell.
 for (const [what, answer] of [
-  ["409", { status: 409, body: { error: "This passkey is already registered." } }],
-  ["500", { status: 500, body: { error: "Something went wrong. Please try again." } }],
+  ["409", { status: 409, body: { error: "passkey_exists" } }],
+  ["500", { status: 500, body: { error: "internal" } }],
   ["network error", undefined],
 ] as const) {
   test(`a ${what} from finish doesn't drop the passkey`, async ({ page, context }) => {

@@ -21,8 +21,8 @@ func TestRemoveLastTwoPasskeysAtOnce(t *testing.T) {
 		admin bool
 		msg   string
 	}{
-		{"admin", true, msgOnlyPasskey},
-		{"self", false, msgLastPasskey},
+		{"admin", true, codeOnlyPasskey},
+		{"self", false, codeLastPasskey},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newTestEnv(t)

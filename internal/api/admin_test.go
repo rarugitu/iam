@@ -91,7 +91,7 @@ func TestAdminGuard(t *testing.T) {
 	if got := list(e.browser()); got != http.StatusUnauthorized {
 		t.Errorf("no session: %d, want 401", got)
 	}
-	if w := userB.admin(e.api.ListUsers, "GET", "/api/admin/users", nil); w.Code != http.StatusForbidden || errorMessage(t, w) != msgNotAdmin {
+	if w := userB.admin(e.api.ListUsers, "GET", "/api/admin/users", nil); w.Code != http.StatusForbidden || errorMessage(t, w) != codeNotAdmin {
 		t.Errorf("signed-in non-admin: %d %s, want 403", w.Code, w.Body)
 	}
 	// An admin role on another client is not admin on iam.
@@ -174,11 +174,11 @@ func TestAdminCreateUser(t *testing.T) {
 		status int
 		msg    string
 	}{
-		{"taken", map[string]string{"username": "dave"}, http.StatusConflict, msgUsernameTaken},
-		{"uppercase", map[string]string{"username": "Eve"}, http.StatusBadRequest, msgInvalidUsername},
-		{"empty", map[string]string{"username": ""}, http.StatusBadRequest, msgInvalidUsername},
-		{"too long", map[string]string{"username": strings.Repeat("a", 65)}, http.StatusBadRequest, msgInvalidUsername},
-		{"unknown field", map[string]string{"username": "eve", "status": "active"}, http.StatusBadRequest, "invalid request body"},
+		{"taken", map[string]string{"username": "dave"}, http.StatusConflict, codeUsernameTaken},
+		{"uppercase", map[string]string{"username": "Eve"}, http.StatusBadRequest, codeInvalidUsername},
+		{"empty", map[string]string{"username": ""}, http.StatusBadRequest, codeInvalidUsername},
+		{"too long", map[string]string{"username": strings.Repeat("a", 65)}, http.StatusBadRequest, codeInvalidUsername},
+		{"unknown field", map[string]string{"username": "eve", "status": "active"}, http.StatusBadRequest, codeInvalidBody},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := b.admin(e.api.CreateUser, "POST", "/api/admin/users", tc.body)
@@ -222,7 +222,7 @@ func TestAdminListAndGetUser(t *testing.T) {
 		t.Fatalf("get = %+v", resp)
 	}
 	p := resp.Passkeys[0]
-	if p.ID != e.passkeyID(k.ID) || p.Name != authn.DefaultPasskeyName || p.CreatedAt == 0 {
+	if p.ID != e.passkeyID(k.ID) || p.Name != testPasskeyName || p.CreatedAt == 0 {
 		t.Errorf("passkey = %+v", p)
 	}
 	// Credential IDs stay private (see authn.Passkey).
@@ -280,15 +280,15 @@ func TestAdminUserLifecycle(t *testing.T) {
 	if w := e.browser().login(k); w.Code != http.StatusForbidden {
 		t.Errorf("disabled user login: %d, want 403", w.Code)
 	}
-	want(call(e.api.DisableUser, "POST", nil), http.StatusConflict, msgWrongStatus)
-	want(call(e.api.IssueLink, "POST", nil), http.StatusConflict, msgLinkDisabled)
+	want(call(e.api.DisableUser, "POST", nil), http.StatusConflict, codeWrongStatus)
+	want(call(e.api.IssueLink, "POST", nil), http.StatusConflict, codeLinkDisabled)
 
 	// Re-enable: active again (she has a passkey).
 	want(call(e.api.EnableUser, "POST", nil), http.StatusNoContent, "")
 	if e.status(erin) != rbac.StatusActive {
 		t.Error("not active after re-enable")
 	}
-	want(call(e.api.EnableUser, "POST", nil), http.StatusConflict, msgWrongStatus)
+	want(call(e.api.EnableUser, "POST", nil), http.StatusConflict, codeWrongStatus)
 
 	// Delete: gone, with passkeys and sessions.
 	want(call(e.api.DeleteUser, "DELETE", nil), http.StatusNoContent, "")
@@ -306,7 +306,7 @@ func TestAdminUserLifecycle(t *testing.T) {
 		if name == "description" {
 			body = map[string]string{"description": ""}
 		}
-		if w := call(h, "POST", body); w.Code != http.StatusNotFound || errorMessage(t, w) != msgNotFound {
+		if w := call(h, "POST", body); w.Code != http.StatusNotFound || errorMessage(t, w) != codeNotFound {
 			t.Errorf("%s on a deleted user: %d %s, want 404", name, w.Code, w.Body)
 		}
 	}
@@ -344,7 +344,7 @@ func TestAdminLastAdmin(t *testing.T) {
 	root, _, b := e.enrolledAdmin("root")
 	for name, h := range map[string]AdminHandler{"disable": e.api.DisableUser, "delete": e.api.DeleteUser} {
 		w := b.admin(h, "POST", "/api/admin/users/x", nil, "sub", root)
-		if w.Code != http.StatusConflict || errorMessage(t, w) != msgLastAdmin {
+		if w.Code != http.StatusConflict || errorMessage(t, w) != codeLastAdmin {
 			t.Errorf("%s the last admin: %d %s, want 409", name, w.Code, w.Body)
 		}
 	}
@@ -388,7 +388,7 @@ func TestAdminRemovePasskey(t *testing.T) {
 	// An active user's last passkey stays (PRD §5.1, §5.2): the admin
 	// issues a re-enroll link instead.
 	before := e.count(`SELECT count(*) FROM audit_log`)
-	wantStatus(t, remove(gus, itoa(id)), http.StatusConflict, msgOnlyPasskey)
+	wantStatus(t, remove(gus, itoa(id)), http.StatusConflict, codeOnlyPasskey)
 	if e.count(`SELECT count(*) FROM passkeys WHERE id = ?`, id) != 1 || e.count(`SELECT count(*) FROM audit_log`) != before {
 		t.Fatal("the refused removal changed something")
 	}
@@ -424,7 +424,7 @@ func TestAdminRemovePasskey(t *testing.T) {
 		t.Errorf("remove twice: %d, want 404", w.Code)
 	}
 	// The remaining one is the last again.
-	wantStatus(t, remove(gus, itoa(id2)), http.StatusConflict, msgOnlyPasskey)
+	wantStatus(t, remove(gus, itoa(id2)), http.StatusConflict, codeOnlyPasskey)
 
 	// A disabled user's last passkey can go; re-enabling then makes the
 	// user invited (PRD §5.1 lifecycle).
@@ -506,7 +506,7 @@ func TestAdminRemoveLastAdminPasskey(t *testing.T) {
 	e := newTestEnv(t)
 	root, k, b := e.enrolledAdmin("root")
 	w := b.admin(e.api.RemovePasskey, "DELETE", "/api/admin/users/x/passkeys/y", nil, "sub", root, "id", itoa(e.passkeyID(k.ID)))
-	if w.Code != http.StatusConflict || errorMessage(t, w) != msgOnlyPasskey {
+	if w.Code != http.StatusConflict || errorMessage(t, w) != codeOnlyPasskey {
 		t.Errorf("%d %s, want 409", w.Code, w.Body)
 	}
 	if e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, root) != 1 {

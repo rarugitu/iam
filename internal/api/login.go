@@ -15,13 +15,6 @@ import (
 	"github.com/rarugitu/iam/internal/session"
 )
 
-// Messages the login page shows. An unknown passkey and one that fails
-// verification get the same message.
-const (
-	msgLoginRejected = "This passkey could not be verified. Use a passkey registered with iam."
-	msgNotActive     = "This account is not active. Ask an administrator."
-)
-
 type loginBeginResponse struct {
 	// Options is the argument for navigator.credentials.get
 	// ({"publicKey": {...}}, binary fields base64url, no allowCredentials).
@@ -97,9 +90,9 @@ func (a *API) LoginRequest(w http.ResponseWriter, r *http.Request) {
 // /authorize can resume it (oidc.BrowserCookieName); any other gets the
 // expired-request error page after signing in.
 //
-// Failures: 400 when the ceremony is missing or expired (msgStartAgain) or
+// Failures: 400 when the ceremony is missing or expired (codeStartAgain) or
 // the passkey is unknown, fails verification or is refused
-// (msgLoginRejected), 403 when the passkey verified but its user is
+// (codeLoginRejected), 403 when the passkey verified but its user is
 // disabled or invited. Only failures where the assertion verified against
 // the registered passkey (inactive user, ErrPasskeyRefused) are audited as
 // login.failed; every other failure goes to slog only, with the sub the
@@ -133,19 +126,19 @@ func (a *API) LoginFinish(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, lookupErr)
 		return
 	case errors.Is(err, authn.ErrNoCeremony):
-		writeError(w, http.StatusBadRequest, msgStartAgain)
+		writeError(w, http.StatusBadRequest, codeStartAgain)
 		return
 	case errors.Is(err, authn.ErrCeremonyFailed) && owner == nil:
 		// Unknown passkey (or a response too broken to name one).
 		a.logger.Info("login with unknown passkey rejected", "client_ip", r.RemoteAddr, "err", err)
-		writeError(w, http.StatusBadRequest, msgLoginRejected)
+		writeError(w, http.StatusBadRequest, codeLoginRejected)
 		return
 	case errors.Is(err, authn.ErrCeremonyFailed):
 		// A registered credential ID and its owner's user handle, but
 		// nothing verified: anyone who knows both can send this.
 		a.logger.Info("login with registered passkey rejected", "client_ip", r.RemoteAddr,
 			"claimed_user", owner.Sub, "err", err)
-		writeError(w, http.StatusBadRequest, msgLoginRejected)
+		writeError(w, http.StatusBadRequest, codeLoginRejected)
 		return
 	case errors.Is(err, authn.ErrPasskeyRefused):
 		a.logger.Info("verified passkey refused", "user", owner.Sub, "err", err)
@@ -156,7 +149,7 @@ func (a *API) LoginFinish(w http.ResponseWriter, r *http.Request) {
 			a.internalError(w, r, err)
 			return
 		}
-		writeError(w, http.StatusBadRequest, msgLoginRejected)
+		writeError(w, http.StatusBadRequest, codeLoginRejected)
 		return
 	case err != nil:
 		a.internalError(w, r, err)
@@ -192,13 +185,13 @@ func (a *API) LoginFinish(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, authn.ErrUnknownPasskey):
 		// Removed between the ceremony and now.
 		a.logger.Info("login passkey removed during the ceremony", "user", owner.Sub)
-		writeError(w, http.StatusBadRequest, msgLoginRejected)
+		writeError(w, http.StatusBadRequest, codeLoginRejected)
 		return
 	case err != nil:
 		a.internalError(w, r, err)
 		return
 	case refused:
-		writeError(w, http.StatusForbidden, msgNotActive)
+		writeError(w, http.StatusForbidden, codeNotActive)
 		return
 	}
 	http.SetCookie(w, session.Cookie(id, now))

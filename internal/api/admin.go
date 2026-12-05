@@ -11,25 +11,6 @@ import (
 	"github.com/rarugitu/iam/internal/session"
 )
 
-// Messages for the admin API. Errors the admin can act on get their own
-// text; internals never reach the response.
-const (
-	msgSignIn          = "Please sign in."
-	msgNotAdmin        = "This needs the admin role on iam."
-	msgNotFound        = "Not found. It may have been deleted."
-	msgInvalidUsername = "A username is 1-64 characters: lowercase letters, digits, dot, underscore and hyphen."
-	msgUsernameTaken   = "That username is taken."
-	msgWrongStatus     = "Not possible in the user's current status."
-	msgLastAdmin       = "The last active admin can't be disabled, deleted or lose the admin role."
-	msgLinkDisabled    = "Disabled users can't get a link. Re-enable the user first."
-	msgOnlyPasskey     = "This is the user's only passkey, so it can't be removed. If they lost it, issue a re-enroll link instead; if it may be stolen, disable the user first."
-	msgExists          = "That already exists."
-	msgBuiltIn         = "The built-in client iam and its admin role can't be changed."
-	msgInvalidClientID = "A client_id is 1-64 characters: lowercase letters, digits, dot, underscore and hyphen; not . or .."
-	msgInvalidRoleName = "A role name is 1-64 characters: lowercase letters, digits, dot, underscore and hyphen; not . or .."
-	msgInvalidURI      = "A redirect URI must be an absolute https URI with a lowercase host, or http on 127.0.0.1, [::1] or localhost; no user info, fragment, wildcard or spaces."
-)
-
 // AdminHandler is an /api/admin/* handler. It runs only after Admin has
 // checked the request, and by is the signed-in admin making it, for the
 // audit entries.
@@ -58,7 +39,7 @@ func (a *API) Admin(h AdminHandler) http.HandlerFunc {
 			return
 		}
 		if !admin {
-			writeError(w, http.StatusForbidden, msgNotAdmin)
+			writeError(w, http.StatusForbidden, codeNotAdmin)
 			return
 		}
 		h(w, r, audit.Actor{ID: sub, ClientIP: r.RemoteAddr})
@@ -81,7 +62,7 @@ func (a *API) liveSession(w http.ResponseWriter, r *http.Request) (session.Sessi
 		if _, err := r.Cookie(session.CookieName); err == nil {
 			http.SetCookie(w, session.ClearCookie())
 		}
-		writeError(w, http.StatusUnauthorized, msgSignIn)
+		writeError(w, http.StatusUnauthorized, codeSignIn)
 		return session.Session{}, false
 	}
 	if err != nil {
@@ -97,31 +78,31 @@ func (a *API) adminError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, session.ErrNoSession):
 		// The admin's session ended since the guard checked it.
-		writeError(w, http.StatusUnauthorized, msgSignIn)
+		writeError(w, http.StatusUnauthorized, codeSignIn)
 	case errors.Is(err, rbac.ErrNotFound):
-		writeError(w, http.StatusNotFound, msgNotFound)
+		writeError(w, http.StatusNotFound, codeNotFound)
 	case errors.Is(err, rbac.ErrInvalidUsername):
-		writeError(w, http.StatusBadRequest, msgInvalidUsername)
+		writeError(w, http.StatusBadRequest, codeInvalidUsername)
 	case errors.Is(err, rbac.ErrUsernameTaken):
-		writeError(w, http.StatusConflict, msgUsernameTaken)
+		writeError(w, http.StatusConflict, codeUsernameTaken)
 	case errors.Is(err, rbac.ErrInvalidTransition):
-		writeError(w, http.StatusConflict, msgWrongStatus)
+		writeError(w, http.StatusConflict, codeWrongStatus)
 	case errors.Is(err, rbac.ErrLastAdmin):
-		writeError(w, http.StatusConflict, msgLastAdmin)
+		writeError(w, http.StatusConflict, codeLastAdmin)
 	case errors.Is(err, authn.ErrLastPasskey):
-		writeError(w, http.StatusConflict, msgOnlyPasskey)
+		writeError(w, http.StatusConflict, codeOnlyPasskey)
 	case errors.Is(err, authn.ErrLinkDisabledUser):
-		writeError(w, http.StatusConflict, msgLinkDisabled)
+		writeError(w, http.StatusConflict, codeLinkDisabled)
 	case errors.Is(err, rbac.ErrExists):
-		writeError(w, http.StatusConflict, msgExists)
+		writeError(w, http.StatusConflict, codeExists)
 	case errors.Is(err, rbac.ErrBuiltIn):
-		writeError(w, http.StatusConflict, msgBuiltIn)
+		writeError(w, http.StatusConflict, codeBuiltIn)
 	case errors.Is(err, rbac.ErrInvalidClientID):
-		writeError(w, http.StatusBadRequest, msgInvalidClientID)
+		writeError(w, http.StatusBadRequest, codeInvalidClientID)
 	case errors.Is(err, rbac.ErrInvalidRoleName):
-		writeError(w, http.StatusBadRequest, msgInvalidRoleName)
+		writeError(w, http.StatusBadRequest, codeInvalidRoleName)
 	case errors.Is(err, rbac.ErrInvalidRedirectURI):
-		writeError(w, http.StatusBadRequest, msgInvalidURI)
+		writeError(w, http.StatusBadRequest, codeInvalidURI)
 	default:
 		a.internalError(w, r, err)
 	}
