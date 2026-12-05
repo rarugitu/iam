@@ -572,8 +572,11 @@ dialog.confirm::backdrop {
     border: 0;
   }
 
+  /* The label floats into the cell's left padding, and the cell contains
+     its float (flow-root), so a label that wraps to two lines makes its
+     cell taller instead of running into the next line (LANG §5.8). */
   .list [data-label] {
-    position: relative;
+    display: flow-root;
     padding-left: 7.25rem;
     overflow-wrap: anywhere;
   }
@@ -581,9 +584,9 @@ dialog.confirm::backdrop {
   .list [data-label]::before {
     content: attr(data-label);
     content: attr(data-label) / "";
-    position: absolute;
-    left: 0;
+    float: left;
     width: 6.5rem;
+    margin-left: -7.25rem;
     color: var(--muted);
     font-weight: 600;
   }

@@ -189,6 +189,55 @@ test.describe("sign out (NAV §5.4)", () => {
     const ended = entries.filter((e) => e.seq > before && e.action === "session.ended" && e.target === sub);
     expect(ended).toEqual([expect.objectContaining({ actor: sub, target: sub, details: "reason=logout count=1" })]);
   });
+
+  // A request the page still has in flight comes back 401 once the sign-out
+  // has ended the session. That 401 must not send the browser to /login:
+  // it goes to /signed-out (NAV §5.4), whichever answer arrives first.
+  // Without the fix both orders end on /login in Chromium; Firefox and
+  // WebKit keep the delayed /signed-out load in the first one, so there
+  // only the second fails.
+  test("Sign out reaches /signed-out when a page request gets its 401 after the logout answer", async ({ page, admin }) => {
+    expect(admin).toBeDefined();
+    await signIn(page);
+    const list = await hold(page, "GET", /^\/api\/passkeys$/);
+    await page.reload();
+    await list.arrived;
+    // Keep the way to /signed-out open, so the 401 lands meanwhile.
+    await page.route(
+      (url) => url.pathname === "/signed-out",
+      async (route) => {
+        await new Promise((r) => setTimeout(r, 500));
+        await route.continue().catch(() => {});
+      },
+    );
+    const answered = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/logout");
+    await page.getByRole("banner").getByRole("button", { name: "Sign out" }).click();
+    await answered;
+    list.release();
+    await expect(page.getByRole("heading", { name: "Signed out", level: 1 })).toBeVisible();
+    await expect(page).toHaveURL("/signed-out");
+  });
+
+  test("Sign out reaches /signed-out when a page request gets its 401 before the logout answer", async ({ page, admin }) => {
+    expect(admin).toBeDefined();
+    await signIn(page);
+    const list = await hold(page, "GET", /^\/api\/passkeys$/);
+    await page.reload();
+    await list.arrived;
+    // The server ends the session; the page hears of it first through the
+    // held request's 401, and only a second later through the answer.
+    await page.route("**/api/logout", async (route) => {
+      const res = await route.fetch();
+      const refused = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/passkeys" && r.status() === 401);
+      list.release();
+      await refused;
+      await new Promise((r) => setTimeout(r, 1000));
+      await route.fulfill({ response: res }).catch(() => {});
+    });
+    await page.getByRole("banner").getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByRole("heading", { name: "Signed out", level: 1 })).toBeVisible();
+    await expect(page).toHaveURL("/signed-out");
+  });
 });
 
 test.describe("session end (NAV §5.9)", () => {

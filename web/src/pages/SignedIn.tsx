@@ -7,7 +7,7 @@
 // lazily with those pages, so the login route stays small (PRD §7).
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useOutletContext } from "react-router";
-import { get, post } from "../api";
+import { get, logout } from "../api";
 import { messages } from "../i18n";
 import { mePath, type Me } from "../me";
 import { BusyButton } from "./BusyButton";
@@ -31,8 +31,6 @@ const t = messages({
   },
 });
 
-type LogoutResponse = { redirect: string };
-
 export function SignedIn() {
   const [me, setMe] = useState<Me>();
   const [signingOut, setSigningOut] = useState(false);
@@ -54,8 +52,7 @@ export function SignedIn() {
     setSigningOut(true);
     setError("");
     try {
-      const res = await post<LogoutResponse>("/api/logout", {});
-      window.location.assign(res.redirect);
+      window.location.assign(await logout({}));
       // stay busy while the browser leaves
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

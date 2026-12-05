@@ -5,7 +5,7 @@
 // "Sign out" ends the iam session and follows the redirect it returns.
 import { useState } from "react";
 import { useSearchParams } from "react-router";
-import { post } from "../api";
+import { logout } from "../api";
 import { messages } from "../i18n";
 import { BusyButton } from "./BusyButton";
 import { Page } from "./Page";
@@ -25,8 +25,6 @@ const t = messages({
   },
 });
 
-type LogoutResponse = { redirect: string };
-
 export function SignOut() {
   const [params] = useSearchParams();
   const [busy, setBusy] = useState(false);
@@ -36,12 +34,12 @@ export function SignOut() {
     setBusy(true);
     setError("");
     try {
-      const res = await post<LogoutResponse>("/api/logout", {
+      const to = await logout({
         client_id: params.get("client_id") ?? "",
         post_logout_redirect_uri: params.get("post_logout_redirect_uri") ?? "",
         state: params.get("state") ?? "",
       });
-      window.location.assign(res.redirect);
+      window.location.assign(to);
       // stay busy while the browser leaves
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
