@@ -8,6 +8,7 @@ import { Link as RouterLink, useSearchParams } from "react-router";
 import { get } from "../../api";
 import { Page } from "../Page";
 import { AdminNav } from "./AdminNav";
+import { longDateTime } from "../../i18n";
 import { apiAuditPath, auditPath, errorText } from "./admin";
 
 type Entry = {
@@ -33,10 +34,6 @@ type Verification = {
   reason?: string;
   rekeyed?: number;
 };
-
-// Entries need the second and the zone (the slog copy is in UTC); the
-// shared admin format stops at the minute.
-const entryTime = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "long" });
 
 const actorLabel: Record<string, string> = { cli: "CLI", system: "system" };
 
@@ -146,7 +143,7 @@ export function Audit() {
                   {e.seq}
                 </th>
                 <td role="cell" data-label="Time">
-                  <time dateTime={new Date(e.time * 1000).toISOString()}>{entryTime.format(e.time * 1000)}</time>
+                  <time dateTime={new Date(e.time * 1000).toISOString()}>{longDateTime.format(e.time * 1000)}</time>
                 </td>
                 <td role="cell" data-label="Actor">
                   <Name name={e.actor_name ?? actorLabel[e.actor]} raw={e.actor} />

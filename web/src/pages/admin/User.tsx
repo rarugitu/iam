@@ -18,7 +18,6 @@ import {
   apiUserPath,
   builtInClient,
   clientPath,
-  date,
   errorText,
   statusLabel,
   usersPath,
@@ -28,6 +27,7 @@ import {
   type Passkey,
   type User,
 } from "./admin";
+import { date } from "../../i18n";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { LinkPanel } from "./LinkPanel";
 

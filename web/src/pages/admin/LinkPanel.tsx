@@ -2,7 +2,8 @@
 // copyable URL and its QR code. The server returns the link only once, so
 // it is shown until the admin leaves the page or changes the user.
 import { useState } from "react";
-import { dateTime, type Link } from "./admin";
+import { dateTime } from "../../i18n";
+import type { Link } from "./admin";
 import { Qr } from "./Qr";
 
 type Props = { username: string; link: Link };

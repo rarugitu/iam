@@ -68,5 +68,3 @@ export const statusLabel: Record<Status, string> = {
   disabled: "Disabled",
 };
 
-export const dateTime = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
-export const date = new Intl.DateTimeFormat("en", { dateStyle: "medium" });

@@ -22,14 +22,12 @@ import { BusyButton } from "./BusyButton";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Page } from "./Page";
 import { useMe } from "./SignedIn";
+import { date, dateTime } from "../i18n";
 
 type Passkey = { id: number; name: string; created_at: number };
 type ListResponse = { username: string; passkeys: Passkey[] };
 type BeginResponse = { options: CreationOptionsJSON };
 
-const dateFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
-// The admin pages' date-time format (NAV §5.9).
-const dateTimeFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
 
 export function MyPasskeys() {
   const me = useMe();
@@ -181,7 +179,7 @@ export function MyPasskeys() {
                 <>
                   <p className="passkey-name">{k.name}</p>
                   <p className="muted">
-                    Added <time dateTime={added.toISOString()}>{dateFormat.format(added)}</time>
+                    Added <time dateTime={added.toISOString()}>{date.format(added)}</time>
                   </p>
                   <div className="actions">
                     <BusyButton
@@ -247,7 +245,7 @@ function SessionEnd({ endsAt }: { endsAt: number }) {
   const end = new Date(endsAt * 1000);
   return (
     <p className="muted session-end">
-      Signed in until <time dateTime={end.toISOString()}>{dateTimeFormat.format(end)}</time>. 8 hours without activity
+      Signed in until <time dateTime={end.toISOString()}>{dateTime.format(end)}</time>. 8 hours without activity
       signs you out sooner.
     </p>
   );
