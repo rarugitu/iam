@@ -33,6 +33,10 @@ export default defineConfig({
   use: {
     baseURL: issuer,
     ignoreHTTPSErrors: true,
+    // The page language follows the browser's (LANG §5.1): English specs
+    // select by English text, so every project pins it. Polish specs
+    // switch with test.use({ locale: "pl-PL" }).
+    locale: "en-US",
     trace: "retain-on-failure",
   },
   projects: [

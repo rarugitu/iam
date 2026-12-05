@@ -120,7 +120,7 @@ func TestListAuditBadBefore(t *testing.T) {
 	_, _, b := e.enrolledAdmin("root")
 	for _, before := range []string{"0", "-1", "x", "1.5", "99999999999999999999"} {
 		w := b.admin(e.api.ListAudit, http.MethodGet, "/api/admin/audit?before="+before, nil)
-		if w.Code != http.StatusBadRequest || decode[errorBody](t, w).Error != msgInvalidBefore {
+		if w.Code != http.StatusBadRequest || decode[errorBody](t, w).Error != codeInvalidBefore {
 			t.Errorf("before=%s: %d %s", before, w.Code, w.Body)
 		}
 	}

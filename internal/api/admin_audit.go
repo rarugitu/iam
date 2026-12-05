@@ -16,8 +16,6 @@ import (
 // auditPageSize is how many entries one page holds.
 const auditPageSize = 50
 
-const msgInvalidBefore = "before must be a positive entry number."
-
 type auditEntryJSON struct {
 	Seq        int64  `json:"seq"`
 	Time       int64  `json:"time"` // unix seconds
@@ -39,7 +37,7 @@ func (a *API) ListAudit(w http.ResponseWriter, r *http.Request, _ audit.Actor) {
 	if v := r.URL.Query().Get("before"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n < 1 {
-			writeError(w, http.StatusBadRequest, msgInvalidBefore)
+			writeError(w, http.StatusBadRequest, codeInvalidBefore)
 			return
 		}
 		before = n

@@ -1,6 +1,8 @@
 // The one fetch wrapper for iam's private JSON API (PRD §5.7). Requests are
 // same-origin, so http.CrossOriginProtection lets them through without a
 // token; the session cookie travels automatically.
+import { codeText, somethingWentWrong } from "./errors";
+import { messages } from "./i18n";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -12,11 +14,21 @@ export class ApiError extends Error {
   }
 }
 
-const fallbackMessage = "Something went wrong. Please try again.";
+const t = messages({
+  en: {
+    unreachable: "iam could not be reached. Check your connection and try again.",
+    sessionEnded: "Your session has ended. Please sign in again.",
+  },
+  pl: {
+    unreachable: "Nie udało się połączyć z\u00a0iam. Sprawdź połączenie i\u00a0spróbuj ponownie.",
+    sessionEnded: "Sesja się zakończyła. Zaloguj się ponownie.",
+  },
+});
 
 // request sends a same-origin request, with body as JSON when given, and
 // returns the decoded JSON response, or undefined for 204. Errors carry
-// the server's {"error": "..."} message, which is written for users. A 401
+// the text for the server's {"error": "<code>"} in the page's language
+// (LANG §5.4). A 401
 // means the session ended: the browser goes to the login page.
 export function request<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
   return send<T>(method, path, body, true);
@@ -51,13 +63,13 @@ async function send<T>(
       credentials: "same-origin",
     });
   } catch {
-    throw new ApiError(0, "iam could not be reached. Check your connection and try again.");
+    throw new ApiError(0, t.unreachable);
   }
   if (res.status === 401) {
     if (signInOn401) {
       window.location.assign("/login");
     }
-    throw new ApiError(401, "Your session has ended. Please sign in again.");
+    throw new ApiError(401, t.sessionEnded);
   }
   if (!res.ok) {
     throw new ApiError(res.status, await errorMessage(res));
@@ -88,10 +100,10 @@ async function errorMessage(res: Response): Promise<string> {
   try {
     const data: unknown = await res.json();
     if (typeof data === "object" && data !== null && "error" in data && typeof data.error === "string") {
-      return data.error;
+      return codeText(data.error);
     }
   } catch {
     // not JSON
   }
-  return fallbackMessage;
+  return somethingWentWrong;
 }

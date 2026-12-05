@@ -14,15 +14,6 @@ import (
 	"github.com/rarugitu/iam/internal/session"
 )
 
-// Messages the enrollment page shows. Every link problem gets one message,
-// so the page can't be used to tell an expired link from an unknown one.
-const (
-	msgInvalidLink   = "This link is invalid or has expired. Ask an administrator for a new one."
-	msgStartAgain    = "The passkey request expired. Please try again."
-	msgRejected      = "The passkey could not be registered. Please try again."
-	msgPasskeyExists = "This passkey is already registered."
-)
-
 // enrollBeginRequest carries the link token. The page reads it from the
 // URL fragment (/enroll#<token>) and sends it in the body, so it never
 // appears in a URL that reaches the server or a proxy log (PRD §5.2).
@@ -59,7 +50,7 @@ func (a *API) EnrollBegin(w http.ResponseWriter, r *http.Request) {
 	}
 	l, err := a.lookupLink(r.Context(), req.Token)
 	if errors.Is(err, authn.ErrInvalidLink) {
-		writeError(w, http.StatusNotFound, msgInvalidLink)
+		writeError(w, http.StatusNotFound, codeInvalidLink)
 		return
 	}
 	if err != nil {
@@ -96,7 +87,7 @@ func (a *API) EnrollFinish(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	l, err := a.lookupLink(ctx, req.Token)
 	if errors.Is(err, authn.ErrInvalidLink) {
-		a.refuseUnlessStored(w, r, req.Credential, http.StatusNotFound, msgInvalidLink)
+		a.refuseUnlessStored(w, r, req.Credential, http.StatusNotFound, codeInvalidLink)
 		return
 	}
 	if err != nil {
@@ -108,13 +99,13 @@ func (a *API) EnrollFinish(w http.ResponseWriter, r *http.Request) {
 	cred, err := a.ceremonies.FinishRegistration(w, r, &authn.User{Sub: l.UserSub, Username: l.Username}, req.Credential)
 	switch {
 	case errors.Is(err, authn.ErrNoCeremony):
-		a.refuseUnlessStored(w, r, req.Credential, http.StatusBadRequest, msgStartAgain)
+		a.refuseUnlessStored(w, r, req.Credential, http.StatusBadRequest, codeStartAgain)
 		return
 	case errors.Is(err, authn.ErrCeremonyFailed):
 		// Not audited: whoever holds the link isn't authenticated yet
 		// (PRD §5.8 audits failures with registered passkeys only).
 		a.logger.Info("enrollment passkey rejected", "user", l.UserSub, "err", err)
-		writeError(w, http.StatusBadRequest, msgRejected)
+		writeError(w, http.StatusBadRequest, codeRegistrationRejected)
 		return
 	case err != nil:
 		a.internalError(w, r, err)
@@ -139,10 +130,10 @@ func (a *API) EnrollFinish(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case errors.Is(err, authn.ErrInvalidLink):
-		writeError(w, http.StatusNotFound, msgInvalidLink)
+		writeError(w, http.StatusNotFound, codeInvalidLink)
 		return
 	case errors.Is(err, authn.ErrPasskeyRegistered):
-		writeError(w, http.StatusConflict, msgPasskeyExists)
+		writeError(w, http.StatusConflict, codePasskeyExists)
 		return
 	case err != nil:
 		a.internalError(w, r, err)
@@ -153,12 +144,12 @@ func (a *API) EnrollFinish(w http.ResponseWriter, r *http.Request) {
 }
 
 // refuseUnlessStored answers a finish request whose ceremony or link is
-// used up with status and msg, unless the passkey it carries is already
+// used up with status and code, unless the passkey it carries is already
 // stored: then 409, as for any registered passkey. That is the same request
 // sent twice after the first was stored (a lost response the browser or a
 // proxy resends), and the page tells the device to drop a passkey refused
 // with 400 or 404 (PRD §5.2), which would lock its user out.
-func (a *API) refuseUnlessStored(w http.ResponseWriter, r *http.Request, credential json.RawMessage, status int, msg string) {
+func (a *API) refuseUnlessStored(w http.ResponseWriter, r *http.Request, credential json.RawMessage, status int, code string) {
 	var stored bool
 	err := a.store.Read(r.Context(), func(tx *sql.Tx) error {
 		var err error
@@ -169,9 +160,9 @@ func (a *API) refuseUnlessStored(w http.ResponseWriter, r *http.Request, credent
 	case err != nil:
 		a.internalError(w, r, err)
 	case stored:
-		writeError(w, http.StatusConflict, msgPasskeyExists)
+		writeError(w, http.StatusConflict, codePasskeyExists)
 	default:
-		writeError(w, status, msg)
+		writeError(w, status, code)
 	}
 }
 
