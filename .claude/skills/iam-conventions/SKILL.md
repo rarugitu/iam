@@ -129,7 +129,7 @@ Nothing else is allowed. In particular there is no UI kit, no CSS framework, no 
 - Signed-in pages live under the `SignedIn` layout route (top bar, `useMe()`). Every other page uses `Page homeLink` unless it is part of an app's sign-in or logout (NAV §5.5).
 - The login route stays under 200 KB gzipped. Admin and passkey routes use `React.lazy`, and the QR encoder lives only in the admin chunk.
 - Target current and previous major versions of Chrome, Edge, Firefox and Safari. Meet WCAG 2.2 AA: labelled controls, logical focus order, errors announced via `aria-live`.
-- Check with `npm run build` (`tsc -b` then `vite build`).
+- Check with `npm run build`: `tsc -b`, the literal-text check (`web/scripts/check-text.mjs`), then `vite build`.
 
 ## YAGNI check (run before finishing any change)
 

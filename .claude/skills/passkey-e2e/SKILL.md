@@ -105,7 +105,7 @@ Patterns:
 
 ## Browsers
 
-PRD §9 targets Chrome, Edge, Firefox and Safari. CI runs the `chromium`, `firefox` and `webkit` projects. Add `msedge` (channel) where Edge is installed. The `narrow` project (Chromium, no device emulation) runs the phone-width checks at 320 and 390 px (NAV §5.6, §8), in English and Polish. Every project pins `locale: "en-US"` (so is the conformance driver), so specs that select by English text work on any machine; Polish specs switch with `test.use({ locale: "pl-PL" })`.
+PRD §9 targets Chrome, Edge, Firefox and Safari. CI runs the `chromium`, `firefox` and `webkit` projects. Add `msedge` (channel) where Edge is installed. The `narrow` project (Chromium, no device emulation) runs the phone-width checks at 320 and 390 px (NAV §5.6, §8), in English and Polish. Every project pins `locale: "en-US"` (so is the conformance driver), so specs that select by English text work on any machine; Polish specs switch with `test.use({ locale: "pl-PL" })`. Contexts a test opens inherit its locale. `signIn`, `appSignIn`, `newUser` and `addPasskey` follow the page language through `e2e/words.ts`, the English and Polish text the specs select by; specs write expected text out rather than import the UI catalogs, so a changed translation fails.
 
 ## Running
 

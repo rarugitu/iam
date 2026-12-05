@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build"
+    "build": "tsc -b && node scripts/check-text.mjs && vite build"
   },
   "dependencies": {
     "lean-qr": "2.7.4",

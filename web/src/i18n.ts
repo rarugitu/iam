@@ -31,8 +31,10 @@ function pickLanguage(preferred: readonly string[]): Language {
   return "en";
 }
 
+// preferredLanguages is the browser's list, or [navigator.language] where
+// the list is missing (LANG §5.1). An empty list means English.
 function preferredLanguages(): readonly string[] {
-  if (navigator.languages?.length) return navigator.languages;
+  if (navigator.languages) return navigator.languages;
   return navigator.language ? [navigator.language] : [];
 }
 

@@ -2,12 +2,12 @@
 // (PRD §5.1, §5.7). Runs only in the solo project, against an iam whose
 // one admin this test enrolls (e2e/iam.ts): on the main instance every
 // worker has its own admin, so none is ever the last.
-import { expect, test, uniqueName } from "./fixtures";
+import { expect, freshContext, test, uniqueName } from "./fixtures";
 import { cliWith, enrollLink, soloEnv, soloIssuer } from "./iam";
 
 const refused = "The last active admin can't be disabled, deleted or lose the admin role.";
 
-test("@solo the last active admin can't be disabled, deleted or lose the admin role", async ({ page }) => {
+test("@solo the last active admin can't be disabled, deleted or lose the admin role", async ({ page, browser }) => {
   const username = uniqueName("solo");
   await page.goto(enrollLink(cliWith(soloEnv, "admin", "create", username), soloIssuer));
   await page.getByRole("button", { name: "Create a passkey" }).click();
@@ -37,4 +37,22 @@ test("@solo the last active admin can't be disabled, deleted or lose the admin r
   await expect(page.locator(".facts dd").first()).toHaveText("Active");
   await expect(page.getByRole("button", { name: "Revoke admin on iam" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Disable user" })).toBeVisible();
+
+  // The same refusal in a Polish browser with this session (LANG §8).
+  const polish = await freshContext(browser, {
+    baseURL: soloIssuer,
+    locale: "pl-PL",
+    storageState: await page.context().storageState(),
+  });
+  try {
+    const p = await polish.newPage();
+    await p.goto(new URL(page.url()).pathname);
+    await expect(p.getByRole("heading", { name: username, level: 1 })).toBeVisible();
+    await p.getByRole("button", { name: "Wyłącz użytkownika" }).click();
+    await expect(p.getByRole("alert")).toHaveText(
+      "Ostatniego aktywnego administratora nie można wyłączyć, usunąć ani odebrać mu roli admin.",
+    );
+  } finally {
+    await polish.close();
+  }
 });
