@@ -18,7 +18,30 @@ const fallbackMessage = "Something went wrong. Please try again.";
 // returns the decoded JSON response, or undefined for 204. Errors carry
 // the server's {"error": "..."} message, which is written for users. A 401
 // means the session ended: the browser goes to the login page.
-export async function request<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
+export function request<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
+  return send<T>(method, path, body, true);
+}
+
+// getIfSignedIn is get for pages that work signed in or not (NAV §5.1): a
+// 401 only means there is no session, so it gives undefined and stays on
+// the page.
+export async function getIfSignedIn<T>(path: string): Promise<T | undefined> {
+  try {
+    return await send<T>("GET", path, undefined, false);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) {
+      return undefined;
+    }
+    throw err;
+  }
+}
+
+async function send<T>(
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  path: string,
+  body: unknown,
+  signInOn401: boolean,
+): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, {
@@ -31,7 +54,9 @@ export async function request<T>(method: "GET" | "POST" | "PUT" | "DELETE", path
     throw new ApiError(0, "iam could not be reached. Check your connection and try again.");
   }
   if (res.status === 401) {
-    window.location.assign("/login");
+    if (signInOn401) {
+      window.location.assign("/login");
+    }
     throw new ApiError(401, "Your session has ended. Please sign in again.");
   }
   if (!res.ok) {

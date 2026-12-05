@@ -78,6 +78,14 @@ No test-only endpoints, flags or env vars in the binary (§9). Bootstrap only th
 | Logout §5.3 | matching `id_token_hint` + exact `post_logout_redirect_uri` → redirect with `state`; no hint → confirmation page; bad URI → signed-out page; session gone |
 | CSRF §6 | a `fetch` POST to `/api/*` from the fake RP origin is rejected |
 | CSP §6 | no `securitypolicyviolation` or CSP console error in any flow (including the QR page) |
+| Home NAV §5.1 | `/` → `/passkeys` signed in, `/login` signed out; direct `/login` with a session → `/passkeys`; direct sign-in lands on `/passkeys`; `/login?request=` still asks for a passkey |
+| Top bar NAV §5.2/§5.7 | bar only on `/passkeys` and `/admin/*`; Admin only for admins; username; `aria-current`; focus on the `<h1>` after each in-app navigation |
+| Sign out NAV §5.4 | bar Sign out → `/signed-out`, the session is gone, the logout is audited |
+| Home link NAV §5.5 | "Home" on every enrollment state, `/error` and 404, right destination signed in and out; none on `/login?request=`, the second-passkey prompt, `/sign-out`, direct `/login`; `/signed-out` has only "Sign in again" |
+| Phones NAV §5.6 | `narrow` project: no sideways scroll at 320/390 px, targets ≥ 24 px (bar ≥ 44 px), bar items in the viewport, admin tables stacked, dialogs fit |
+| Revoked admin NAV §6 | with an admin page open and no reload, after the role is revoked the next write and read are refused and nothing changes |
+| Colour schemes NAV §5.8 | `emulateMedia({ colorScheme })` light → dark → light recolours page, card, bar and buttons without a reload; the QR stays dark on white |
+| Session end NAV §5.9 | My passkeys shows `session_ends_at`; admin pages don't |
 
 Time-based rules (link expiry, idle and absolute timeouts) belong in Go tests with an injected clock, not E2E.
 
@@ -95,7 +103,7 @@ Patterns:
 
 ## Browsers
 
-PRD §9 targets Chrome, Edge, Firefox and Safari. CI runs the `chromium`, `firefox` and `webkit` projects. Add `msedge` (channel) where Edge is installed.
+PRD §9 targets Chrome, Edge, Firefox and Safari. CI runs the `chromium`, `firefox` and `webkit` projects. Add `msedge` (channel) where Edge is installed. The `narrow` project (Chromium, no device emulation) runs the phone-width checks at 320 and 390 px (NAV §5.6, §8).
 
 ## Running
 

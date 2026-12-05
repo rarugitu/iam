@@ -1,5 +1,5 @@
 // Enrollment and re-enrollment links (PRD §5.1, §5.2).
-import { expect, freshContext, replay, session, test, uniqueName } from "./fixtures";
+import { expect, freshContext, replay, session, signIn, test, uniqueName } from "./fixtures";
 import { createUser, reenroll } from "./iam";
 import type { Page } from "@playwright/test";
 
@@ -73,10 +73,9 @@ test("re-enrolling replaces the old passkeys and ends the old sessions", async (
     await newPage.getByRole("button", { name: "Create a passkey" }).click();
     await expect(newPage.getByRole("heading", { name: "Passkey registered" })).toBeVisible();
 
-    // The new passkey signs in.
-    await newPage.goto("/login");
-    await newPage.getByRole("button", { name: "Sign in with a passkey" }).click();
-    await expect(newPage.getByRole("heading", { name: "Signed in" })).toBeVisible();
+    // The new passkey signs in (enrolling signed this browser in, so it
+    // signs out first; NAV §5.1 sends a signed-in user home).
+    await signIn(newPage);
   } finally {
     await device.close();
   }

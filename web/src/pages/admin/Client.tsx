@@ -83,7 +83,7 @@ function ClientDetails({ id }: { id: string }) {
   if (client === undefined || client === null) {
     return (
       <Page title={client === null ? "Client not found" : "Client"} error={error} wide>
-        <p>
+        <p className="back">
           <RouterLink to={clientsPath}>All clients</RouterLink>
         </p>
         {client === null ? (
@@ -169,7 +169,7 @@ function ClientDetails({ id }: { id: string }) {
 
   return (
     <Page title={client.client_id} error={error} wide>
-      <p>
+      <p className="back">
         <RouterLink to={clientsPath}>All clients</RouterLink>
       </p>
       {builtIn && (

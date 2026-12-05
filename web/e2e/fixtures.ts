@@ -183,11 +183,19 @@ export const test = base.extend<{ admin: Credential; csp: Violation[] }>({
   },
 });
 
-// signIn runs a usernameless passkey login on iam's own login page.
+// signIn runs a usernameless passkey login on iam's own login page and
+// lands on My passkeys (NAV §5.1). A browser that is still signed in is
+// signed out first, as signing in again used to do: the login page now
+// sends a signed-in user home without asking (an app's prompt=login is the
+// way to sign in again over a live session).
 export async function signIn(page: Page) {
+  if (await session(page.context())) {
+    expect((await page.request.post("/api/logout", { data: {} })).status()).toBe(200);
+  }
   await page.goto("/login");
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
-  await expect(page.getByRole("heading", { name: "Signed in" })).toBeVisible();
+  await expect(page).toHaveURL("/passkeys");
+  await expect(page.getByRole("heading", { name: "My passkeys", level: 1 })).toBeVisible();
 }
 
 // hold stops the page's next `method` request to an iam path matching
@@ -387,4 +395,25 @@ export async function codeFlow(
   expect(params.get("state")).toBe(extra.state ?? "st-e2e");
   expect(params.get("iss")).toBe(issuer);
   return exchange(page.request, client, params.get("code")!, verifier);
+}
+
+// newUser creates a user through the admin API with page's admin session,
+// optionally as an admin, and enrolls them in a fresh browser, which ends
+// signed in.
+export async function newUser(
+  page: Page,
+  browser: Browser,
+  { admin = false, username = uniqueName(admin ? "nav-admin" : "nav-user") } = {},
+) {
+  const res = await page.request.post("/api/admin/users", { data: { username } });
+  expect(res.status()).toBe(201);
+  const { user, link } = (await res.json()) as { user: { sub: string }; link: { url: string } };
+  if (admin) await grant(page.request, user.sub, "iam", "admin");
+  const context = await freshContext(browser);
+  const userPage = await context.newPage();
+  const url = new URL(link.url);
+  await userPage.goto(url.pathname + url.hash);
+  await userPage.getByRole("button", { name: "Create a passkey" }).click();
+  await expect(userPage.getByRole("heading", { name: "Passkey registered" })).toBeVisible();
+  return { sub: user.sub, username, context, page: userPage };
 }

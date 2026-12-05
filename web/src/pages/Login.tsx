@@ -10,10 +10,15 @@
 // loopback redirect URI always comes here, even with a session, and the
 // page names its client_id and redirect host: iam can't tell which
 // program on this device listens there (PRD §5.4).
+// Opened directly (no request), the page is for signing in to iam itself:
+// a signed-in user goes home to My passkeys without a ceremony, and so
+// does a successful sign-in (NAV §5.1). An app's request never skips the
+// prompt because of a session.
 import { useCallback, useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { get, post } from "../api";
 import { useCeremony } from "../ceremony";
+import { currentUser } from "../me";
 import { getPasskey, passkeyError, type RequestOptionsJSON } from "../webauthn";
 import { BusyButton } from "./BusyButton";
 import { Page } from "./Page";
@@ -27,8 +32,8 @@ type LoopbackApp = { client_id?: string; redirect_host?: string };
 export function Login() {
   const [params] = useSearchParams();
   const request = params.get("request") ?? "";
+  const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
   const [nudge, setNudge] = useState(false);
   const [error, setError] = useState("");
   const [loopback, setLoopback] = useState<LoopbackApp>({});
@@ -36,6 +41,26 @@ export function Login() {
   // show the loopback notice, so nobody confirms before reading it; if
   // that can't be checked, it stays unavailable (fail closed).
   const [checked, setChecked] = useState(!request);
+  // Opened directly, the page first asks whether a session exists, and
+  // starts no ceremony before that: one would replace the ceremony of a
+  // My passkeys tab for nothing. If iam can't say, signing in stays
+  // possible.
+  const [signedOut, setSignedOut] = useState(!!request);
+
+  useEffect(() => {
+    if (request) return;
+    let live = true;
+    currentUser()
+      .catch(() => undefined)
+      .then((me) => {
+        if (!live) return;
+        if (me) navigate("/passkeys", { replace: true });
+        else setSignedOut(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [request, navigate]);
 
   useEffect(() => {
     if (!request) return;
@@ -54,8 +79,9 @@ export function Login() {
   );
 
   useEffect(() => {
+    if (!signedOut) return;
     ceremony.begin().catch((err: unknown) => setError(passkeyError(err)));
-  }, [ceremony]);
+  }, [ceremony, signedOut]);
 
   async function signIn() {
     setBusy(true);
@@ -71,7 +97,7 @@ export function Login() {
         setNudge(true);
         return;
       }
-      setDone(true);
+      navigate("/passkeys", { replace: true });
     } catch (err) {
       setError(passkeyError(err));
       ceremony.begin().catch(() => {});
@@ -81,19 +107,6 @@ export function Login() {
 
   if (nudge) {
     return <SecondPasskey request={request} />;
-  }
-  if (done) {
-    return (
-      <Page title="Signed in" focusHeading>
-        <p>You are signed in to iam.</p>
-        <p>
-          <Link to="/passkeys">Manage your passkeys</Link>
-        </p>
-        <p>
-          <Link to="/admin/users">Administration</Link> <span className="muted">(admins only)</span>
-        </p>
-      </Page>
-    );
   }
   return (
     <Page title="Sign in" error={error}>
@@ -107,7 +120,7 @@ export function Login() {
         </div>
       )}
       <p>Use the passkey on this device, your phone or a security key.</p>
-      <BusyButton type="button" onClick={signIn} busy={busy || !checked}>
+      <BusyButton type="button" onClick={signIn} busy={busy || !checked || !signedOut}>
         {busy ? "Waiting for your passkey…" : "Sign in with a passkey"}
       </BusyButton>
     </Page>

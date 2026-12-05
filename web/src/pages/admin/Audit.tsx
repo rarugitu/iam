@@ -113,34 +113,54 @@ export function Audit() {
       ) : page.entries.length === 0 ? (
         <p>No entries.</p>
       ) : (
-        <table className="list audit">
+        // Explicit table roles and data-label: on phones the rows stack
+        // as labelled blocks (NAV §5.6).
+        <table className="list audit" role="table">
           <caption className="visually-hidden">Audit log entries, newest first</caption>
-          <thead>
-            <tr>
-              <th scope="col">Entry</th>
-              <th scope="col">Time</th>
-              <th scope="col">Actor</th>
-              <th scope="col">Action</th>
-              <th scope="col">Target</th>
-              <th scope="col">Details</th>
+          <thead role="rowgroup">
+            <tr role="row">
+              <th scope="col" role="columnheader">
+                Entry
+              </th>
+              <th scope="col" role="columnheader">
+                Time
+              </th>
+              <th scope="col" role="columnheader">
+                Actor
+              </th>
+              <th scope="col" role="columnheader">
+                Action
+              </th>
+              <th scope="col" role="columnheader">
+                Target
+              </th>
+              <th scope="col" role="columnheader">
+                Details
+              </th>
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             {page.entries.map((e) => (
-              <tr key={e.seq}>
-                <th scope="row">{e.seq}</th>
-                <td>
+              <tr key={e.seq} role="row">
+                <th scope="row" role="rowheader" data-label="Entry">
+                  {e.seq}
+                </th>
+                <td role="cell" data-label="Time">
                   <time dateTime={new Date(e.time * 1000).toISOString()}>{entryTime.format(e.time * 1000)}</time>
                 </td>
-                <td>
+                <td role="cell" data-label="Actor">
                   <Name name={e.actor_name ?? actorLabel[e.actor]} raw={e.actor} />
                   {e.client_ip && <span className="muted"> from {e.client_ip}</span>}
                 </td>
-                <td>{e.action}</td>
-                <td>
+                <td role="cell" data-label="Action">
+                  {e.action}
+                </td>
+                <td role="cell" data-label="Target">
                   <Name name={e.target_name} raw={e.target} />
                 </td>
-                <td className="description">{e.details}</td>
+                <td role="cell" data-label="Details" className="description">
+                  {e.details}
+                </td>
               </tr>
             ))}
           </tbody>

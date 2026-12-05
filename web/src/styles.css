@@ -38,13 +38,25 @@
 
 body {
   margin: 0;
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  padding: 1rem;
   background: var(--bg);
   color: var(--text);
   font: 1rem/1.5 var(--font);
+}
+
+/* The top bar, when there is one, then the page filling the rest of the
+   screen with its card centred (NAV §5.2). */
+#root {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.page {
+  flex: 1 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  padding: 1rem;
 }
 
 .card {
@@ -54,6 +66,9 @@ body {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  /* Usernames, client IDs and URIs can be one long word: they break
+     rather than push the page sideways (NAV §5.6). */
+  overflow-wrap: anywhere;
 }
 
 .brand {
@@ -67,6 +82,13 @@ h1 {
   margin: 0 0 1rem;
   font-size: 1.5rem;
   line-height: 1.25;
+}
+
+/* Headings take focus after an in-app navigation (NAV §5.7) so screen
+   readers start there; they aren't controls, so no focus ring. */
+h1:focus,
+h2[tabindex="-1"]:focus {
+  outline: none;
 }
 
 p {
@@ -241,6 +263,19 @@ textarea {
 .row select {
   flex: 1 1 12rem;
   width: auto;
+  /* A select is as wide as its longest option; let it shrink to the
+     screen instead (NAV §5.6). */
+  min-width: 0;
+}
+
+select {
+  max-width: 100%;
+}
+
+/* "All users", "All clients": a link on its own line, a full 24 px
+   target (WCAG 2.5.8). */
+.back a {
+  display: inline-block;
 }
 
 .row button {
@@ -271,6 +306,11 @@ textarea {
   border-collapse: collapse;
 }
 
+/* A link alone in a cell is a full line tall: a 24 px target (WCAG 2.5.8). */
+.list a {
+  display: inline-block;
+}
+
 .list th,
 .list td {
   padding: 0.5rem 0.5rem 0.5rem 0;
@@ -285,7 +325,7 @@ textarea {
 
 .facts {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 0.25rem 1rem;
   margin: 0 0 1rem;
 }
@@ -361,4 +401,194 @@ dialog.confirm h2 {
 
 dialog.confirm::backdrop {
   background: rgb(0 0 0 / 0.5);
+}
+
+/* Top bar on the signed-in pages (NAV §5.2): iam, the page links, then who
+   is signed in and Sign out. Colours only from the theme variables
+   (NAV §5.8). The card's own "iam" would repeat the bar's. */
+.topbar {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-areas:
+    "home nav account"
+    "error error error";
+  align-items: center;
+  gap: 0 1.5rem;
+  padding: 0 1rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.topbar ~ .page .brand {
+  display: none;
+}
+
+.topbar .home {
+  grid-area: home;
+  color: var(--text);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-decoration: none;
+}
+
+.topbar nav {
+  grid-area: nav;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1rem;
+}
+
+.topbar .home,
+.topbar nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+
+.topbar nav a[aria-current="page"] {
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.topbar .account {
+  grid-area: account;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.topbar .username {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.topbar button.secondary {
+  white-space: nowrap;
+}
+
+.topbar-error {
+  grid-area: error;
+}
+
+.topbar-error.error {
+  margin: 0 0 0.5rem;
+}
+
+.topbar-error.error:empty {
+  margin: 0;
+}
+
+/* Phones (NAV §5.6): two rows, iam and Sign out above the page links. */
+@media (max-width: 40rem) {
+  .topbar {
+    grid-template-columns: 1fr auto;
+    grid-template-areas:
+      "home account"
+      "nav nav"
+      "error error";
+  }
+}
+
+/* Narrow phones: the username is read by screen readers but not shown. */
+@media (max-width: 25rem) {
+  .topbar .username {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+}
+
+/* Home and Sign in again on pages without the top bar (NAV §5.5): links
+   that look like secondary buttons. */
+.exit {
+  margin: 1.5rem 0 0;
+}
+
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.button-link:hover {
+  text-decoration: underline;
+}
+
+/* Phones (NAV §5.6): one breakpoint, 40rem. Less padding, so content keeps
+   its width, and the admin tables show each row as a block of labelled
+   lines. The labels come from data-label and are hidden from assistive
+   technology (the "/ ''" alternative text), which reads the column headers
+   instead; the tables carry explicit ARIA roles, so changing their display
+   doesn't drop table semantics. */
+@media (max-width: 40rem) {
+  .page {
+    padding: 0.5rem;
+  }
+
+  .card {
+    padding: 1.25rem 1rem;
+  }
+
+  .list,
+  .list thead,
+  .list tbody,
+  .list tr,
+  .list th,
+  .list td {
+    display: block;
+  }
+
+  .list thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .list tr {
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .list th,
+  .list td {
+    padding: 0.125rem 0;
+    border: 0;
+  }
+
+  .list [data-label] {
+    position: relative;
+    padding-left: 7.25rem;
+    overflow-wrap: anywhere;
+  }
+
+  .list [data-label]::before {
+    content: attr(data-label);
+    content: attr(data-label) / "";
+    position: absolute;
+    left: 0;
+    width: 6.5rem;
+    color: var(--muted);
+    font-weight: 600;
+  }
+
+  .list td:empty {
+    display: none;
+  }
 }

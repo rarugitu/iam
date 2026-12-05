@@ -5,9 +5,7 @@ import { issuer } from "./iam";
 
 test("/logout without a hint asks first, then signs out", async ({ page, context, admin, browser }) => {
   expect(admin).toBeDefined();
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
-  await expect(page.getByRole("heading", { name: "Signed in" })).toBeVisible();
+  await signIn(page);
   const cookie = (await session(context))!;
   expect(await replay(browser, cookie)).toBe(200);
 
@@ -37,9 +35,7 @@ test("/logout without a session goes straight to the signed-out page", async ({ 
 // confirmation page rather than a silent "signed out" (PRD §5.3).
 test("a cross-site POST to /logout still finds the session", async ({ page, context, admin, baseURL }) => {
   expect(admin).toBeDefined();
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
-  await expect(page.getByRole("heading", { name: "Signed in" })).toBeVisible();
+  await signIn(page);
 
   // about:blank is an opaque origin: the submission is cross-site.
   await page.goto("about:blank");

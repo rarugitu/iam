@@ -5,7 +5,7 @@ description: Coding conventions and YAGNI guardrails for iam, the passkey-only O
 
 # iam conventions
 
-`prd/prd-iam.md` (v3.3) is the source of truth. Every change must trace to a PRD section; cite it (`PRD §5.4`) in the commit or PR body. If no section asks for it, don't build it.
+`prd/prd-iam.md` (v3.3, cite `PRD §5.4`) and `prd/prd-navigation.md` (navigation and phone layouts for v0.2.0, cite `NAV §5.2`) are the source of truth. Every change must trace to a section of one of them; cite it in the commit or PR body. If no section asks for it, don't build it.
 
 ## Repository layout
 
@@ -119,6 +119,8 @@ Nothing else is allowed. In particular there is no UI kit, no CSS framework, no 
 - WebAuthn uses `navigator.credentials` directly, plus a small local base64url helper.
 - CSP is self-only: no inline `<script>`/`<style>`, no `eval`, no CDN. Prefer classes over `style={{}}`.
 - Plain CSS with custom properties. Light/dark via `prefers-color-scheme`. English only.
+- Phones (NAV §5.6): one breakpoint at 40rem. Admin tables stack rows as labelled blocks: each cell gets a `data-label`, and the table gets explicit ARIA table roles. Text in the card may break anywhere. The `narrow` E2E project checks every page at 320 and 390 px.
+- Signed-in pages live under the `SignedIn` layout route (top bar, `useMe()`). Every other page uses `Page homeLink` unless it is part of an app's sign-in or logout (NAV §5.5).
 - The login route stays under 200 KB gzipped. Admin and passkey routes use `React.lazy`, and the QR encoder lives only in the admin chunk.
 - Target current and previous major versions of Chrome, Edge, Firefox and Safari. Meet WCAG 2.2 AA: labelled controls, logical focus order, errors announced via `aria-live`.
 - Check with `npm run build` (`tsc -b` then `vite build`).

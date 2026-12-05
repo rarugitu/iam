@@ -206,6 +206,10 @@ func routes(s *store.Store, k *keys.Keys, logger *slog.Logger, ui *api.API, op *
 	// My passkeys (PRD §5.2, §5.7): every handler is an api.SelfHandler,
 	// registered only through ui.SignedIn, which requires a live session.
 	self := func(pattern string, h api.SelfHandler) { apiMux.HandleFunc(pattern, ui.SignedIn(h)) }
+	// The signed-in user for the top bar, home routing and the session end
+	// on My passkeys (NAV §5.3). ui.Me runs the same live-session check as
+	// the self handlers, but needs the session itself.
+	apiMux.HandleFunc("GET /api/me", ui.Me)
 	// The login page's single-passkey nudge hands back to the app here.
 	self("POST /api/login/continue", ui.ContinueLogin)
 	self("GET /api/passkeys", ui.MyPasskeys)

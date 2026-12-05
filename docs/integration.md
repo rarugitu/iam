@@ -241,6 +241,12 @@ https://iam.example.com/logout?id_token_hint=…&post_logout_redirect_uri=https%
 
 Logout ends the **iam session only**. Clear your app's own session yourself. Other apps signed in through the same iam session keep their tokens until they next renew (≤ 10 minutes), when `prompt=none` returns `login_required`. There is no back-channel or front-channel logout.
 
+## Linking to iam
+
+To let users manage their passkeys, link to iam's address, `https://iam.example.com/`. A signed-in user lands on **My passkeys**, where they can add, rename and remove passkeys. Anyone else lands on the sign-in page, and after signing in goes to My passkeys too. iam has no link back to your app.
+
+Users can also sign out of iam itself with **Sign out** in iam's top bar. Your app learns of it the same way as above: at its next renewal, `prompt=none` returns `login_required`.
+
 ## Re-authentication
 
 - `prompt=login` always runs a new passkey ceremony, even with a valid iam session.

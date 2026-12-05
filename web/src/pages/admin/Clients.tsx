@@ -89,24 +89,36 @@ export function Clients() {
       {clients === undefined ? (
         !error && <p>Loading clients…</p>
       ) : (
-        <table className="list">
+        // Explicit table roles and data-label: on phones the rows stack
+        // as labelled blocks (NAV §5.6).
+        <table className="list" role="table">
           <caption className="visually-hidden">Clients</caption>
-          <thead>
-            <tr>
-              <th scope="col">client_id</th>
-              <th scope="col">Roles</th>
-              <th scope="col">Redirect URIs</th>
+          <thead role="rowgroup">
+            <tr role="row">
+              <th scope="col" role="columnheader">
+                client_id
+              </th>
+              <th scope="col" role="columnheader">
+                Roles
+              </th>
+              <th scope="col" role="columnheader">
+                Redirect URIs
+              </th>
             </tr>
           </thead>
-          <tbody>
+          <tbody role="rowgroup">
             {clients.map((c) => (
-              <tr key={c.client_id}>
-                <td>
+              <tr key={c.client_id} role="row">
+                <td role="cell" data-label="client_id">
                   <RouterLink to={clientPath(c.client_id)}>{c.client_id}</RouterLink>
                   {c.client_id === builtInClient && <span className="muted"> (built-in)</span>}
                 </td>
-                <td className="description">{c.roles.join(", ")}</td>
-                <td>{c.redirect_uris.length}</td>
+                <td role="cell" data-label="Roles" className="description">
+                  {c.roles.join(", ")}
+                </td>
+                <td role="cell" data-label="Redirect URIs">
+                  {c.redirect_uris.length}
+                </td>
               </tr>
             ))}
           </tbody>

@@ -471,12 +471,14 @@ test("an invalid or taken client_id shows the server's message", async ({ page }
 test("the built-in client iam is read-only", async ({ page }) => {
   await page.goto("/admin/clients");
   await expect(page.getByRole("row", { name: /^iam \(built-in\)/ })).toContainText("admin");
-  await page.getByRole("link", { name: "iam", exact: true }).click();
+  // In the page, not the top bar's "iam" link and Sign out (NAV §5.2).
+  const main = page.getByRole("main");
+  await main.getByRole("link", { name: "iam", exact: true }).click();
   await expect(page.getByRole("heading", { name: "iam", level: 1 })).toBeVisible();
   await expect(page.getByText("Built-in client.")).toBeVisible();
   await expect(items(section(page, "Roles"))).toHaveText(["admin"]);
-  await expect(page.getByRole("button")).toHaveCount(0);
-  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expect(main.getByRole("button")).toHaveCount(0);
+  await expect(main.getByRole("textbox")).toHaveCount(0);
 });
 
 test("roles granted on a user's page reach the user's tokens; revoking removes them", async ({ page, browser }) => {

@@ -8,6 +8,33 @@ STATUS: DONE
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-05 N.99 done: PR #8 open, CI green; STATUS: DONE
+- PR #8 (navi → main) is "Navigation and phone layouts (v0.2.0)". Auto-merge is on (squash, delete branch); it merges once a reviewer approves.
+- CI on e4dcaf9: PR run 47450716404 and push run 47450673401 both succeeded. This commit only changes PLAN/PROGRESS; its CI was watched after the push.
+- After the merge: tag `v0.2.0` on the squash commit of main (iam-release §8).
+- Every PLAN.md task is `[x]`, so STATUS is DONE.
+
+### 2026-12-05 N.99 gates green; PR into main next (branch `navi`)
+- Done: N.01–N.07 (NAV §5.1–§5.9, §6). Full E2E 295 passed (chromium, firefox, webkit, same-site, solo, narrow). go vet/test green.
+- `/security-review` on 4d57408..HEAD found nothing. Checked: /api/me exposure (no CORS, no-store, own data only), the liveSession refactor, the Sign out POST (CrossOriginProtection, fixed /signed-out redirect), home routing (fixed targets), and rendering (no dangerouslySetInnerHTML; fixed data-label values).
+- Conformance (`test/conformance/run.sh`): exit 0, 37 modules, 1534 successes, 0 failures, only the expected warnings. Gates: binary 14.35 MB, login 88.4 KB gz, startup 215/206 ms, idle RSS 16.5/20.7 MB, p95 /token 9.16 ms (seeded, 3001 users), govulncheck and npm audit clean, 3 Go modules, image 27.2 MB (same as v0.1.0), helm lint OK.
+- Sandbox gotchas: `patch` must be installed for run.sh. /etc/hosts maps localhost.emobix.co.uk and iam.test, and NO_PROXY in /etc/sandbox-persistent.sh includes `.example.test,iam.test,localhost.emobix.co.uk`.
+- Docs: README "For users", the runbook's first admin, and integration.md "Linking to iam".
+
+### 2026-12-04 Sandbox ready for milestone N (no code change); STATUS: BLOCKED on N.00
+- Fresh sandbox: Go 1.27.4, Node 24.23 and npm 11.21 from the DHI apt repo, Playwright 1.65.2 browsers with their deps. After apt installs, run `sudo /sbin/ldconfig`: apt here leaves `/etc/ld.so.cache` stale, and WebKit then refuses to launch ("missing libGLESv2.so.2, libx264.so").
+- Network: every host the build, gates, conformance and CI checks use answers. Conformance images and distroless are pulled and cached.
+- Baseline on 54bd791: go vet/test green, web build (login 87.19 KB gz), govulncheck: nothing reachable (it notes vulnerabilities in required modules that the code never calls), 3 Go modules, release binary 14.3 MB, E2E login+passkeys 55 passed on chromium/firefox/webkit.
+
+### 2026-12-04 Navigation PRD Draft v2 (owner feedback); STATUS: BLOCKED on N.00
+- Owner feedback applied (NAV §10): "Home" link label; `/signed-out` only "Sign in again"; NAV §5.8 colour schemes (live system theme, QR stays dark on white); NAV §5.9 session end on My passkeys (`session_ends_at` in `/api/me`); NAV §6 revoked admin refused at the next request, tested without reload.
+- PLAN.md: N.02/N.04/N.05 updated, new N.07 (colour-scheme E2E). Still waiting for approval (N.00).
+
+### 2026-12-04 Navigation PRD drafted (branch `navi`); STATUS: BLOCKED on N.00
+- New `prd/prd-navigation.md` (Draft v1, cite `NAV §n`) from the owner Q&A: top bar on signed-in pages, home = My passkeys, `GET /api/me`, sign out, home links, phone layouts from 320 px. Ships as v0.2.0 in one PR from `navi`.
+- PLAN.md milestone N (N.00–N.99). N.00 is `[!]` until the owner approves the PRD (BLOCKED.md "N.00"); every other N task depends on it, hence BLOCKED.
+- `navi` branches from `main` at 4d57408 (= v0.1.0 + a test-only commit). CLAUDE.md, the loop prompt and the skills still name `build/iam`; N.01 updates them.
+
 ### 2026-12-04 CI.99 CI green on the PR; STATUS: DONE
 - All green on HEAD 8890aaf: push run 47325039234 (attempt 1 and a rerun, attempt 2) and PR run 47325047212. E2E 243 passed each time. PR #6 body has a new "CI" section with the gate table and a "CI fixes" milestone line.
 - p95 `/token` benchmark (limit 50 ms): push 13.24, PR **45.31** (2.36 ms/op, a slow runner), rerun 19.66 ms. Seeded p95: 12.84 / 29.09 / 17.89 ms. Over 7 runs since CI.2 the benchmark p95 ranged 13–45 ms with p50 at 10–15 ms. What remains is RS256 signing CPU, so a slow runner can still cross 50 ms. If it fails, open a CI.n task under the CI.2 rules (no best-of-3 unless the code is proven fast); the PR body says the same.

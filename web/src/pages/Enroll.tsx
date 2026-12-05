@@ -1,7 +1,7 @@
 // Enrollment and re-enrollment links (PRD §5.2): /enroll#<token>. The
 // token stays in the fragment, so it never reaches server or proxy logs;
 // the page sends it only in API request bodies. It shows the username
-// being enrolled and ends signed in.
+// being enrolled and ends signed in. Every state ends with Home (NAV §5.5).
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { ApiError, post } from "../api";
@@ -79,7 +79,7 @@ export function Enroll() {
 
   if (done) {
     return (
-      <Page title="Passkey registered" focusHeading>
+      <Page title="Passkey registered" focusHeading homeLink>
         <p>
           Your passkey for <strong>{link?.username}</strong> is registered and you are signed in.
         </p>
@@ -91,17 +91,17 @@ export function Enroll() {
     );
   }
   if (linkError) {
-    return <Page title="Link not usable" error={linkError} />;
+    return <Page title="Link not usable" error={linkError} homeLink />;
   }
   if (!link) {
     return (
-      <Page title="Register a passkey" error={error}>
+      <Page title="Register a passkey" error={error} homeLink>
         <p>Checking your link…</p>
       </Page>
     );
   }
   return (
-    <Page title={link.kind === "reenroll" ? "Replace your passkeys" : "Register a passkey"} error={error}>
+    <Page title={link.kind === "reenroll" ? "Replace your passkeys" : "Register a passkey"} error={error} homeLink>
       <p>
         Account: <strong>{link.username}</strong>
       </p>

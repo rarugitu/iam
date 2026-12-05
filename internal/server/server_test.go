@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -251,6 +252,7 @@ func TestAdminRoutes(t *testing.T) {
 func TestMyPasskeysRoutes(t *testing.T) {
 	h := testHandler(t)
 	for _, route := range []string{
+		"GET /api/me",
 		"GET /api/passkeys",
 		"POST /api/passkeys/begin",
 		"POST /api/passkeys/finish",
@@ -270,6 +272,46 @@ func TestMyPasskeysRoutes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// GET /api/me (NAV §5.3) is read-only: other methods are refused before
+// any handler runs.
+func TestMeRouteMethods(t *testing.T) {
+	h := testHandler(t)
+	for _, method := range []string{"POST", "PUT", "DELETE"} {
+		w := do(h, method, "https://example.com/api/me", map[string]string{"Sec-Fetch-Site": "same-origin"})
+		if w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") == "" {
+			t.Errorf("%s /api/me: %d, Allow %q, want 405", method, w.Code, w.Header().Get("Allow"))
+		}
+	}
+}
+
+// GET /api/me answers through the mux for a signed-in user (NAV §5.3).
+func TestMeRouteWiring(t *testing.T) {
+	s := openStore(t, filepath.Join(t.TempDir(), "iam.db"))
+	h := testRoutes(t, s)
+	const sub = "0193a1b2-0000-7000-8000-000000000002"
+	now := time.Now()
+	var cookie string
+	if err := s.Write(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), `INSERT INTO users (sub, username, status) VALUES (?, 'alice', 'active')`, sub); err != nil {
+			return err
+		}
+		var err error
+		cookie, err = session.Create(t.Context(), tx, now, sub)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "https://iam.example.com/api/me", nil)
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	r.AddCookie(&http.Cookie{Name: session.CookieName, Value: cookie})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	want := fmt.Sprintf(`{"username":"alice","admin":false,"session_ends_at":%d}`, now.Add(session.AbsoluteTimeout).Unix())
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != want || w.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("GET /api/me: %d %s (Cache-Control %q), want 200 %s", w.Code, w.Body, w.Header().Get("Cache-Control"), want)
 	}
 }
 

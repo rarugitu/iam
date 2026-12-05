@@ -81,7 +81,7 @@ The image is distroless: it has no shell, and the binary is `/iam`. CLI commands
    kubectl -n iam exec iam-0 -- /iam admin create <username>
    ```
 
-   The link (`https://<issuer host>/enroll#<token>`) is on stdout. Treat it as a secret until it is used. After enrolling, sign in at `/admin`. Add a second passkey under "My passkeys": otherwise the CLI below is the only way back in (§6).
+   The link (`https://<issuer host>/enroll#<token>`) is on stdout. Treat it as a secret until it is used. Enrolling signs you in: **Admin** in the top bar opens the admin pages, and iam's address (`https://<issuer host>/`) always leads to My passkeys while you are signed in. Add a second passkey under "My passkeys": otherwise the CLI below is the only way back in (§6).
 
 5. Restrict the root of trust with namespace RBAC (next section).
 

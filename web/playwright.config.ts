@@ -17,10 +17,12 @@ import {
 
 // Tests tagged @same-site need the second iam (e2e/iam.ts) and run only in
 // the same-site project; tests tagged @solo need the single-admin iam and
-// run only in the solo project.
+// run only in the solo project; tests tagged @narrow check phone widths and
+// run only in the narrow project.
 const sameSite = /@same-site/;
 const solo = /@solo/;
-const others = [sameSite, solo];
+const narrow = /@narrow/;
+const others = [sameSite, solo, narrow];
 
 export default defineConfig({
   testDir: "e2e",
@@ -62,6 +64,14 @@ export default defineConfig({
     },
     // The last-admin rule (PRD §5.1) needs an iam with exactly one admin.
     { name: "solo", grep: solo, use: { ...devices["Desktop Chrome"], baseURL: soloIssuer } },
+    // Phone widths (NAV §5.6, §8): every page at 320 and 390 px. Width
+    // checks only: Chromium, no device or user-agent emulation.
+    {
+      name: "narrow",
+      grep: narrow,
+      use: { ...devices["Desktop Chrome"], viewport: { width: 320, height: 720 } },
+      dependencies: ["setup"],
+    },
   ],
   // iam's slog output goes to a file, not the test report.
   webServer: [
