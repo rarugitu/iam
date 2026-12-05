@@ -86,6 +86,8 @@ No test-only endpoints, flags or env vars in the binary (§9). Bootstrap only th
 | Revoked admin NAV §6 | with an admin page open and no reload, after the role is revoked the next write and read are refused and nothing changes |
 | Colour schemes NAV §5.8 | `emulateMedia({ colorScheme })` light → dark → light recolours page, card, bar and buttons without a reload; the QR stays dark on white |
 | Session end NAV §5.9 | My passkeys shows `session_ends_at`; admin pages don't |
+| Language choice LANG §5.1 | each row of the LANG §5.1 table: `<html lang>`, the `/login` heading and the document title (several languages via an init script that sets `navigator.languages`) |
+| Polish pages LANG §5.2/§8 | every page and state in Polish: heading, title, `lang="pl"`, Polish dates; API errors and verification sentences in Polish; new passkeys named "Klucz dostępu" (English: "Passkey"); `narrow` checks repeat in Polish |
 
 Time-based rules (link expiry, idle and absolute timeouts) belong in Go tests with an injected clock, not E2E.
 
@@ -103,7 +105,7 @@ Patterns:
 
 ## Browsers
 
-PRD §9 targets Chrome, Edge, Firefox and Safari. CI runs the `chromium`, `firefox` and `webkit` projects. Add `msedge` (channel) where Edge is installed. The `narrow` project (Chromium, no device emulation) runs the phone-width checks at 320 and 390 px (NAV §5.6, §8).
+PRD §9 targets Chrome, Edge, Firefox and Safari. CI runs the `chromium`, `firefox` and `webkit` projects. Add `msedge` (channel) where Edge is installed. The `narrow` project (Chromium, no device emulation) runs the phone-width checks at 320 and 390 px (NAV §5.6, §8), in English and Polish. Every project pins `locale: "en-US"` (so is the conformance driver), so specs that select by English text work on any machine; Polish specs switch with `test.use({ locale: "pl-PL" })`.
 
 ## Running
 
