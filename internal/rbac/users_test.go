@@ -633,6 +633,11 @@ func TestListAndGetUser(t *testing.T) {
 		if len(users) != 2 || users[0].Username != "alice" || users[1].Username != "bob" {
 			t.Errorf("ListUsers = %+v", users)
 		}
+		for _, u := range users {
+			if u.Admin {
+				t.Errorf("%s marked admin without the role", u.Username)
+			}
+		}
 		if u, err := GetUser(t.Context(), tx, b); err != nil || u.Username != "bob" || u.Status != StatusInvited {
 			t.Errorf("GetUser = %+v, %v", u, err)
 		}
@@ -643,5 +648,40 @@ func TestListAndGetUser(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The list marks holders of admin on iam, whatever their status, and only
+// them: a same-named role on another client or another iam role is not
+// admin.
+func TestListUsersAdmin(t *testing.T) {
+	e := newEnv(t)
+	e.seedUser("root", StatusActive, 1, 0, false, AdminRole)
+	e.seedUser("off", StatusDisabled, 1, 0, false, AdminRole)
+	e.seedUser("new", StatusInvited, 0, 0, true, AdminRole)
+	e.seedUser("plain", StatusActive, 1, 0, false)
+	app := e.seedUser("appadmin", StatusActive, 1, 0, false)
+	e.exec(`INSERT INTO clients (client_id) VALUES ('app')`)
+	e.exec(`INSERT INTO roles (client_id, name) VALUES ('app', 'admin'), ('iam', 'viewer')`)
+	e.exec(`INSERT INTO user_roles (user_sub, role_id) SELECT ?, id FROM roles WHERE client_id = 'app' AND name = 'admin'`, app)
+	viewer := e.seedUser("viewer", StatusActive, 1, 0, false, "viewer")
+	if n := e.count(`SELECT count(*) FROM user_roles WHERE user_sub IN (?, ?)`, app, viewer); n != 2 {
+		t.Fatalf("seeded %d roles, want 2", n)
+	}
+	var got []string
+	err := e.store.Read(t.Context(), func(tx *sql.Tx) error {
+		users, err := ListUsers(t.Context(), tx)
+		for _, u := range users {
+			if u.Admin {
+				got = append(got, u.Username)
+			}
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := strings.Join(got, " "); s != "new off root" {
+		t.Errorf("admins = %q, want \"new off root\"", s)
 	}
 }

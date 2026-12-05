@@ -548,6 +548,40 @@ test("admin on iam granted in the UI opens the administration at once", async ({
   await other.close();
 });
 
+// Owner request: the users list puts a star after each admin's username,
+// and only theirs. The star is CSS; screen readers get "Administrator"
+// after the link, whose name stays the username.
+test("the users list stars admins after their username", async ({ page }, testInfo) => {
+  // This slot's admin, signed in by beforeEach (auth.setup.ts).
+  const me = `e2e-admin-${testInfo.parallelIndex}`;
+  const username = uniqueName("adm-star");
+  await createUser(page, username);
+  const rowOf = (name: string) =>
+    page.getByRole("row").filter({ has: page.getByRole("link", { name, exact: true }) });
+
+  const mine = rowOf(me).locator(".admin-mark");
+  await expect(mine).toHaveText("Administrator");
+  await expect(mine).toHaveAttribute("title", "Administrator");
+  expect(await mine.evaluate((el) => el.previousElementSibling?.tagName)).toBe("A");
+  expect(await mine.evaluate((el) => getComputedStyle(el, "::before").content)).toContain("✦");
+  await expect(rowOf(username).locator(".admin-mark")).toHaveCount(0);
+
+  // The star follows the role.
+  await openUser(page, username);
+  await page.getByLabel("Role to grant").selectOption({ label: "admin on iam" });
+  await page.getByRole("button", { name: "Grant role" }).click();
+  await expect(page.getByRole("status").first()).toHaveText(`${username} now has admin on iam.`);
+  await page.goto("/admin/users");
+  await expect(rowOf(username).locator(".admin-mark")).toHaveText("Administrator");
+
+  await openUser(page, username);
+  await page.getByRole("button", { name: "Revoke admin on iam" }).click();
+  await expect(page.getByRole("status").first()).toHaveText(`${username} no longer has admin on iam.`);
+  await page.goto("/admin/users");
+  await expect(rowOf(username)).toBeVisible();
+  await expect(rowOf(username).locator(".admin-mark")).toHaveCount(0);
+});
+
 test("delete a client", async ({ page }) => {
   const client = uniqueName("adm-delete");
   await createClient(page, client);

@@ -8,6 +8,12 @@ STATUS: DONE
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-05 Users list stars admins only (branch `admin-star`, owner request outside the PRDs)
+- v0.3.2 (PR #11, tagged; image sha256:3159363a…0c1702) put a ✦ before every username. The owner wanted it only for admins, after the username. The signed-in user gets one because they are an admin; only admins reach the page.
+- `GET /api/admin/users` now sends `"admin": true|false` per user: holds admin on iam, whatever their status. `rbac.ListUsers` computes it in the same query (EXISTS on the user_roles primary key). Same-named roles on other clients and other iam roles don't count (TestListUsersAdmin; it fails when the client condition is dropped).
+- UI: `<span class="admin-mark" title="Administrator">` after the link draws the star with CSS (`content: "\2726" / ""`). Its visually hidden text "Administrator" (pl: "Administrator", Appendix A) gives screen readers the meaning; the link name stays the username.
+- Checks: full E2E 359 passed (new admin.spec test: star on this slot's admin, none on a new user, follows a grant and revoke); go vet/test green.
+
 ### 2026-12-05 Favicon and users-list ornament (branch `favi`, owner request outside the PRDs)
 - Icons from the owner's set (`.live/todo/iam_friendly_padlock_favicon_set_fixed.zip`, git-excluded). The set's padlock fills only ~40% of each canvas and its apple-touch-icon is transparent (iOS paints that black), so both files are re-cut from its 512 px master: `favicon.ico` (16/32/48, padlock at full height, transparent) and `apple-touch-icon.png` (180, white, padlock at 62% height).
 - PWA later: 62% keeps the padlock inside a maskable icon's 80% safe circle, so the same framing works for manifest icons at 192 and 512. The set's own `site.webmanifest` marks a transparent icon `maskable`; don't reuse it as is.
