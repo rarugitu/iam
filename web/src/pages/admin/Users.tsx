@@ -5,11 +5,40 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link as RouterLink, useLocation, useNavigate } from "react-router";
 import { get, post } from "../../api";
+import { messages } from "../../i18n";
 import { BusyButton } from "../BusyButton";
 import { Page } from "../Page";
 import { AdminNav } from "./AdminNav";
 import { errorText, statusLabel, userPath, type Link, type User } from "./admin";
 import { LinkPanel } from "./LinkPanel";
+
+const t = messages({
+  en: {
+    title: "Users",
+    deleted: (username: string) => `${username} deleted.`,
+    created: (username: string) => `${username} created.`,
+    newUsername: "New user's username",
+    usernameRule: "1–64 characters: lowercase letters, digits, dot, underscore and hyphen. It can't be changed later.",
+    create: "Create user",
+    loading: "Loading users…",
+    username: "Username",
+    status: "Status",
+    description: "Description",
+  },
+  pl: {
+    title: "Użytkownicy",
+    deleted: (username) => `Usunięto użytkownika ${username}.`,
+    created: (username) => `Utworzono użytkownika ${username}.`,
+    newUsername: "Nazwa nowego użytkownika",
+    usernameRule:
+      "Od 1 do 64 znaków: małe litery, cyfry, kropka, podkreślenie i\u00a0łącznik. Nie można jej później zmienić.",
+    create: "Utwórz użytkownika",
+    loading: "Wczytywanie użytkowników…",
+    username: "Nazwa użytkownika",
+    status: "Stan",
+    description: "Opis",
+  },
+});
 
 type ListResponse = { users: User[] };
 type CreateResponse = { user: User; link: Link };
@@ -30,7 +59,7 @@ export function Users() {
 
   useEffect(() => {
     if (deleted) {
-      setStatus(`${deleted} deleted.`);
+      setStatus(t.deleted(deleted));
       navigate(location.pathname, { replace: true, state: null });
     }
   }, [deleted, navigate, location.pathname]);
@@ -55,7 +84,7 @@ export function Users() {
       const res = await post<CreateResponse>("/api/admin/users", { username });
       setCreated(res);
       setUsername("");
-      done = `${res.user.username} created.`;
+      done = t.created(res.user.username);
       await load();
     } catch (err) {
       setError(errorText(err));
@@ -65,12 +94,12 @@ export function Users() {
   }
 
   return (
-    <Page title="Users" error={error} wide>
+    <Page title={t.title} error={error} wide>
       <AdminNav />
       <form onSubmit={create} className="inline-form">
-        <label htmlFor="new-username">New user's username</label>
+        <label htmlFor="new-username">{t.newUsername}</label>
         <p className="muted" id="username-rule">
-          1–64 characters: lowercase letters, digits, dot, underscore and hyphen. It can't be changed later.
+          {t.usernameRule}
         </p>
         <div className="row">
           <input
@@ -84,7 +113,7 @@ export function Users() {
             required
           />
           <BusyButton type="submit" busy={busy}>
-            Create user
+            {t.create}
           </BusyButton>
         </div>
       </form>
@@ -93,36 +122,36 @@ export function Users() {
       </p>
       {created && <LinkPanel username={created.user.username} link={created.link} />}
       {users === undefined ? (
-        !error && <p>Loading users…</p>
+        !error && <p>{t.loading}</p>
       ) : (
         // Explicit table roles and data-label: on phones the rows stack
         // as labelled blocks (NAV §5.6), and CSS display changes drop
         // table semantics in some browsers.
         <table className="list" role="table">
-          <caption className="visually-hidden">Users</caption>
+          <caption className="visually-hidden">{t.title}</caption>
           <thead role="rowgroup">
             <tr role="row">
               <th scope="col" role="columnheader">
-                Username
+                {t.username}
               </th>
               <th scope="col" role="columnheader">
-                Status
+                {t.status}
               </th>
               <th scope="col" role="columnheader">
-                Description
+                {t.description}
               </th>
             </tr>
           </thead>
           <tbody role="rowgroup">
             {users.map((u) => (
               <tr key={u.sub} role="row">
-                <td role="cell" data-label="Username">
+                <td role="cell" data-label={t.username}>
                   <RouterLink to={userPath(u.sub)}>{u.username}</RouterLink>
                 </td>
-                <td role="cell" data-label="Status">
+                <td role="cell" data-label={t.status}>
                   {statusLabel[u.status]}
                 </td>
-                <td role="cell" data-label="Description" className="description">
+                <td role="cell" data-label={t.description} className="description">
                   {u.description}
                 </td>
               </tr>
