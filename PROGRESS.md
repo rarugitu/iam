@@ -1,12 +1,20 @@
 # Progress
 
-STATUS: RUNNING
+STATUS: DONE
 
 `STATUS` is `RUNNING`, `DONE` (every PLAN.md task is `[x]` or `[!]` and nothing more can be built) or `BLOCKED` (every remaining `[ ]` task depends on a `[!]` one). The loop script stops on `DONE` or `BLOCKED`.
 
 ## Handoff notes
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
+
+### 2026-12-05 L.99 done: gates green, PR #9 ready; STATUS: DONE
+- Done: L.01–L.10 (LANG §5.1–§5.10, §6) and d098606. Owner decision the same day: no per-message approval of the Polish. Claude writes and reviews it against LANG §5.7 and Appendix A, and asks with options only for a choice it can't settle (LANG §8, §10). PR #9 therefore has no EN/PL table.
+- d098606 reviewed all ~230 Polish messages: "podkreślnik" for `_`, more natural phrasing (passkey timeout, 10-passkey limit, no-password fallback, audit notes, redirect-URI hints, link panel, loopback notice). check-text.mjs now also fails on a Polish one-letter word before a plain space, in .ts and .tsx files.
+- Checks: full E2E 350 passed (chromium, firefox, webkit, same-site, solo, narrow); go vet/test green; `/security-review` on 01172d5..a044180 found nothing (d098606 changes only text and the build check). Conformance exit 0: Config plan 2 modules clean; oidcc-test-plan 37 modules, 1534 successes, 0 failures, warnings only in the 5 expected modules.
+- Gates: binary 14,352,544 B; login 91,904 B gz (v0.2.0 88.4 KB, +1.4 of the +10 KB budget); startup 49/178 ms and idle RSS 16.4/20.4 MB (empty/seeded); p95 /token 7.7 ms (seeded, 3001 users); 3 Go modules; npm audit 0; image 27.2 MB. govulncheck: nothing reachable; one module-level finding (GO-2026-5932, indirect golang.org/x/crypto v0.57.0) already on main, fixed only in an untagged pseudo-version. Chart unchanged; helm isn't installed here, CI lints it.
+- PR #9 is ready with squash auto-merge and branch delete; it merges once a CODEOWNER approves. CI on this commit was watched after the push. After the merge: tag `v0.3.0` on main's squash commit.
+- Gotcha: JS `/\s+/` matches `\u00a0`, so text extracted that way hides no-break spaces (it made errors.ts look wrong; it wasn't).
 
 ### 2026-12-05 L.00 approved; milestone L planned (branch `lang`)
 - The owner approved `prd/prd-lang.md` (Draft v2) on 2026-12-05: English default, Polish picked from `navigator.languages`, no manual switch, `ui_locales` still ignored, new passkeys named in the page language ("Klucz dostępu"), Appendix A terms approved.
