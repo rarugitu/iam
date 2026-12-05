@@ -46,12 +46,12 @@ const t = messages({
     title: "Zaloguj się",
     loopback: (client, host) => (
       <p>
-        Aplikacja <strong>{client}</strong> prosi o&nbsp;zalogowanie. Logowanie trafi do programu na tym urządzeniu
-        pod adresem <span className="mono">{host}</span>.
+        Aplikacja <strong>{client}</strong> prosi o&nbsp;zalogowanie. Wynik logowania trafi do programu działającego
+        na tym urządzeniu pod adresem <span className="mono">{host}</span>.
       </p>
     ),
     loopbackOnly: "Kontynuuj tylko wtedy, gdy ten program został przed chwilą uruchomiony przez Ciebie.",
-    hint: "Użyj klucza dostępu na tym urządzeniu, telefonie lub kluczu bezpieczeństwa.",
+    hint: "Użyj klucza dostępu z\u00a0tego urządzenia, telefonu lub klucza bezpieczeństwa.",
     waiting: "Oczekiwanie na klucz dostępu…",
     signIn: "Zaloguj się kluczem dostępu",
     requestFailed: "Nie udało się wczytać tego żądania logowania. Odśwież stronę, aby spróbować ponownie.",

@@ -30,7 +30,7 @@ const t = messages({
   },
   pl: {
     title: "Dodaj drugi klucz dostępu",
-    why: "Masz tylko jeden klucz dostępu, a\u00a0iam nie ma hasła, którego można by użyć zamiast niego. Dodaj klucz dostępu na innym urządzeniu lub kluczu bezpieczeństwa, aby móc się zalogować, gdy stracisz ten.",
+    why: "Masz tylko jeden klucz dostępu, a\u00a0iam nie używa haseł, więc nie ma innego sposobu logowania. Dodaj klucz dostępu na innym urządzeniu lub kluczu bezpieczeństwa, aby nadal móc się logować, jeśli stracisz ten.",
     waiting: "Oczekiwanie na klucz dostępu…",
     add: "Dodaj drugi klucz dostępu",
     added: "Dodano klucz dostępu.",

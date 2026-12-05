@@ -154,7 +154,7 @@ const t = messages({
       `To jedyny klucz dostępu tego konta: po ponownym włączeniu konto ${username} będzie miało stan „zaproszone” i\u00a0będzie potrzebny nowy link rejestracyjny.`,
     roles: "Role",
     rolesHelp: (builtIn) =>
-      `Tokeny dla klienta zawierają role, które użytkownik ma w\u00a0tym kliencie – od następnego tokenu (w\u00a0ciągu 10 minut). Rola admin w\u00a0kliencie ${builtIn} od razu daje dostęp do tej administracji.`,
+      `Tokeny dla klienta zawierają role, które użytkownik ma w\u00a0tym kliencie – od następnego tokenu (w\u00a0ciągu 10 minut). Rola admin w\u00a0kliencie ${builtIn} od razu daje dostęp do stron administracji.`,
     noRoles: "Brak ról.",
     revoke: (role) => (
       <>
@@ -173,7 +173,7 @@ const t = messages({
     disable: "Wyłącz użytkownika",
     delete: "Usuń użytkownika",
     accessHelp:
-      "Wyłączenie kończy sesje konta i\u00a0unieważnia jego nieużyty link. Zakończenie sesji wylogowuje konto ze wszystkich przeglądarek; aplikacje zauważą to w\u00a0ciągu 10 minut.",
+      "Wyłączenie kończy sesje użytkownika i\u00a0unieważnia jego nieużyty link. Zakończenie sesji wylogowuje użytkownika ze wszystkich przeglądarek; aplikacje zauważą to w\u00a0ciągu 10 minut.",
   },
 });
 

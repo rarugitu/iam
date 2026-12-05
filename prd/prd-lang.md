@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Agreed (Draft v2, approved by the owner 2026-12-05) |
+| **Status** | Agreed (Draft v2, approved by the owner 2026-12-05; translation review changed by the owner the same day, LANG §10) |
 | **Date** | 2026-12-05 |
 | **Builds on** | `prd/prd-iam.md` v3.3 (`v0.1.0`) and `prd/prd-navigation.md` Draft v2 (`v0.2.0`). Everything there still applies, except the one non-goal this document lifts (LANG §3). |
 | **Ships as** | `v0.3.0` |
@@ -159,7 +159,7 @@ WCAG 2.2 AA, as PRD §7 requires, in both languages.
 - Errors announced through `aria-live` are in the page's language.
 
 ### 5.7 Polish wording
-The owner reviews every Polish message before merge (LANG §8).
+Claude writes the Polish and reviews every message against these rules and Appendix A. The owner doesn't approve messages one by one: a wording choice Claude can't settle goes to the owner as a question with options (LANG §8, §10).
 - **Gender-neutral.** iam knows nothing about a user's gender (PRD §5.1), and Polish marks gender in the past tense and in adjectives ("zalogowałeś"/"zalogowałaś", "zalogowany"/"zalogowana"). Text about the user never uses a gendered form. Use the present tense, the impersonal forms in -no/-to ("Zalogowano", "Wylogowano z iam"), or a noun ("Sesja trwa do…"). User statuses agree with *konto* (neuter): "zaproszone", "aktywne", "wyłączone".
 - **Address:** informal second person, imperative on buttons ("Zaloguj się", "Dodaj klucz dostępu"). Pronouns of address are capitalized ("Ty", "Twój"), the polite convention in Polish UI text.
 - **Values that can't decline.** A username, client ID, passkey name or role can't take a case ending. Each follows a noun that carries the case ("konto użytkownika {username}", "rola {role} klienta {client}"), or stands in quotation marks („{name}”).
@@ -189,7 +189,7 @@ The owner reviews every Polish message before merge (LANG §8).
 - `/error` keeps its fixed set of reasons (PRD §5.7): the query picks a catalog entry, never the text.
 - The codes reveal nothing new. Each replaces exactly one sentence, under the same status.
 - The new `name` field (LANG §5.9) gives the user nothing they can't already do by renaming, and it gets the same checks. Its negative tests: missing, empty, 65 characters, a control character and an invisible character. Each is refused with `invalid_passkey_name` and leaves the database, the audit log and the link as they were.
-- **Security texts keep their meaning in Polish.** The owner checks each of these:
+- **Security texts keep their meaning in Polish.** Claude checks each of these against the English before merge:
   - the loopback notice on the sign-in page, "Continue only if you just started that program" (PRD §5.4);
   - the logout confirmation (PRD §5.3);
   - the re-enroll warning that all passkeys and sessions are removed (PRD §5.2);
@@ -221,7 +221,7 @@ The owner reviews every Polish message before merge (LANG §8).
 
 - **Build:**
   - `tsc -b` fails when a Polish message is missing, extra or of the wrong type. A type test, an incomplete catalog marked `@ts-expect-error`, proves this on every build.
-  - The literal-text check (LANG §5.3) runs in `npm run build`. It fails on letters in JSX text and on literal `aria-label`, `title`, `alt`, `placeholder` or `data-label` values. A small Node script, with no package.
+  - The literal-text check (LANG §5.3) runs in `npm run build`. It fails on letters in JSX text and on literal `aria-label`, `title`, `alt`, `placeholder` or `data-label` values. In Polish messages it also fails on a one-letter word followed by a plain space instead of a no-break space (LANG §5.7). A small Node script, with no package.
 - **Go:**
   - Every API error test checks the code instead of the sentence, and table tests cover each code in LANG §5.4. The same goes for the six verification reasons.
   - A test fails if the API or the verification can return a code the UI has no text for. It reads the UI's list of codes.
@@ -235,7 +235,7 @@ The owner reviews every Polish message before merge (LANG §8).
   - Passkey names: a Polish enrollment and a Polish "add passkey" each list "Klucz dostępu". The English ones list "Passkey". An admin with an English browser sees "Klucz dostępu" for the Polish user's passkey.
 - **Narrow:** the narrow project runs every NAV §8 check in Polish as well, at 320 and 390 px.
 - **Gates:** every `iam-release` gate passes. The sign-in bundle grows by at most 10 KB gzipped over `v0.2.0`. `test/conformance/run.sh` exits 0, with its driver in English. Run `/security-review` before merge.
-- **Translation review:** the PR carries a two-column table, English and Polish, of every message. The owner approves the Polish before merge.
+- **Translation review:** Claude reviews every Polish message against LANG §5.7 and Appendix A before merge, and the security texts of LANG §6 against their English meaning. The owner is asked only about a wording choice Claude can't settle, as a question with options. There is no per-message approval and no EN/PL table in the PR (LANG §10).
 
 ## 9. Delivery
 
@@ -257,6 +257,9 @@ The owner reviews every Polish message before merge (LANG §8).
 - **`ui_locales`:** still ignored (was open item 2).
 - **Default passkey name:** in the page's language, "Klucz dostępu" in Polish. The UI sends it with the finish request (LANG §5.9; was open item 3).
 - **Terminology:** Appendix A as drafted, including "klucz dostępu", "dziennik audytu", "klient" for an OIDC client, and capitalized "Ty"/"Twój" (was open item 4).
+
+### Owner decisions during the build (2026-12-05)
+- **Translation review:** the owner doesn't approve the Polish message by message. Claude writes and reviews it (LANG §5.7, Appendix A) and asks the owner, with options, only where it can't settle a wording choice (LANG §8).
 
 ## 11. Open items
 

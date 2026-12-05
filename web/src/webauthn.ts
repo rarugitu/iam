@@ -15,7 +15,7 @@ const t = messages({
   },
   pl: {
     newPasskeyName: "Klucz dostępu",
-    cancelled: "Żądanie klucza dostępu zostało anulowane lub wygasło. Spróbuj ponownie.",
+    cancelled: "Anulowano lub upłynął czas oczekiwania na klucz dostępu. Spróbuj ponownie.",
     alreadyRegistered: "Ten klucz dostępu jest już zarejestrowany.",
     browserFailed: "Przeglądarka nie mogła tu użyć klucza dostępu. Spróbuj ponownie.",
   },

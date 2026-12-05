@@ -18,7 +18,7 @@ const reasons = messages({
   },
   pl: {
     client: "Aplikacja, która Cię tu przekierowała, nie jest zarejestrowana w\u00a0iam.",
-    redirect_uri: "Aplikacja, która Cię tu przekierowała, poprosiła iam o\u00a0powrót pod adres, którego iam nie zna.",
+    redirect_uri: "Aplikacja, która Cię tu przekierowała, poprosiła iam o\u00a0przekierowanie pod adres, którego iam nie zna.",
     request: "Nie udało się odczytać żądania logowania od aplikacji.",
     expired: "Żądanie logowania od aplikacji wygasło, zostało już użyte albo rozpoczęto je w\u00a0innej przeglądarce.",
   },

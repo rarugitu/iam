@@ -31,8 +31,8 @@ const t = messages({
     copyFailed: "Nie udało się skopiować. Zaznacz link i\u00a0skopiuj go ręcznie.",
     valid: (until, username) => (
       <>
-        Ważny do {until}, jednorazowy. Każdy, kto ma ten link, może zarejestrować klucz dostępu jako {username}:
-        przekaż go tylko tej osobie.
+        Ważny do {until}, jednorazowy. Każdy, kto ma ten link, może zarejestrować klucz dostępu do konta {username}:
+        przekaż go tylko osobie, do której należy to konto.
       </>
     ),
     reenrollEffect: (username) =>

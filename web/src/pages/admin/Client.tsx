@@ -87,25 +87,25 @@ const t = messages({
     allClients: "Wszyscy klienci",
     noClient: (client) => `Nie ma klienta ${client}. Mógł zostać usunięty.`,
     loading: "Wczytywanie klienta…",
-    uriAdded: (uri) => `Dodano ${uri}.`,
-    uriRemoved: (uri) => `Usunięto ${uri}.`,
+    uriAdded: (uri) => `Dodano adres ${uri}.`,
+    uriRemoved: (uri) => `Usunięto adres ${uri}.`,
     roleCreated: (role) => `Utworzono rolę ${role}.`,
     roleRenamed: (role, name) => `Zmieniono nazwę roli ${role} na ${name}.`,
     confirmDeleteRole: (role, client) =>
-      `Usunąć rolę ${role} klienta ${client}? Rola zostanie odebrana wszystkim kontom, które ją mają; aplikacje zobaczą to w\u00a0następnym tokenie (w\u00a0ciągu 10 minut).`,
+      `Usunąć rolę ${role} klienta ${client}? Rola zostanie odebrana wszystkim użytkownikom, którzy ją mają; aplikacje zobaczą to w\u00a0następnym tokenie (w\u00a0ciągu 10 minut).`,
     roleDeleted: (role) => `Usunięto rolę ${role}.`,
     confirmDelete: (client) =>
       `Usunąć klienta ${client} razem z\u00a0adresami przekierowania, rolami i\u00a0ich przypisaniami? Jego aplikacja nie będzie mogła już logować użytkowników. Tego nie można cofnąć.`,
     builtIn:
-      "Klient wbudowany. To tylko przestrzeń nazw dla roli admin samego iam: aplikacje nie mogą go używać do logowania użytkowników, a\u00a0jego ani jego roli admin nie można zmienić ani usunąć. Rolę admin przypisuje się i\u00a0odbiera na stronie użytkownika.",
+      "Klient wbudowany. Służy tylko jako przestrzeń nazw dla roli admin samego iam: aplikacje nie mogą przez niego logować użytkowników, a\u00a0klienta ani jego roli admin nie można zmienić ani usunąć. Rolę admin przypisuje się i\u00a0odbiera na stronie użytkownika.",
     redirectTitle: "Adresy przekierowania",
     redirectHint:
-      "Dokąd iam odsyła użytkowników po zalogowaniu. Dokładne dopasowanie: https albo http na 127.0.0.1, [::1] lub localhost (dowolny port) dla aplikacji natywnych i\u00a0programowania lokalnego, które zawsze wymagają klucza dostępu: trzymaj je w\u00a0osobnym kliencie deweloperskim. https na localhost, 127.0.0.1 lub [::1] to dokładne dopasowanie z\u00a0cichym logowaniem: tylko dla klientów deweloperskich. Bez symboli wieloznacznych.",
+      "Adresy, pod które iam odsyła użytkowników po zalogowaniu. Dokładne dopasowanie: https albo http na 127.0.0.1, [::1] lub localhost (dowolny port) dla aplikacji natywnych i\u00a0programowania lokalnego, które zawsze wymagają klucza dostępu: trzymaj je w\u00a0osobnym kliencie deweloperskim. https na localhost, 127.0.0.1 lub [::1] to dokładne dopasowanie z\u00a0cichym logowaniem: tylko dla klientów deweloperskich. Bez symboli wieloznacznych.",
     redirectLabel: "Nowy adres przekierowania",
     redirectAdd: "adres przekierowania",
     logoutTitle: "Adresy przekierowania po wylogowaniu",
     logoutHint:
-      "Dokąd iam może odesłać użytkowników po wylogowaniu z\u00a0aplikacji. Dokładne dopasowanie, łącznie z\u00a0portem (bez reguły dowolnego portu dla hostów loopback): https albo http na 127.0.0.1, [::1] lub localhost. Bez symboli wieloznacznych.",
+      "Adresy, pod które iam może odesłać użytkowników po wylogowaniu z\u00a0aplikacji. Dokładne dopasowanie, łącznie z\u00a0portem (bez reguły dowolnego portu dla hostów loopback): https albo http na 127.0.0.1, [::1] lub localhost. Bez symboli wieloznacznych.",
     logoutLabel: "Nowy adres przekierowania po wylogowaniu",
     logoutAdd: "adres przekierowania po wylogowaniu",
     roles: "Role",
@@ -126,7 +126,7 @@ const t = messages({
       </>
     ),
     newRole: "Nazwa nowej roli",
-    roleRule: "Od 1 do 64 znaków: małe litery, cyfry, kropka, podkreślenie i\u00a0łącznik.",
+    roleRule: "Od 1 do 64 znaków: małe litery, cyfry, kropka, podkreślnik i\u00a0łącznik.",
     createRole: "Utwórz rolę",
     deleteHeading: "Usuwanie",
     deleteHelp: "Usunięcie klienta usuwa jego adresy przekierowania, role i\u00a0wszystkie przypisania tych ról.",

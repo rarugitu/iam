@@ -50,7 +50,7 @@ const t = messages({
       </p>
     ),
     addSecond: "Dodaj drugi klucz dostępu",
-    addSecondText: " na innym urządzeniu lub kluczu bezpieczeństwa, aby móc się zalogować, gdy stracisz ten.",
+    addSecondText: " na innym urządzeniu lub kluczu bezpieczeństwa, aby nadal móc się logować, jeśli stracisz ten.",
     notUsable: "Nie można użyć linku",
     register: "Zarejestruj klucz dostępu",
     checking: "Sprawdzanie linku…",

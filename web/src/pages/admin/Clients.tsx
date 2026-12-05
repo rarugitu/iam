@@ -34,7 +34,7 @@ const t = messages({
     created: (client) => `Utworzono klienta ${client}. Otwórz go, aby dodać adresy przekierowania i\u00a0role.`,
     newClient: "client_id nowego klienta",
     clientRule:
-      "Jeden klient na aplikację, wspólny dla jej frontendu i\u00a0API. Od 1 do 64 znaków: małe litery, cyfry, kropka, podkreślenie i\u00a0łącznik. To odbiorca (audience) tokenów i\u00a0nie można go później zmienić.",
+      "Jeden klient na aplikację, wspólny dla jej frontendu i\u00a0API. Od 1 do 64 znaków: małe litery, cyfry, kropka, podkreślnik i\u00a0łącznik. To odbiorca (audience) tokenów i\u00a0nie można go później zmienić.",
     create: "Utwórz klienta",
     loading: "Wczytywanie klientów…",
     caption: "Klienci",

@@ -124,12 +124,13 @@ Nothing else is allowed. In particular there is no UI kit, no CSS framework, no 
   - Values are function parameters; markup inside a sentence is a function returning JSX. Never build HTML strings.
   - `/api/*` errors are codes (`{"error": "last_admin"}`, LANG §5.4); the UI holds their text. A new error needs a new code and its text in both languages.
   - Dates use the `i18n.ts` formats (page language, browser time zone). Data (usernames, passkey names, client IDs, audit entries) is never translated.
-  - Polish follows LANG §5.7 and Appendix A: gender-neutral (impersonal -no/-to forms, present tense; statuses agree with *konto*), informal imperative, capitalized "Ty"/"Twój", „…” quotes, a non-breaking space after one-letter words, "klucz dostępu" for passkey.
+  - Polish follows LANG §5.7 and Appendix A: gender-neutral (impersonal -no/-to forms, present tense; statuses agree with *konto*), informal imperative, capitalized "Ty"/"Twój", „…” quotes, a non-breaking space (`\u00a0`, or `&nbsp;` in JSX) after one-letter words, "klucz dostępu" for passkey. Write the no-break space as an escape, never as the raw character, so it stays visible.
+  - Claude owns the Polish (LANG §8, §10): write it and review it yourself; the owner doesn't approve messages one by one. Ask the owner, with options, only for a wording choice you can't settle.
 - Phones (NAV §5.6): one breakpoint at 40rem. Admin tables stack rows as labelled blocks: each cell gets a `data-label`, and the table gets explicit ARIA table roles. Text in the card may break anywhere. The `narrow` E2E project checks every page at 320 and 390 px.
 - Signed-in pages live under the `SignedIn` layout route (top bar, `useMe()`). Every other page uses `Page homeLink` unless it is part of an app's sign-in or logout (NAV §5.5).
 - The login route stays under 200 KB gzipped. Admin and passkey routes use `React.lazy`, and the QR encoder lives only in the admin chunk.
 - Target current and previous major versions of Chrome, Edge, Firefox and Safari. Meet WCAG 2.2 AA: labelled controls, logical focus order, errors announced via `aria-live`.
-- Check with `npm run build`: `tsc -b`, the literal-text check (`web/scripts/check-text.mjs`), then `vite build`.
+- Check with `npm run build`: `tsc -b`, the literal-text check (`web/scripts/check-text.mjs`, which also fails on a Polish one-letter word before a plain space), then `vite build`.
 
 ## YAGNI check (run before finishing any change)
 

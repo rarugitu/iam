@@ -46,7 +46,7 @@ function confirmText(page: Page, accept: boolean): Promise<string> {
 test("sign-in, sign-out, error and not-found pages", async ({ page }) => {
   await page.goto("/login");
   await expectPage(page, "Zaloguj się");
-  await expect(page.getByText("Użyj klucza dostępu na tym urządzeniu, telefonie lub kluczu bezpieczeństwa.")).toBeVisible();
+  await expect(page.getByText("Użyj klucza dostępu z tego urządzenia, telefonu lub klucza bezpieczeństwa.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Zaloguj się kluczem dostępu" })).toBeVisible();
 
   await page.goto("/signed-out");
@@ -70,7 +70,7 @@ test("sign-in, sign-out, error and not-found pages", async ({ page }) => {
 
   for (const [reason, text] of [
     ["client", "Aplikacja, która Cię tu przekierowała, nie jest zarejestrowana w iam."],
-    ["redirect_uri", "Aplikacja, która Cię tu przekierowała, poprosiła iam o powrót pod adres, którego iam nie zna."],
+    ["redirect_uri", "Aplikacja, która Cię tu przekierowała, poprosiła iam o przekierowanie pod adres, którego iam nie zna."],
     ["request", "Nie udało się odczytać żądania logowania od aplikacji."],
     [
       "expired",
@@ -215,7 +215,7 @@ test("an app's sign-in: the loopback notice and the second-passkey prompt", asyn
   await expectPage(page, "Zaloguj się");
   await expect(
     page.getByText(
-      `Aplikacja ${client} prosi o zalogowanie. Logowanie trafi do programu na tym urządzeniu pod adresem ${new URL(loopbackApp).host}.`,
+      `Aplikacja ${client} prosi o zalogowanie. Wynik logowania trafi do programu działającego na tym urządzeniu pod adresem ${new URL(loopbackApp).host}.`,
     ),
   ).toBeVisible();
   await expect(
@@ -227,7 +227,7 @@ test("an app's sign-in: the loopback notice and the second-passkey prompt", asyn
   await expectPage(page, "Dodaj drugi klucz dostępu");
   await expect(
     page.getByText(
-      "Masz tylko jeden klucz dostępu, a iam nie ma hasła, którego można by użyć zamiast niego. Dodaj klucz dostępu na innym urządzeniu lub kluczu bezpieczeństwa, aby móc się zalogować, gdy stracisz ten.",
+      "Masz tylko jeden klucz dostępu, a iam nie używa haseł, więc nie ma innego sposobu logowania. Dodaj klucz dostępu na innym urządzeniu lub kluczu bezpieczeństwa, aby nadal móc się logować, jeśli stracisz ten.",
     ),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Dodaj drugi klucz dostępu" })).toBeVisible();
@@ -252,7 +252,7 @@ test("admin: users, a user with its link panel and confirmations", async ({ page
   await expect(page.getByRole("status").first()).toHaveText(`Utworzono użytkownika ${invited}.`);
   const panel = page.getByRole("region", { name: `Link rejestracyjny dla użytkownika ${invited}` });
   await expect(panel).toContainText(
-    `Każdy, kto ma ten link, może zarejestrować klucz dostępu jako ${invited}: przekaż go tylko tej osobie.`,
+    `Każdy, kto ma ten link, może zarejestrować klucz dostępu do konta ${invited}: przekaż go tylko osobie, do której należy to konto.`,
   );
   await expect(panel.locator("time")).toHaveText(polishDate);
   await expect(panel.getByRole("button", { name: "Kopiuj link" })).toBeVisible();
@@ -319,7 +319,7 @@ test("admin: users, a user with its link panel and confirmations", async ({ page
   await page.getByRole("button", { name: "Wyłącz użytkownika" }).click();
   await expect(page.getByRole("status").first()).toHaveText(`Wyłączono użytkownika ${user.username}.`);
   await expect(page.locator(".facts dd").first()).toHaveText("Wyłączone");
-  await expect(page.getByText("Wyłączone konto nie może dostać linku. Najpierw włącz je ponownie.")).toBeVisible();
+  await expect(page.getByText("Dla wyłączonego konta nie można wydać linku. Najpierw włącz je ponownie.")).toBeVisible();
   await page.getByRole("button", { name: "Usuń klucz „Klucz dostępu”" }).click();
   const dialog = page.getByRole("dialog", { name: `Usunąć klucz „Klucz dostępu” użytkownika ${user.username}?` });
   await expect(dialog).toContainText(`Nie będzie można się nim już zalogować na konto ${user.username}.`);
@@ -359,11 +359,11 @@ test("admin: clients and a client", async ({ page, admin }) => {
   await page.getByLabel("Nowy adres przekierowania", { exact: true }).fill("http://app.example/cb");
   await page.getByRole("button", { name: "Dodaj adres przekierowania", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveText(
-    "Adres przekierowania musi być bezwzględnym adresem URI https z nazwą hosta pisaną małymi literami albo adresem http na 127.0.0.1, [::1] lub localhost; bez danych użytkownika, fragmentu, symboli wieloznacznych i spacji.",
+    "Adres przekierowania musi być bezwzględnym adresem URI https z nazwą hosta pisaną małymi literami albo adresem http na 127.0.0.1, [::1] lub localhost; bez danych użytkownika, fragmentu, symboli wieloznacznych ani spacji.",
   );
   await page.getByLabel("Nowy adres przekierowania", { exact: true }).fill(callback);
   await page.getByRole("button", { name: "Dodaj adres przekierowania", exact: true }).click();
-  await expect(page.getByRole("status")).toHaveText(`Dodano ${callback}.`);
+  await expect(page.getByRole("status")).toHaveText(`Dodano adres ${callback}.`);
 
   await page.getByLabel("Nazwa nowej roli").fill("reader");
   await page.getByRole("button", { name: "Utwórz rolę" }).click();
@@ -378,7 +378,7 @@ test("admin: clients and a client", async ({ page, admin }) => {
   let asked = confirmText(page, true);
   await page.getByRole("button", { name: "Usuń rolę viewer" }).click();
   expect(await asked).toBe(
-    `Usunąć rolę viewer klienta ${client}? Rola zostanie odebrana wszystkim kontom, które ją mają; aplikacje zobaczą to w następnym tokenie (w ciągu 10 minut).`,
+    `Usunąć rolę viewer klienta ${client}? Rola zostanie odebrana wszystkim użytkownikom, którzy ją mają; aplikacje zobaczą to w następnym tokenie (w ciągu 10 minut).`,
   );
   await expect(page.getByRole("status")).toHaveText("Usunięto rolę viewer.");
 
@@ -439,11 +439,11 @@ test("admin: the audit log and its verification sentences", async ({ page, admin
   for (const [answer, note] of [
     [
       { first: 13, head: 20, head_hash: hash, ok: true, rekeyed: 12 },
-      "Wpisy do 12 włącznie zapisano przy zastąpionym kluczu głównym i nie można ich zweryfikować. Najnowszy wpis audit.rekeyed wskazuje ostatni z nich i od niego zaczyna się weryfikacja. Jak inne wpisy, są one usuwane po rocznym okresie przechowywania.",
+      "Wpisy do 12 włącznie zapisano z użyciem zastąpionego klucza głównego, więc nie można ich zweryfikować. Najnowszy wpis audit.rekeyed wskazuje ostatni z nich i od niego zaczyna się weryfikacja. Tak jak pozostałe wpisy, zostaną usunięte po rocznym okresie przechowywania.",
     ],
     [
       { first: 40, head: 90, head_hash: hash, ok: true },
-      "Wpisy przed wpisem 40 usunięto po rocznym okresie przechowywania. Najnowszy wpis audit.pruned wskazuje ostatni usunięty i od niego zaczyna się weryfikacja.",
+      "Wpisy wcześniejsze niż 40 usunięto po rocznym okresie przechowywania. Najnowszy wpis audit.pruned wskazuje ostatni usunięty i od niego zaczyna się weryfikacja.",
     ],
   ] as const) {
     await page.route("**/api/admin/audit/verification", (route) => route.fulfill({ json: answer }));

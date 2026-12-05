@@ -76,7 +76,7 @@ const t = messages({
     ),
     addSecond: "Dodaj drugi klucz dostępu.",
     onlyOne:
-      " Masz tylko jeden, a\u00a0iam nie ma hasła, którego można by użyć zamiast niego. Dodaj klucz dostępu na innym urządzeniu lub kluczu bezpieczeństwa, aby móc się zalogować, gdy stracisz ten.",
+      " Masz tylko jeden, a\u00a0iam nie używa haseł, więc nie ma innego sposobu logowania. Dodaj klucz dostępu na innym urządzeniu lub kluczu bezpieczeństwa, aby nadal móc się logować, jeśli stracisz ten.",
     cantRemoveOnly: "Nie można usunąć jedynego klucza dostępu.",
     yourPasskeys: "Twoje klucze dostępu",
     nameLabel: "Nazwa klucza dostępu",

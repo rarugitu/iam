@@ -31,7 +31,7 @@ const t = messages({
     created: (username) => `Utworzono użytkownika ${username}.`,
     newUsername: "Nazwa nowego użytkownika",
     usernameRule:
-      "Od 1 do 64 znaków: małe litery, cyfry, kropka, podkreślenie i\u00a0łącznik. Nie można jej później zmienić.",
+      "Od 1 do 64 znaków: małe litery, cyfry, kropka, podkreślnik i\u00a0łącznik. Nie można jej później zmienić.",
     create: "Utwórz użytkownika",
     loading: "Wczytywanie użytkowników…",
     username: "Nazwa użytkownika",

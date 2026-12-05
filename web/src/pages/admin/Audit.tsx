@@ -109,9 +109,9 @@ const t = messages({
     failed: (seq, reason) =>
       `Weryfikacja nie powiodła się przy wpisie ${seq}: ${reason}. Dziennik został zmieniony poza iam.`,
     rekeyed: (last) =>
-      `Wpisy do ${last} włącznie zapisano przy zastąpionym kluczu głównym i\u00a0nie można ich zweryfikować. Najnowszy wpis audit.rekeyed wskazuje ostatni z\u00a0nich i\u00a0od niego zaczyna się weryfikacja. Jak inne wpisy, są one usuwane po rocznym okresie przechowywania.`,
+      `Wpisy do ${last} włącznie zapisano z\u00a0użyciem zastąpionego klucza głównego, więc nie można ich zweryfikować. Najnowszy wpis audit.rekeyed wskazuje ostatni z\u00a0nich i\u00a0od niego zaczyna się weryfikacja. Tak jak pozostałe wpisy, zostaną usunięte po rocznym okresie przechowywania.`,
     pruned: (first) =>
-      `Wpisy przed wpisem ${first} usunięto po rocznym okresie przechowywania. Najnowszy wpis audit.pruned wskazuje ostatni usunięty i\u00a0od niego zaczyna się weryfikacja.`,
+      `Wpisy wcześniejsze niż ${first} usunięto po rocznym okresie przechowywania. Najnowszy wpis audit.pruned wskazuje ostatni usunięty i\u00a0od niego zaczyna się weryfikacja.`,
     newestEntry: "Najnowszy wpis",
     itsHash: "Jego hash",
   },
