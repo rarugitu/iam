@@ -1,12 +1,17 @@
 # Progress
 
-STATUS: DONE
+STATUS: RUNNING
 
 `STATUS` is `RUNNING`, `DONE` (every PLAN.md task is `[x]` or `[!]` and nothing more can be built) or `BLOCKED` (every remaining `[ ]` task depends on a `[!]` one). The loop script stops on `DONE` or `BLOCKED`.
 
 ## Handoff notes
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
+
+### 2026-12-05 L.00 approved; milestone L planned (branch `lang`)
+- The owner approved `prd/prd-lang.md` (Draft v2) on 2026-12-05: English default, Polish picked from `navigator.languages`, no manual switch, `ui_locales` still ignored, new passkeys named in the page language ("Klucz dostępu"), Appendix A terms approved.
+- PLAN.md milestone L has L.01–L.10 and L.99. Branch `lang` starts at 01172d5 (v0.2.0, tagged).
+- Next: L.01 (CLAUDE.md, skills, loop prompt), then L.02 (`web/src/i18n.ts`).
 
 ### 2026-12-05 N.99 done: PR #8 open, CI green; STATUS: DONE
 - PR #8 (navi → main) is "Navigation and phone layouts (v0.2.0)". Auto-merge is on (squash, delete branch); it merges once a reviewer approves.
