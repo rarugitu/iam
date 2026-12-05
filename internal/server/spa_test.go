@@ -23,7 +23,15 @@ var testDist = fstest.MapFS{
 	"index.html":              {Data: []byte(testIndex)},
 	"assets/index-abc123.js":  {Data: []byte(testJS)},
 	"assets/index-def456.css": {Data: []byte(`body{}`)},
+	"favicon.ico":             {Data: []byte(testICO)},
+	"apple-touch-icon.png":    {Data: []byte(testPNG)},
 }
+
+// The icons from web/public: only their signatures matter here.
+const (
+	testICO = "\x00\x00\x01\x00\x01\x00"
+	testPNG = "\x89PNG\r\n\x1a\n"
+)
 
 // PRD §7: the embedded SPA. Client routes get index.html uncached, hashed
 // assets get a long immutable cache, and server paths never fall through
@@ -55,6 +63,10 @@ func TestSPA(t *testing.T) {
 		{"GET", "/assets/index-old999.js", 404, "", "text/plain", ""},
 		{"GET", "/assets/", 404, "", "text/plain", ""},
 		{"GET", "/assets", 404, "", "text/plain", ""},
+		// Top-level files from web/public: the icons. ".ico" isn't in
+		// Go's built-in type table, so its type may come from sniffing.
+		{"GET", "/favicon.ico", 200, "no-cache", "image/", testICO},
+		{"GET", "/apple-touch-icon.png", 200, "no-cache", "image/png", testPNG},
 		// Dotfiles are not served: the app loads instead.
 		{"GET", "/.gitkeep", 200, "no-cache", "text/html", testIndex},
 		// Server paths never fall through to the SPA, registered or not.

@@ -126,8 +126,9 @@ export function Users() {
       ) : (
         // Explicit table roles and data-label: on phones the rows stack
         // as labelled blocks (NAV §5.6), and CSS display changes drop
-        // table semantics in some browsers.
-        <table className="list" role="table">
+        // table semantics in some browsers. "users" adds the ornament
+        // before each username (styles.css).
+        <table className="list users" role="table">
           <caption className="visually-hidden">{t.title}</caption>
           <thead role="rowgroup">
             <tr role="row">

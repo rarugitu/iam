@@ -8,6 +8,12 @@ STATUS: DONE
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-05 Favicon and users-list ornament (branch `favi`, owner request outside the PRDs)
+- Icons from the owner's set (`.live/todo/iam_friendly_padlock_favicon_set_fixed.zip`, git-excluded). The set's padlock fills only ~40% of each canvas and its apple-touch-icon is transparent (iOS paints that black), so both files are re-cut from its 512 px master: `favicon.ico` (16/32/48, padlock at full height, transparent) and `apple-touch-icon.png` (180, white, padlock at 62% height).
+- PWA later: 62% keeps the padlock inside a maskable icon's 80% safe circle, so the same framing works for manifest icons at 192 and 512. The set's own `site.webmanifest` marks a transparent icon `maskable`; don't reuse it as is.
+- Users list: a ✦ (U+2726) before each username, drawn by CSS `.users a::before` with empty alt text, so link names stay exact (admin.spec's `exact: true` lookups pass in all three engines).
+- Checks: full E2E 356 passed; go vet/test green; release binary 14,352,544 B (unchanged); no login code change (Vite: index JS 91.13 kB gz).
+
 ### 2026-12-05 F.01, F.02 fixed; v0.3.1 PR #10 (branch `signout-race`)
 - v0.3.0 is tagged (2c20a37) and live; `.live/lang.mjs` checked every page the non-admin account reaches under 12 browser-language settings: all right, German and other unsupported languages get English.
 - That run found a pre-existing race (since NAV's top-bar Sign out): a 401 for a request still in flight sent the browser to /login instead of /signed-out. F.01: `api.ts` `logout()` suppresses the 401 redirect from the start of a sign-out; both sign-out buttons use it.

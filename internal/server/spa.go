@@ -50,8 +50,9 @@ func spa(dist fs.FS) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		// Other top-level files from web/public (none yet). Dotfiles such
-		// as the committed dist/.gitkeep are not served.
+		// Other top-level files from web/public: favicon.ico and
+		// apple-touch-icon.png. Dotfiles such as the committed
+		// dist/.gitkeep are not served.
 		if name := strings.TrimPrefix(p, "/"); name != "index.html" && !strings.HasPrefix(name, ".") &&
 			serveFile(w, r, dist, name, indexCacheControl) {
 			return

@@ -311,6 +311,17 @@ select {
   display: inline-block;
 }
 
+/* Users list: a four-pointed star before each username. It is left out of
+   the link's accessible name (the "/ ''" alternative text), and as an
+   inline block it doesn't take the link's underline. */
+.users a::before {
+  content: "\2726";
+  content: "\2726" / "";
+  display: inline-block;
+  margin-right: 0.4em;
+  font-size: 0.8em;
+}
+
 .list th,
 .list td {
   padding: 0.5rem 0.5rem 0.5rem 0;
