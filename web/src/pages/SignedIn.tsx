@@ -8,8 +8,28 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useOutletContext } from "react-router";
 import { get, post } from "../api";
+import { messages } from "../i18n";
 import { mePath, type Me } from "../me";
 import { BusyButton } from "./BusyButton";
+
+const t = messages({
+  en: {
+    main: "Main",
+    myPasskeys: "My passkeys",
+    admin: "Admin",
+    signedInAs: "Signed in as ",
+    signingOut: "Signing out…",
+    signOut: "Sign out",
+  },
+  pl: {
+    main: "Główna",
+    myPasskeys: "Moje klucze dostępu",
+    admin: "Administracja",
+    signedInAs: "Zalogowano jako ",
+    signingOut: "Wylogowywanie…",
+    signOut: "Wyloguj się",
+  },
+});
 
 type LogoutResponse = { redirect: string };
 
@@ -50,21 +70,21 @@ export function SignedIn() {
         <Link to="/passkeys" className="home">
           iam
         </Link>
-        <nav aria-label="Main">
-          <NavLink to="/passkeys">My passkeys</NavLink>
-          {me?.admin && <NavLink to="/admin">Admin</NavLink>}
+        <nav aria-label={t.main}>
+          <NavLink to="/passkeys">{t.myPasskeys}</NavLink>
+          {me?.admin && <NavLink to="/admin">{t.admin}</NavLink>}
         </nav>
         <div className="account">
           <span className="username">
             {me && (
               <>
-                <span className="visually-hidden">Signed in as </span>
+                <span className="visually-hidden">{t.signedInAs}</span>
                 {me.username}
               </>
             )}
           </span>
           <BusyButton type="button" className="secondary" onClick={signOut} busy={signingOut}>
-            {signingOut ? "Signing out…" : "Sign out"}
+            {signingOut ? t.signingOut : t.signOut}
           </BusyButton>
         </div>
         {/* Inserted only on a failure, so each page keeps one alert region of

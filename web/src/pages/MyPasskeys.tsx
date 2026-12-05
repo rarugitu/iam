@@ -14,7 +14,7 @@
 // (App.tsx): the login route stays small (PRD §7). Below the list it says
 // when the session ends at the latest, from the top bar's /api/me answer
 // (NAV §5.9): a fixed line, no timer and no extra request.
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { del, get, post, put } from "../api";
 import { useCeremony } from "../ceremony";
 import { newPasskeyName, passkeyError, registerPasskey, type CreationOptionsJSON } from "../webauthn";
@@ -22,7 +22,90 @@ import { BusyButton } from "./BusyButton";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Page } from "./Page";
 import { useMe } from "./SignedIn";
-import { date, dateTime } from "../i18n";
+import { date, dateTime, messages } from "../i18n";
+
+const t = messages({
+  en: {
+    title: "My passkeys",
+    loading: "Loading your passkeys…",
+    signedInAs: (username: string) => (
+      <p>
+        Signed in as <strong>{username}</strong>
+      </p>
+    ),
+    addSecond: "Add a second passkey.",
+    onlyOne:
+      " You have only one, and iam has no password to fall back on. Add a passkey on another device or a security key, so you can still sign in if you lose this one.",
+    cantRemoveOnly: "Your only passkey can't be removed.",
+    yourPasskeys: "Your passkeys",
+    nameLabel: "Passkey name",
+    save: "Save",
+    cancel: "Cancel",
+    added: (time: ReactNode) => <>Added {time}</>,
+    rename: (name: string) => (
+      <>
+        Rename<span className="visually-hidden"> {name}</span>
+      </>
+    ),
+    remove: (name: string) => (
+      <>
+        Remove<span className="visually-hidden"> {name}</span>
+      </>
+    ),
+    removeTitle: (name: string) => `Remove ${name}?`,
+    removeConfirm: "Remove passkey",
+    removeNoSignIn: "You can no longer sign in with it.",
+    removeSignsOut:
+      "Every other browser where you are signed in, including on the device that holds it, is signed out; apps there notice within 10 minutes. This browser stays signed in.",
+    waiting: "Waiting for your passkey…",
+    add: "Add a passkey",
+    addedDone: "Passkey added.",
+    renamedDone: "Passkey renamed.",
+    removedDone: (name: string) => `${name} removed.`,
+    sessionEnd: (time: ReactNode) => (
+      <>Signed in until {time}. 8 hours without activity signs you out sooner.</>
+    ),
+  },
+  pl: {
+    title: "Moje klucze dostępu",
+    loading: "Wczytywanie kluczy dostępu…",
+    signedInAs: (username) => (
+      <p>
+        Zalogowano jako <strong>{username}</strong>
+      </p>
+    ),
+    addSecond: "Dodaj drugi klucz dostępu.",
+    onlyOne:
+      " Masz tylko jeden, a\u00a0iam nie ma hasła, którego można by użyć zamiast niego. Dodaj klucz dostępu na innym urządzeniu lub kluczu bezpieczeństwa, aby móc się zalogować, gdy stracisz ten.",
+    cantRemoveOnly: "Nie można usunąć jedynego klucza dostępu.",
+    yourPasskeys: "Twoje klucze dostępu",
+    nameLabel: "Nazwa klucza dostępu",
+    save: "Zapisz",
+    cancel: "Anuluj",
+    added: (time) => <>Dodano {time}</>,
+    rename: (name) => (
+      <>
+        Zmień nazwę<span className="visually-hidden"> klucza „{name}”</span>
+      </>
+    ),
+    remove: (name) => (
+      <>
+        Usuń<span className="visually-hidden"> klucz „{name}”</span>
+      </>
+    ),
+    removeTitle: (name) => `Usunąć klucz „${name}”?`,
+    removeConfirm: "Usuń klucz dostępu",
+    removeNoSignIn: "Nie będzie można się nim już zalogować.",
+    removeSignsOut:
+      "Wszystkie inne przeglądarki, w\u00a0których trwa Twoja sesja, również na urządzeniu z\u00a0tym kluczem, zostaną wylogowane; aplikacje zauważą to w\u00a0ciągu 10 minut. Ta przeglądarka pozostanie zalogowana.",
+    waiting: "Oczekiwanie na klucz dostępu…",
+    add: "Dodaj klucz dostępu",
+    addedDone: "Dodano klucz dostępu.",
+    renamedDone: "Zmieniono nazwę klucza dostępu.",
+    removedDone: (name) => `Usunięto klucz „${name}”.`,
+    sessionEnd: (time) => <>Sesja trwa do {time}. Po 8 godzinach bez aktywności wygaśnie wcześniej.</>,
+  },
+});
 
 type Passkey = { id: number; name: string; created_at: number };
 type ListResponse = { username: string; passkeys: Passkey[] };
@@ -85,7 +168,7 @@ export function MyPasskeys() {
       } finally {
         ceremony.begin().catch(() => {});
       }
-    }, "Passkey added.");
+    }, t.addedDone);
     setBusy(undefined);
   }
 
@@ -108,7 +191,7 @@ export function MyPasskeys() {
       await put(`/api/passkeys/${id}`, { name: draft });
       closeRename(id);
       await load();
-    }, "Passkey renamed.");
+    }, t.renamedDone);
     setBusy(undefined);
   }
 
@@ -119,7 +202,7 @@ export function MyPasskeys() {
       await del(`/api/passkeys/${k.id}`);
       await load();
       ceremony.begin().catch(() => {});
-    }, `${k.name} removed.`);
+    }, t.removedDone(k.name));
     setBusy(undefined);
     // Removed, the button is gone; refused, it may be (the list reloads
     // only on success). Either way the heading is a stable place.
@@ -128,28 +211,26 @@ export function MyPasskeys() {
 
   if (!account) {
     return (
-      <Page title="My passkeys" error={error}>
-        <p>Loading your passkeys…</p>
+      <Page title={t.title} error={error}>
+        <p>{t.loading}</p>
       </Page>
     );
   }
   const only = account.passkeys.length === 1;
   return (
-    <Page title="My passkeys" error={error}>
-      <p>
-        Signed in as <strong>{account.username}</strong>
-      </p>
+    <Page title={t.title} error={error}>
+      {t.signedInAs(account.username)}
       {only && (
         <div className="note" id="only-passkey">
           <p>
-            <strong>Add a second passkey.</strong> You have only one, and iam has no password to fall back on. Add a
-            passkey on another device or a security key, so you can still sign in if you lose this one.
+            <strong>{t.addSecond}</strong>
+            {t.onlyOne}
           </p>
-          <p>Your only passkey can't be removed.</p>
+          <p>{t.cantRemoveOnly}</p>
         </div>
       )}
       <h2 id="passkeys-heading" ref={heading} tabIndex={-1}>
-        Your passkeys
+        {t.yourPasskeys}
       </h2>
       <ul className="passkeys" aria-labelledby="passkeys-heading">
         {account.passkeys.map((k) => {
@@ -158,7 +239,7 @@ export function MyPasskeys() {
             <li key={k.id}>
               {editing === k.id ? (
                 <form onSubmit={(e) => rename(e, k.id)}>
-                  <label htmlFor="passkey-name">Passkey name</label>
+                  <label htmlFor="passkey-name">{t.nameLabel}</label>
                   <input
                     id="passkey-name"
                     value={draft}
@@ -168,10 +249,10 @@ export function MyPasskeys() {
                   />
                   <div className="actions">
                     <BusyButton type="submit" busy={busy !== undefined}>
-                      Save
+                      {t.save}
                     </BusyButton>
                     <button type="button" className="secondary" onClick={() => closeRename(k.id)}>
-                      Cancel
+                      {t.cancel}
                     </button>
                   </div>
                 </form>
@@ -179,7 +260,7 @@ export function MyPasskeys() {
                 <>
                   <p className="passkey-name">{k.name}</p>
                   <p className="muted">
-                    Added <time dateTime={added.toISOString()}>{date.format(added)}</time>
+                    {t.added(<time dateTime={added.toISOString()}>{date.format(added)}</time>)}
                   </p>
                   <div className="actions">
                     <BusyButton
@@ -194,7 +275,7 @@ export function MyPasskeys() {
                         }
                       }}
                     >
-                      Rename<span className="visually-hidden"> {k.name}</span>
+                      {t.rename(k.name)}
                     </BusyButton>
                     <BusyButton
                       type="button"
@@ -204,7 +285,7 @@ export function MyPasskeys() {
                       disabled={only}
                       aria-describedby={only ? "only-passkey" : undefined}
                     >
-                      Remove<span className="visually-hidden"> {k.name}</span>
+                      {t.remove(k.name)}
                     </BusyButton>
                   </div>
                 </>
@@ -215,21 +296,18 @@ export function MyPasskeys() {
       </ul>
       {removing && (
         <ConfirmDialog
-          title={`Remove ${removing.key.name}?`}
-          confirm="Remove passkey"
+          title={t.removeTitle(removing.key.name)}
+          confirm={t.removeConfirm}
           opener={removing.opener}
           onConfirm={() => remove(removing.key)}
           onCancel={() => setRemoving(undefined)}
         >
-          <p>You can no longer sign in with it.</p>
-          <p>
-            Every other browser where you are signed in, including on the device that holds it, is signed out; apps
-            there notice within 10 minutes. This browser stays signed in.
-          </p>
+          <p>{t.removeNoSignIn}</p>
+          <p>{t.removeSignsOut}</p>
         </ConfirmDialog>
       )}
       <BusyButton type="button" onClick={add} busy={busy !== undefined}>
-        {busy === "add" ? "Waiting for your passkey…" : "Add a passkey"}
+        {busy === "add" ? t.waiting : t.add}
       </BusyButton>
       <p className="status" role="status">
         {status}
@@ -245,8 +323,7 @@ function SessionEnd({ endsAt }: { endsAt: number }) {
   const end = new Date(endsAt * 1000);
   return (
     <p className="muted session-end">
-      Signed in until <time dateTime={end.toISOString()}>{dateTime.format(end)}</time>. 8 hours without activity
-      signs you out sooner.
+      {t.sessionEnd(<time dateTime={end.toISOString()}>{dateTime.format(end)}</time>)}
     </p>
   );
 }
