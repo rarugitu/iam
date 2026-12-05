@@ -97,17 +97,25 @@ type addPasskeyFinishRequest struct {
 	// Credential is the PublicKeyCredential from navigator.credentials.create
 	// as JSON (toJSON(), binary fields base64url).
 	Credential json.RawMessage `json:"credential"`
+	// Name is the new passkey's name in the page's language (LANG §5.9).
+	Name string `json:"name"`
 }
 
 // AddPasskeyFinish handles POST /api/passkeys/finish: it verifies the new
 // passkey against the ceremony bound to this browser, which must have been
 // started for this user, stores it and answers 201 {passkey} (PRD §5.2).
-// 400 when the ceremony is missing or expired or the passkey is rejected,
+// 400 for a missing or bad name (LANG §5.9), and when the ceremony is
+// missing or expired or the passkey is rejected,
 // 409 for a passkey already registered (even when its ceremony is used
 // up: refuseUnlessStored) or one too many.
 func (a *API) AddPasskeyFinish(w http.ResponseWriter, r *http.Request, by audit.Actor) {
 	var req addPasskeyFinishRequest
 	if !decodeJSON(w, r, &req) {
+		return
+	}
+	// A bad name is refused before the ceremony is used up (LANG §5.9).
+	if !authn.ValidPasskeyName(req.Name) {
+		writeError(w, http.StatusBadRequest, codeInvalidPasskeyName)
 		return
 	}
 	ctx := r.Context()
@@ -128,7 +136,7 @@ func (a *API) AddPasskeyFinish(w http.ResponseWriter, r *http.Request, by audit.
 	var k authn.Passkey
 	if err := a.log.Write(ctx, a.store, func(tx *audit.Tx) error {
 		var err error
-		k, err = authn.AddPasskey(ctx, tx, by, a.now(), cred)
+		k, err = authn.AddPasskey(ctx, tx, by, a.now(), cred, req.Name)
 		return err
 	}); err != nil {
 		a.selfError(w, r, err)

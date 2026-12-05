@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { ApiError, post } from "../api";
 import { useCeremony } from "../ceremony";
-import { passkeyError, registerPasskey, type CreationOptionsJSON } from "../webauthn";
+import { newPasskeyName, passkeyError, registerPasskey, type CreationOptionsJSON } from "../webauthn";
 import { BusyButton } from "./BusyButton";
 import { Page } from "./Page";
 
@@ -66,7 +66,7 @@ export function Enroll() {
     setError("");
     try {
       await registerPasskey((ceremony.take() ?? (await ceremony.fresh())).options, (credential) =>
-        post("/api/enroll/finish", { token, credential }),
+        post("/api/enroll/finish", { token, credential, name: newPasskeyName }),
       );
       setDone(true);
     } catch (err) {

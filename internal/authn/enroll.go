@@ -16,10 +16,6 @@ import (
 	"github.com/rarugitu/iam/internal/session"
 )
 
-// DefaultPasskeyName labels a passkey stored at enrollment. The user can
-// rename it later (PRD §5.7, My passkeys).
-const DefaultPasskeyName = "Passkey"
-
 // ErrPasskeyRegistered: the credential ID is already stored, for this or
 // another user. Credential IDs are unique (PRD §5.2: a passkey belongs to
 // one user).
@@ -72,9 +68,17 @@ func LookupLink(ctx context.Context, tx *sql.Tx, now time.Time, token string) (L
 // passkeys and sessions. The enrollment is audited as user.enrolled with
 // the user as actor. The caller signs the user in within the same tx.
 //
-// Errors: ErrInvalidLink (also when the link isn't sub's), and
-// ErrPasskeyRegistered.
-func Enroll(ctx context.Context, tx *audit.Tx, clientIP string, now time.Time, token, sub string, cred *webauthn.Credential) (Link, error) {
+// The passkey is named name, which the page sends in its own language
+// (LANG §5.9) and which must pass the rename rules; it is checked before
+// anything is touched.
+//
+// Errors: ErrInvalidPasskeyName, ErrInvalidLink (also when the link isn't
+// sub's), and ErrPasskeyRegistered.
+func Enroll(ctx context.Context, tx *audit.Tx, clientIP string, now time.Time, token, sub string, cred *webauthn.Credential, name string) (Link, error) {
+	name, ok := passkeyName(name)
+	if !ok {
+		return Link{}, ErrInvalidPasskeyName
+	}
 	l, err := ConsumeLink(ctx, tx, now, token)
 	if err != nil {
 		return Link{}, err
@@ -98,7 +102,7 @@ func Enroll(ctx context.Context, tx *audit.Tx, clientIP string, now time.Time, t
 			return Link{}, err
 		}
 	}
-	if _, err := storePasskey(ctx, tx, now, sub, cred, DefaultPasskeyName); err != nil {
+	if _, err := storePasskey(ctx, tx, now, sub, cred, name); err != nil {
 		return Link{}, err
 	}
 	// ConsumeLink refuses disabled users, so this is invited → active

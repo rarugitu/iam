@@ -222,7 +222,7 @@ func TestAdminListAndGetUser(t *testing.T) {
 		t.Fatalf("get = %+v", resp)
 	}
 	p := resp.Passkeys[0]
-	if p.ID != e.passkeyID(k.ID) || p.Name != authn.DefaultPasskeyName || p.CreatedAt == 0 {
+	if p.ID != e.passkeyID(k.ID) || p.Name != testPasskeyName || p.CreatedAt == 0 {
 		t.Errorf("passkey = %+v", p)
 	}
 	// Credential IDs stay private (see authn.Passkey).

@@ -202,10 +202,35 @@ func (b *browser) begin(token string) (*httptest.ResponseRecorder, *beginRespons
 	return w, &resp
 }
 
+// testPasskeyName is the name the tests' pages send for a new passkey: the
+// Polish default, so a name outside ASCII is the norm (LANG §5.9).
+const testPasskeyName = "Klucz dostępu"
+
+// badPasskeyNames fail the rename rules; nil leaves the field out.
+func badPasskeyNames() map[string]any {
+	return map[string]any{
+		"missing":             nil,
+		"empty":               "",
+		"blank":               "   ",
+		"65 characters":       strings.Repeat("ą", authn.MaxPasskeyNameLen+1),
+		"control character":   "Klucz\x07",
+		"invisible character": "Klucz\u200b",
+	}
+}
+
 func (b *browser) finish(token string, credential []byte) *httptest.ResponseRecorder {
 	b.e.t.Helper()
-	return b.post(b.e.api.EnrollFinish, "/api/enroll/finish",
-		map[string]any{"token": token, "credential": json.RawMessage(credential)})
+	return b.finishNamed(token, credential, testPasskeyName)
+}
+
+// finishNamed sends name as the new passkey's name, or no name if nil.
+func (b *browser) finishNamed(token string, credential []byte, name any) *httptest.ResponseRecorder {
+	b.e.t.Helper()
+	body := map[string]any{"token": token, "credential": json.RawMessage(credential)}
+	if name != nil {
+		body["name"] = name
+	}
+	return b.post(b.e.api.EnrollFinish, "/api/enroll/finish", body)
 }
 
 // enroll runs begin and finish with k and requires success.
@@ -309,6 +334,45 @@ func TestEnroll(t *testing.T) {
 // the browser or a proxy resends) gets 409, not the used-up link's 404 or
 // the used-up ceremony's 400: the page tells the device to drop a passkey
 // refused with those (PRD §5.2, M4.R5), which would lock the user out.
+// TestEnrollFinishPasskeyName: the page names the new passkey (LANG §5.9).
+// A missing or bad name is refused before the link or the ceremony is
+// touched, so nothing changes and the very same passkey then enrolls with
+// a good name (LANG §6).
+func TestEnrollFinishPasskeyName(t *testing.T) {
+	e := newTestEnv(t)
+	alice, token := e.invite("alice")
+	b := e.browser()
+	w, resp := b.begin(token)
+	if resp == nil {
+		t.Fatalf("begin: %d %s", w.Code, w.Body)
+	}
+	credential := authntest.New(t, []byte(alice)).Create(t, &resp.Options, testIssuer)
+	before := e.count(`SELECT count(*) FROM audit_log`)
+	for what, name := range badPasskeyNames() {
+		t.Run(what, func(t *testing.T) {
+			wantStatus(t, b.finishNamed(token, credential, name), http.StatusBadRequest, codeInvalidPasskeyName)
+			if n := e.count(`SELECT count(*) FROM passkeys`); n != 0 {
+				t.Errorf("%d passkeys stored", n)
+			}
+			if n := e.count(`SELECT count(*) FROM invites`); n != 1 {
+				t.Error("link consumed")
+			}
+			if n := e.count(`SELECT count(*) FROM audit_log`); n != before {
+				t.Errorf("audit grew from %d to %d", before, n)
+			}
+			if _, ok := b.cookies[authn.CeremonyCookieName]; !ok || b.signedIn(alice) {
+				t.Error("the ceremony was used up or the user signed in")
+			}
+		})
+	}
+	if w := b.finish(token, credential); w.Code != http.StatusNoContent {
+		t.Fatalf("finish with a good name: %d %s", w.Code, w.Body)
+	}
+	if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ? AND name = ?`, alice, testPasskeyName); n != 1 {
+		t.Errorf("passkey not stored as %q", testPasskeyName)
+	}
+}
+
 func TestEnrollFinishResent(t *testing.T) {
 	for _, kind := range []string{authn.LinkEnroll, authn.LinkReenroll} {
 		t.Run(kind, func(t *testing.T) {

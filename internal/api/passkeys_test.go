@@ -49,8 +49,17 @@ func (b *browser) addBegin() *protocol.CredentialCreation {
 
 func (b *browser) addFinish(credential []byte) *httptest.ResponseRecorder {
 	b.e.t.Helper()
-	return b.self(b.e.api.AddPasskeyFinish, "POST", "/api/passkeys/finish",
-		map[string]any{"credential": json.RawMessage(credential)})
+	return b.addFinishNamed(credential, testPasskeyName)
+}
+
+// addFinishNamed sends name as the new passkey's name, or no name if nil.
+func (b *browser) addFinishNamed(credential []byte, name any) *httptest.ResponseRecorder {
+	b.e.t.Helper()
+	body := map[string]any{"credential": json.RawMessage(credential)}
+	if name != nil {
+		body["name"] = name
+	}
+	return b.self(b.e.api.AddPasskeyFinish, "POST", "/api/passkeys/finish", body)
 }
 
 // addPasskey adds k as a passkey of the signed-in user and returns its
@@ -82,7 +91,7 @@ func TestMyPasskeysList(t *testing.T) {
 	_, k, b := e.enrolled("alice")
 	e.enrolled("bob")
 	got := b.myPasskeys()
-	if got.Username != "alice" || len(got.Passkeys) != 1 || got.Passkeys[0].Name != authn.DefaultPasskeyName ||
+	if got.Username != "alice" || len(got.Passkeys) != 1 || got.Passkeys[0].Name != testPasskeyName ||
 		got.Passkeys[0].ID != e.passkeyID(k.ID) || got.Passkeys[0].CreatedAt != e.clock.Unix() {
 		t.Errorf("GET /api/passkeys = %+v", got)
 	}
@@ -90,6 +99,36 @@ func TestMyPasskeysList(t *testing.T) {
 	w := b.self(e.api.MyPasskeys, "GET", "/api/passkeys", nil)
 	if bytes.Contains(w.Body.Bytes(), []byte(base64.RawURLEncoding.EncodeToString(k.ID))) {
 		t.Error("the response contains the credential ID")
+	}
+}
+
+// TestAddPasskeyFinishName: a missing or bad name is refused before the
+// ceremony is used up and stores nothing (LANG §5.9, §6); the very same
+// passkey then adds with a good name.
+func TestAddPasskeyFinishName(t *testing.T) {
+	e := newTestEnv(t)
+	sub, _, b := e.enrolled("alice")
+	credential := authntest.New(t, []byte(sub)).Create(t, b.addBegin(), testIssuer)
+	before := e.count(`SELECT count(*) FROM audit_log`)
+	for what, name := range badPasskeyNames() {
+		t.Run(what, func(t *testing.T) {
+			wantStatus(t, b.addFinishNamed(credential, name), http.StatusBadRequest, codeInvalidPasskeyName)
+			if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, sub); n != 1 {
+				t.Errorf("%d passkeys, want 1", n)
+			}
+			if n := e.count(`SELECT count(*) FROM audit_log`); n != before {
+				t.Errorf("audit grew from %d to %d", before, n)
+			}
+		})
+	}
+	w := b.addFinishNamed(credential, "Passkey")
+	if w.Code != http.StatusCreated {
+		t.Fatalf("finish with a good name: %d %s", w.Code, w.Body)
+	}
+	if added := decode[struct {
+		Passkey passkeyJSON `json:"passkey"`
+	}](t, w).Passkey; added.Name != "Passkey" {
+		t.Errorf("added %+v", added)
 	}
 }
 
@@ -110,7 +149,7 @@ func TestAddPasskey(t *testing.T) {
 	added := decode[struct {
 		Passkey passkeyJSON `json:"passkey"`
 	}](t, w).Passkey
-	if added.ID != e.passkeyID(k2.ID) || added.Name != authn.DefaultPasskeyName {
+	if added.ID != e.passkeyID(k2.ID) || added.Name != testPasskeyName {
 		t.Errorf("added %+v", added)
 	}
 	if got := b.myPasskeys().Passkeys; len(got) != 2 || got[1].ID != added.ID {

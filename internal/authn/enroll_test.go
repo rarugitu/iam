@@ -22,6 +22,22 @@ import (
 
 const testClientIP = "10.0.0.9:51000"
 
+// testPasskeyName is the name the tests' pages send for a new passkey: the
+// Polish default, so a name outside ASCII is the norm (LANG §5.9).
+const testPasskeyName = "Klucz dostępu"
+
+// badPasskeyNames fail the rename rules, so Enroll and AddPasskey refuse
+// them before anything is stored (LANG §5.9, §6).
+func badPasskeyNames() map[string]string {
+	return map[string]string{
+		"missing":             "",
+		"blank":               "   ",
+		"65 characters":       strings.Repeat("ą", MaxPasskeyNameLen+1),
+		"control character":   "Klucz\x07",
+		"invisible character": "Klucz\u200b",
+	}
+}
+
 // fakeCred is a credential as a registration ceremony would return it. The
 // key bytes are opaque to Enroll.
 func fakeCred(t *testing.T, signCount uint32, backupEligible bool) *webauthn.Credential {
@@ -47,10 +63,14 @@ func (e *env) lookup(token string, now time.Time) (Link, error) {
 }
 
 func (e *env) enroll(token, sub string, cred *webauthn.Credential, now time.Time) (Link, error) {
+	return e.enrollNamed(token, sub, cred, now, testPasskeyName)
+}
+
+func (e *env) enrollNamed(token, sub string, cred *webauthn.Credential, now time.Time, name string) (Link, error) {
 	var l Link
 	err := e.write(func(ctx context.Context, tx *audit.Tx) error {
 		var err error
-		l, err = Enroll(ctx, tx, testClientIP, now, token, sub, cred)
+		l, err = Enroll(ctx, tx, testClientIP, now, token, sub, cred, name)
 		return err
 	})
 	return l, err
@@ -197,7 +217,7 @@ func TestEnrollInvited(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(id, cred.ID) || sub != alice || !bytes.Equal(pub, cred.PublicKey) ||
-		count != 5 || be != 1 || name != DefaultPasskeyName || ctm != now.Unix() {
+		count != 5 || be != 1 || name != testPasskeyName || ctm != now.Unix() {
 		t.Errorf("passkey row = %x %s %x %d %d %q %d", id, sub, pub, count, be, name, ctm)
 	}
 	if n := e.count(`SELECT count(*) FROM invites`); n != 0 {
@@ -335,6 +355,44 @@ func TestEnrollRefusedRollsBack(t *testing.T) {
 	// The link still works afterwards.
 	if _, err := e.enroll(link.Token, alice, fakeCred(t, 0, true), t0); err != nil {
 		t.Errorf("enroll after refusals: %v", err)
+	}
+}
+
+// TestEnrollPasskeyName: the page names the passkey (LANG §5.9). A name
+// that fails the rename rules is refused before the link is consumed, so
+// nothing changes and the link still works; a good one is stored trimmed.
+func TestEnrollPasskeyName(t *testing.T) {
+	e := newEnv(t)
+	alice := e.user("alice", rbac.StatusInvited)
+	link := e.mustIssue(alice, t0)
+	before := e.count(`SELECT count(*) FROM audit_log`)
+	for what, name := range badPasskeyNames() {
+		t.Run(what, func(t *testing.T) {
+			if _, err := e.enrollNamed(link.Token, alice, fakeCred(t, 0, true), t0, name); !errors.Is(err, ErrInvalidPasskeyName) {
+				t.Fatalf("err = %v, want ErrInvalidPasskeyName", err)
+			}
+			if n := e.count(`SELECT count(*) FROM invites WHERE user_sub = ?`, alice); n != 1 {
+				t.Errorf("link consumed by a refused name")
+			}
+			if n := e.count(`SELECT count(*) FROM passkeys`); n != 0 {
+				t.Errorf("%d passkeys stored", n)
+			}
+			if s := e.status(alice); s != rbac.StatusInvited {
+				t.Errorf("alice is %s", s)
+			}
+			if n := e.count(`SELECT count(*) FROM audit_log`); n != before {
+				t.Errorf("audit grew from %d to %d", before, n)
+			}
+		})
+	}
+	if _, err := e.enrollNamed(link.Token, alice, fakeCred(t, 0, true), t0, "  Klucz dostępu  "); err != nil {
+		t.Fatalf("enroll after refusals: %v", err)
+	}
+	var name string
+	if err := e.store.Read(t.Context(), func(tx *sql.Tx) error {
+		return tx.QueryRowContext(t.Context(), `SELECT name FROM passkeys WHERE user_sub = ?`, alice).Scan(&name)
+	}); err != nil || name != "Klucz dostępu" {
+		t.Errorf("stored name %q (%v), want it trimmed", name, err)
 	}
 }
 
@@ -485,7 +543,7 @@ func TestReenrollRefusedRollsBack(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			var passkeys, sessions int
 			err := e.write(func(ctx context.Context, tx *audit.Tx) error {
-				_, err := Enroll(ctx, tx, testClientIP, c.now, c.token, bob, c.cred)
+				_, err := Enroll(ctx, tx, testClientIP, c.now, c.token, bob, c.cred, testPasskeyName)
 				// Still inside the transaction, before the rollback.
 				if qerr := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM passkeys WHERE user_sub = ?),
 					(SELECT count(*) FROM sessions WHERE user_sub = ?)`, bob, bob).Scan(&passkeys, &sessions); qerr != nil {

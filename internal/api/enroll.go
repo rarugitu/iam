@@ -34,6 +34,8 @@ type enrollFinishRequest struct {
 	// Credential is the PublicKeyCredential from navigator.credentials.create
 	// as JSON (toJSON(), binary fields base64url).
 	Credential json.RawMessage `json:"credential"`
+	// Name is the new passkey's name in the page's language (LANG §5.9).
+	Name string `json:"name"`
 }
 
 // EnrollBegin handles POST /api/enroll/begin (PRD §5.2): it checks the
@@ -75,13 +77,20 @@ func (a *API) EnrollBegin(w http.ResponseWriter, r *http.Request) {
 // user as actor: their sign-in replaced it. Answers 204 with the session
 // cookie.
 //
-// 404 for an unusable link, 400 when the ceremony is missing or expired or
-// the passkey is rejected, 409 for a passkey already registered, also in
+// 400 invalid_passkey_name for a missing or bad name (LANG §5.9), 404 for
+// an unusable link, 400 when the ceremony is missing or expired or the
+// passkey is rejected, 409 for a passkey already registered, also in
 // place of the 404 or the missing-ceremony 400 (refuseUnlessStored). On
 // every error the link stays usable.
 func (a *API) EnrollFinish(w http.ResponseWriter, r *http.Request) {
 	var req enrollFinishRequest
 	if !decodeJSON(w, r, &req) {
+		return
+	}
+	// A bad name is refused before the link or the ceremony is touched, so
+	// both stay usable (LANG §5.9).
+	if !authn.ValidPasskeyName(req.Name) {
+		writeError(w, http.StatusBadRequest, codeInvalidPasskeyName)
 		return
 	}
 	ctx := r.Context()
@@ -115,7 +124,7 @@ func (a *API) EnrollFinish(w http.ResponseWriter, r *http.Request) {
 	now := a.now()
 	var id string
 	err = a.log.Write(ctx, a.store, func(tx *audit.Tx) error {
-		if _, err := authn.Enroll(ctx, tx, r.RemoteAddr, now, req.Token, l.UserSub, cred); err != nil {
+		if _, err := authn.Enroll(ctx, tx, r.RemoteAddr, now, req.Token, l.UserSub, cred, req.Name); err != nil {
 			return err
 		}
 		if c, err := r.Cookie(session.CookieName); err == nil {

@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { del, get, post, put } from "../api";
 import { useCeremony } from "../ceremony";
-import { passkeyError, registerPasskey, type CreationOptionsJSON } from "../webauthn";
+import { newPasskeyName, passkeyError, registerPasskey, type CreationOptionsJSON } from "../webauthn";
 import { BusyButton } from "./BusyButton";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Page } from "./Page";
@@ -79,7 +79,7 @@ export function MyPasskeys() {
     await change(async () => {
       try {
         await registerPasskey(ceremony.take() ?? (await ceremony.fresh()), (credential) =>
-          post("/api/passkeys/finish", { credential }),
+          post("/api/passkeys/finish", { credential, name: newPasskeyName }),
         );
         await load();
       } finally {
