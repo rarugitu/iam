@@ -28,8 +28,8 @@ const t = messages({
 // request sends a same-origin request, with body as JSON when given, and
 // returns the decoded JSON response, or undefined for 204. Errors carry
 // the text for the server's {"error": "<code>"} in the page's language
-// (LANG §5.4). A 401
-// means the session ended: the browser goes to the login page.
+// (LANG §5.4). A 401 means the session ended: the browser goes to the
+// login page, unless a sign-out is under way (see logout).
 export function request<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
   return send<T>(method, path, body, true);
 }
@@ -44,6 +44,29 @@ export async function getIfSignedIn<T>(path: string): Promise<T | undefined> {
     if (err instanceof ApiError && err.status === 401) {
       return undefined;
     }
+    throw err;
+  }
+}
+
+// signingOut is set from the moment logout starts. The session ends then,
+// so a request the page still has in flight may come back 401; sending the
+// browser to /login for it would cut into the sign-out's own redirect,
+// which is where the browser must go (NAV §5.4, PRD §5.3).
+let signingOut = false;
+
+// logout ends the session (POST /api/logout, which never answers 401) and
+// returns where the browser goes next: /signed-out, or an app's
+// post-logout redirect URI. Both sign-out buttons use it.
+export async function logout(body: {
+  client_id?: string;
+  post_logout_redirect_uri?: string;
+  state?: string;
+}): Promise<string> {
+  signingOut = true;
+  try {
+    return (await request<{ redirect: string }>("POST", "/api/logout", body)).redirect;
+  } catch (err) {
+    signingOut = false;
     throw err;
   }
 }
@@ -66,7 +89,7 @@ async function send<T>(
     throw new ApiError(0, t.unreachable);
   }
   if (res.status === 401) {
-    if (signInOn401) {
+    if (signInOn401 && !signingOut) {
       window.location.assign("/login");
     }
     throw new ApiError(401, t.sessionEnded);
