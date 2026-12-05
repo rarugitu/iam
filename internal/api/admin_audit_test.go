@@ -168,7 +168,7 @@ func TestAuditStatus(t *testing.T) {
 	// Verification is incremental: an entry the last check verified is
 	// not reread, but one deleted shows at once.
 	e.exec(`DELETE FROM audit_log WHERE seq = 1`)
-	if st := status(); st.OK || st.Head != head || st.BrokenSeq != 1 || st.Reason != "missing" {
+	if st := status(); st.OK || st.Head != head || st.BrokenSeq != 1 || st.Reason != audit.FailMissing {
 		t.Errorf("deleted entry: %+v", st)
 	}
 }

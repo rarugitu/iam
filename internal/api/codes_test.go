@@ -71,6 +71,44 @@ func TestCodesHaveUIText(t *testing.T) {
 	}
 }
 
+// TestVerificationReasonsHaveUIText does the same for the audit chain's
+// failure codes, which GET /api/admin/audit/verification returns as reason
+// (LANG §5.4) and the audit page turns into text.
+func TestVerificationReasonsHaveUIText(t *testing.T) {
+	const page = "../../web/src/pages/admin/Audit.tsx"
+	src, err := os.ReadFile(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), "../audit/audit.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.CONST {
+			continue
+		}
+		for _, s := range g.Specs {
+			v := s.(*ast.ValueSpec)
+			for i, name := range v.Names {
+				if !strings.HasPrefix(name.Name, "Fail") {
+					continue
+				}
+				code, _ := strconv.Unquote(v.Values[i].(*ast.BasicLit).Value)
+				n++
+				if !regexp.MustCompile(`(?m)^\s+` + code + `:`).Match(src) {
+					t.Errorf("%s has no text for verification code %q", page, code)
+				}
+			}
+		}
+	}
+	if n != 6 {
+		t.Errorf("audit.go has %d Fail* codes, want the 6 of LANG §5.4", n)
+	}
+}
+
 // TestErrorsAreCodes fails when a handler passes writeError anything but
 // a code constant (or the code parameter that carries one): a literal
 // sentence would reach the page untranslated (LANG §5.4).

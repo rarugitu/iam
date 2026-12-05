@@ -125,14 +125,14 @@ func (l *Log) anchorEntry(ctx context.Context, tx *sql.Tx, query string, args ..
 		return nil, 0, err
 	}
 	if !hmac.Equal(e.Hash, l.mac(e)) {
-		return nil, 0, &ChainError{Seq: e.Seq, Reason: "hash does not match the entry"}
+		return nil, 0, chainError(e.Seq, FailHash)
 	}
 	a := anchor{at: e.Time}
 	if _, err := fmt.Sscanf(e.Details, anchorFormat, &a.seq, &a.hash); err != nil ||
 		a.seq < 1 || a.seq >= e.Seq || len(a.hash) != hashSize ||
 		fmt.Sprintf(anchorFormat, a.seq, a.hash) != e.Details ||
 		(e.Action == ActionRekeyed && (a.seq != e.Seq-1 || !bytes.Equal(a.hash, e.PrevHash))) {
-		return nil, 0, &ChainError{Seq: e.Seq, Reason: "malformed " + e.Action + " entry"}
+		return nil, 0, &ChainError{Seq: e.Seq, Code: FailMalformedAnchor, Reason: "malformed " + e.Action + " entry"}
 	}
 	return &a, e.Seq, nil
 }

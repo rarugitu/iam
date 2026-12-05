@@ -8,7 +8,7 @@ import { Link as RouterLink, useSearchParams } from "react-router";
 import { get } from "../../api";
 import { Page } from "../Page";
 import { AdminNav } from "./AdminNav";
-import { longDateTime } from "../../i18n";
+import { longDateTime, messages } from "../../i18n";
 import { apiAuditPath, auditPath, errorText } from "./admin";
 
 type Entry = {
@@ -36,6 +36,32 @@ type Verification = {
 };
 
 const actorLabel: Record<string, string> = { cli: "CLI", system: "system" };
+
+// Why verification failed: the audit chain's failure codes, which the API
+// returns as reason (internal/audit Fail*, LANG §5.4). internal/api's
+// TestVerificationReasonsHaveUIText fails if a code has no line here.
+const reasons = messages({
+  en: {
+    missing: "missing",
+    prev_hash_mismatch: "prev_hash does not match the previous entry",
+    hash_mismatch: "hash does not match the entry",
+    malformed_anchor: "malformed audit.pruned or audit.rekeyed entry",
+    replaced: "an entry iam verified was removed or replaced",
+    pruned_present: "present although an earlier audit.pruned entry deleted it",
+  },
+  pl: {
+    missing: "brak wpisu",
+    prev_hash_mismatch: "prev_hash nie zgadza się z\u00a0poprzednim wpisem",
+    hash_mismatch: "hash nie zgadza się z\u00a0wpisem",
+    malformed_anchor: "nieprawidłowy wpis audit.pruned lub audit.rekeyed",
+    replaced: "wpis już zweryfikowany przez iam został usunięty lub zastąpiony",
+    pruned_present: "wpis istnieje, choć wcześniejszy wpis audit.pruned go usunął",
+  },
+});
+
+function reasonText(code = ""): string {
+  return Object.hasOwn(reasons, code) ? reasons[code as keyof typeof reasons] : code;
+}
 
 export function Audit() {
   const [params] = useSearchParams();
@@ -197,7 +223,7 @@ function VerificationStatus({ verification: v, error }: { verification?: Verific
             ? "The log is empty."
             : v.ok
               ? `Verified: entries ${v.first} to ${v.head} are intact.`
-              : `Verification failed at entry ${v.broken_seq}: ${v.reason}. The log has been changed outside iam.`}
+              : `Verification failed at entry ${v.broken_seq}: ${reasonText(v.reason)}. The log has been changed outside iam.`}
       </p>
       {v?.rekeyed !== undefined ? (
         <p>

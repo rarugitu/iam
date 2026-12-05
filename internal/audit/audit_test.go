@@ -110,6 +110,7 @@ func wantChainError(t *testing.T, err error, seq int64) {
 	if ce.Seq != seq {
 		t.Errorf("ChainError.Seq = %d (%s), want %d", ce.Seq, ce.Reason, seq)
 	}
+	checkCode(t, ce)
 }
 
 func TestNewRejectsBadInput(t *testing.T) {
