@@ -1,12 +1,18 @@
 # Progress
 
-STATUS: RUNNING
+STATUS: DONE
 
 `STATUS` is `RUNNING`, `DONE` (every PLAN.md task is `[x]` or `[!]` and nothing more can be built) or `BLOCKED` (every remaining `[ ]` task depends on a `[!]` one). The loop script stops on `DONE` or `BLOCKED`.
 
 ## Handoff notes
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
+
+### 2026-12-05 N.99 done: PR #8 open, CI green; STATUS: DONE
+- PR #8 (navi → main) is "Navigation and phone layouts (v0.2.0)". Auto-merge is on (squash, delete branch); it merges once a reviewer approves.
+- CI on e4dcaf9: PR run 47450716404 and push run 47450673401 both succeeded. This commit only changes PLAN/PROGRESS; its CI was watched after the push.
+- After the merge: tag `v0.2.0` on the squash commit of main (iam-release §8).
+- Every PLAN.md task is `[x]`, so STATUS is DONE.
 
 ### 2026-12-05 N.99 gates green; PR into main next (branch `navi`)
 - Done: N.01–N.07 (NAV §5.1–§5.9, §6). Full E2E 295 passed (chromium, firefox, webkit, same-site, solo, narrow). go vet/test green.
