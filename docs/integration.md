@@ -95,7 +95,7 @@ Redirect the browser to the `authorization_endpoint` (GET with a query string, o
 
 The `code_verifier` is 43–128 characters of `A-Z a-z 0-9 - . _ ~`. Generate it from a CSPRNG (most libraries do this for you) and keep it with `state` and `nonce` until the callback.
 
-`request` gets `request_not_supported` and `request_uri` gets `request_uri_not_supported`. A repeated `client_id` or `redirect_uri` shows iam's error page; any other repeated parameter is `invalid_request` (a repeated or over-long `state` is not echoed back). `claims`, `login_hint`, `acr_values`, `display` and `ui_locales` are ignored.
+`request` gets `request_not_supported` and `request_uri` gets `request_uri_not_supported`. A repeated `client_id` or `redirect_uri` shows iam's error page; any other repeated parameter is `invalid_request` (a repeated or over-long `state` is not echoed back). `claims`, `login_hint`, `acr_values`, `display` and `ui_locales` are ignored (see [Page language](#page-language)).
 
 There is no consent screen. A browser with a valid iam session is sent straight back with a code. Otherwise the user signs in with a passkey (no username to type); a user with only one passkey is first asked to add a second one and can choose to continue (not when the request has `max_age`). The login page keeps the request for 10 minutes, only in memory and only for the browser that started it: after that, after an iam restart, or when it was evicted under load, the user sees an iam error page and starts again from your app.
 
@@ -240,6 +240,10 @@ https://iam.example.com/logout?id_token_hint=…&post_logout_redirect_uri=https%
 - iam ends on its own "signed out" page instead of your URI when the URI isn't registered for the client, no client can be determined, `client_id` disagrees with the hint's `aud`, `state` is over 4096 bytes, or a parameter is repeated.
 
 Logout ends the **iam session only**. Clear your app's own session yourself. Other apps signed in through the same iam session keep their tokens until they next renew (≤ 10 minutes), when `prompt=none` returns `login_required`. There is no back-channel or front-channel logout.
+
+## Page language
+
+iam's pages, the sign-in page, the second-passkey prompt, the logout confirmation, the signed-out page and the error pages included, are in English or Polish. Each page load takes the first language in the user's browser preferences that iam supports, and English when none is. There is no language switch, and nothing your app sends changes it: `ui_locales` is ignored. The protocol is the same in either language: parameters, redirects, error codes and tokens don't change.
 
 ## Linking to iam
 

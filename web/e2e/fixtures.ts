@@ -5,6 +5,7 @@ import {
   type APIRequestContext,
   type Browser,
   type BrowserContext,
+  type BrowserContextOptions,
   type Cookie,
   type Page,
 } from "@playwright/test";
@@ -15,6 +16,7 @@ import { createServer as createHTTPSServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { authDir, iamEnv, issuer, serverLog } from "./iam";
+import { pageWords } from "./words";
 
 export { expect };
 
@@ -105,9 +107,10 @@ export async function flushCSP() {
 }
 
 // freshContext is a second browser or device: no cookies, and an
-// installed virtual authenticator with no passkeys.
-export async function freshContext(browser: Browser): Promise<BrowserContext> {
-  const context = await browser.newContext({ baseURL: issuer, ignoreHTTPSErrors: true });
+// installed virtual authenticator with no passkeys. Like every context a
+// test opens, it has the test's locale unless options set one.
+export async function freshContext(browser: Browser, options: BrowserContextOptions = {}): Promise<BrowserContext> {
+  const context = await browser.newContext({ baseURL: issuer, ignoreHTTPSErrors: true, ...options });
   await watchCSP(context);
   await context.credentials.install();
   return context;
@@ -187,15 +190,21 @@ export const test = base.extend<{ admin: Credential; csp: Violation[] }>({
 // lands on My passkeys (NAV §5.1). A browser that is still signed in is
 // signed out first, as signing in again used to do: the login page now
 // sends a signed-in user home without asking (an app's prompt=login is the
-// way to sign in again over a live session).
+// way to sign in again over a live session). It works in either page
+// language. The page leaves iam first: once the session has ended (here,
+// or by the test clearing cookies), a request an iam page still has in
+// flight gets a 401 and the page goes to /login on its own, cutting into
+// the page.goto below.
 export async function signIn(page: Page) {
+  await page.goto("about:blank");
   if (await session(page.context())) {
     expect((await page.request.post("/api/logout", { data: {} })).status()).toBe(200);
   }
   await page.goto("/login");
-  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+  const w = await pageWords(page);
+  await page.getByRole("button", { name: w.signInButton }).click();
   await expect(page).toHaveURL("/passkeys");
-  await expect(page.getByRole("heading", { name: "My passkeys", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: w.myPasskeys, level: 1 })).toBeVisible();
 }
 
 // hold stops the page's next `method` request to an iam path matching
@@ -276,10 +285,11 @@ export async function appRedirect(page: Page, navigate: () => Promise<unknown>):
 // the app. Requests with max_age skip that prompt (nudge: false). Use it
 // inside appRedirect.
 export async function appSignIn(page: Page, { nudge = true }: { nudge?: boolean } = {}): Promise<void> {
-  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+  const w = await pageWords(page);
+  await page.getByRole("button", { name: w.signInButton }).click();
   if (nudge) {
-    await expect(page.getByRole("heading", { name: "Add a second passkey" })).toBeVisible();
-    await page.getByRole("button", { name: "Continue to app" }).click();
+    await expect(page.getByRole("heading", { name: w.addSecond })).toBeVisible();
+    await page.getByRole("button", { name: w.continueToApp }).click();
   }
 }
 
@@ -399,21 +409,40 @@ export async function codeFlow(
 
 // newUser creates a user through the admin API with page's admin session,
 // optionally as an admin, and enrolls them in a fresh browser, which ends
-// signed in.
+// signed in. The browser has the test's locale unless locale sets one.
 export async function newUser(
   page: Page,
   browser: Browser,
-  { admin = false, username = uniqueName(admin ? "nav-admin" : "nav-user") } = {},
+  {
+    admin = false,
+    username = uniqueName(admin ? "nav-admin" : "nav-user"),
+    locale,
+  }: { admin?: boolean; username?: string; locale?: string } = {},
 ) {
   const res = await page.request.post("/api/admin/users", { data: { username } });
   expect(res.status()).toBe(201);
   const { user, link } = (await res.json()) as { user: { sub: string }; link: { url: string } };
   if (admin) await grant(page.request, user.sub, "iam", "admin");
-  const context = await freshContext(browser);
+  const context = await freshContext(browser, locale ? { locale } : {});
   const userPage = await context.newPage();
   const url = new URL(link.url);
   await userPage.goto(url.pathname + url.hash);
-  await userPage.getByRole("button", { name: "Create a passkey" }).click();
-  await expect(userPage.getByRole("heading", { name: "Passkey registered" })).toBeVisible();
+  const w = await pageWords(userPage);
+  await userPage.getByRole("button", { name: w.create }).click();
+  await expect(userPage.getByRole("heading", { name: w.registered })).toBeVisible();
   return { sub: user.sub, username, context, page: userPage };
+}
+
+// addPasskey adds a passkey on My passkeys, which page shows, from the
+// context's virtual authenticator. The authenticator already holds the
+// account's passkeys, which excludeCredentials refuses (PRD §5.2), so they
+// are set aside for the ceremony and put back after it.
+export async function addPasskey(page: Page) {
+  const w = await pageWords(page);
+  const credentials = page.context().credentials;
+  const held = await credentials.get();
+  for (const c of held) await credentials.delete(c.id);
+  await page.getByRole("button", { name: w.addPasskey }).click();
+  await expect(page.getByRole("status")).toHaveText(w.passkeyAdded);
+  for (const c of held) await credentials.create(c.rpId, c);
 }

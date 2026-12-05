@@ -13,9 +13,31 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { post } from "../api";
 import { useCeremony } from "../ceremony";
-import { passkeyError, registerPasskey, type CreationOptionsJSON } from "../webauthn";
+import { newPasskeyName, passkeyError, registerPasskey, type CreationOptionsJSON } from "../webauthn";
+import { messages } from "../i18n";
 import { BusyButton } from "./BusyButton";
 import { Page } from "./Page";
+
+const t = messages({
+  en: {
+    title: "Add a second passkey",
+    why: "You have only one passkey, and iam has no password to fall back on. Add a passkey on another device or a security key, so you can still sign in if you lose this one.",
+    waiting: "Waiting for your passkey…",
+    add: "Add a second passkey",
+    added: "Passkey added.",
+    returning: "Returning to the app…",
+    toApp: "Continue to app",
+  },
+  pl: {
+    title: "Dodaj drugi klucz dostępu",
+    why: "Masz tylko jeden klucz dostępu, a\u00a0iam nie używa haseł, więc nie ma innego sposobu logowania. Dodaj klucz dostępu na innym urządzeniu lub kluczu bezpieczeństwa, aby nadal móc się logować, jeśli stracisz ten.",
+    waiting: "Oczekiwanie na klucz dostępu…",
+    add: "Dodaj drugi klucz dostępu",
+    added: "Dodano klucz dostępu.",
+    returning: "Powrót do aplikacji…",
+    toApp: "Przejdź do aplikacji",
+  },
+});
 
 type BeginResponse = { options: CreationOptionsJSON };
 type ContinueResponse = { redirect: string };
@@ -54,7 +76,7 @@ export function SecondPasskey({ request }: { request: string }) {
     setError("");
     try {
       await registerPasskey(ceremony.take() ?? (await ceremony.fresh()), (credential) =>
-        post("/api/passkeys/finish", { credential }),
+        post("/api/passkeys/finish", { credential, name: newPasskeyName }),
       );
     } catch (err) {
       setError(passkeyError(err));
@@ -68,21 +90,18 @@ export function SecondPasskey({ request }: { request: string }) {
   }
 
   return (
-    <Page title="Add a second passkey" error={error} focusHeading>
-      <p>
-        You have only one passkey, and iam has no password to fall back on. Add a passkey on another device or a
-        security key, so you can still sign in if you lose this one.
-      </p>
+    <Page title={t.title} error={error} focusHeading>
+      <p>{t.why}</p>
       {!added && (
         <BusyButton type="button" onClick={add} busy={busy !== undefined}>
-          {busy === "add" ? "Waiting for your passkey…" : "Add a second passkey"}
+          {busy === "add" ? t.waiting : t.add}
         </BusyButton>
       )}
       <p className="status" role="status">
-        {added ? "Passkey added." : ""}
+        {added ? t.added : ""}
       </p>
       <BusyButton type="button" className="secondary" onClick={toApp} busy={busy !== undefined} ref={toAppButton}>
-        {busy === "continue" ? "Returning to the app…" : "Continue to app"}
+        {busy === "continue" ? t.returning : t.toApp}
       </BusyButton>
     </Page>
   );

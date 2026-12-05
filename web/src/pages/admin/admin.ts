@@ -1,6 +1,8 @@
 // Types and helpers shared by the admin pages (PRD §5.7). They mirror the
 // JSON of internal/api/admin_users.go, admin_clients.go and admin_audit.go.
 import { ApiError } from "../../api";
+import { somethingWentWrong } from "../../errors";
+import { messages } from "../../i18n";
 
 export type Status = "invited" | "active" | "disabled";
 
@@ -56,17 +58,16 @@ export function apiClientPath(id: string): string {
 export const auditPath = "/admin/audit";
 export const apiAuditPath = `/api${auditPath}`;
 
-// errorText is the message to show for a failed request: the server's,
-// which is written for admins, or a generic one.
+// errorText is the message to show for a failed request: the text for the
+// server's error code (api.ts, LANG §5.4), or a generic one.
 export function errorText(err: unknown): string {
-  return err instanceof ApiError ? err.message : "Something went wrong. Please try again.";
+  return err instanceof ApiError ? err.message : somethingWentWrong;
 }
 
-export const statusLabel: Record<Status, string> = {
-  invited: "Invited",
-  active: "Active",
-  disabled: "Disabled",
-};
+// In Polish the statuses agree with "konto" (neuter), never with a person
+// (LANG §5.7).
+export const statusLabel: Record<Status, string> = messages({
+  en: { invited: "Invited", active: "Active", disabled: "Disabled" },
+  pl: { invited: "Zaproszone", active: "Aktywne", disabled: "Wyłączone" },
+});
 
-export const dateTime = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
-export const date = new Intl.DateTimeFormat("en", { dateStyle: "medium" });

@@ -202,10 +202,35 @@ func (b *browser) begin(token string) (*httptest.ResponseRecorder, *beginRespons
 	return w, &resp
 }
 
+// testPasskeyName is the name the tests' pages send for a new passkey: the
+// Polish default, so a name outside ASCII is the norm (LANG §5.9).
+const testPasskeyName = "Klucz dostępu"
+
+// badPasskeyNames fail the rename rules; nil leaves the field out.
+func badPasskeyNames() map[string]any {
+	return map[string]any{
+		"missing":             nil,
+		"empty":               "",
+		"blank":               "   ",
+		"65 characters":       strings.Repeat("ą", authn.MaxPasskeyNameLen+1),
+		"control character":   "Klucz\x07",
+		"invisible character": "Klucz\u200b",
+	}
+}
+
 func (b *browser) finish(token string, credential []byte) *httptest.ResponseRecorder {
 	b.e.t.Helper()
-	return b.post(b.e.api.EnrollFinish, "/api/enroll/finish",
-		map[string]any{"token": token, "credential": json.RawMessage(credential)})
+	return b.finishNamed(token, credential, testPasskeyName)
+}
+
+// finishNamed sends name as the new passkey's name, or no name if nil.
+func (b *browser) finishNamed(token string, credential []byte, name any) *httptest.ResponseRecorder {
+	b.e.t.Helper()
+	body := map[string]any{"token": token, "credential": json.RawMessage(credential)}
+	if name != nil {
+		body["name"] = name
+	}
+	return b.post(b.e.api.EnrollFinish, "/api/enroll/finish", body)
 }
 
 // enroll runs begin and finish with k and requires success.
@@ -297,7 +322,7 @@ func TestEnroll(t *testing.T) {
 	}
 
 	// The link is single-use: begin and finish both refuse it now.
-	if w, _ := b.begin(token); w.Code != http.StatusNotFound || errorMessage(t, w) != msgInvalidLink {
+	if w, _ := b.begin(token); w.Code != http.StatusNotFound || errorMessage(t, w) != codeInvalidLink {
 		t.Errorf("begin after use: %d %s", w.Code, w.Body)
 	}
 	if w := b.finish(token, authntest.New(t, []byte(alice)).Create(t, &resp.Options, testIssuer)); w.Code != http.StatusNotFound {
@@ -309,6 +334,45 @@ func TestEnroll(t *testing.T) {
 // the browser or a proxy resends) gets 409, not the used-up link's 404 or
 // the used-up ceremony's 400: the page tells the device to drop a passkey
 // refused with those (PRD §5.2, M4.R5), which would lock the user out.
+// TestEnrollFinishPasskeyName: the page names the new passkey (LANG §5.9).
+// A missing or bad name is refused before the link or the ceremony is
+// touched, so nothing changes and the very same passkey then enrolls with
+// a good name (LANG §6).
+func TestEnrollFinishPasskeyName(t *testing.T) {
+	e := newTestEnv(t)
+	alice, token := e.invite("alice")
+	b := e.browser()
+	w, resp := b.begin(token)
+	if resp == nil {
+		t.Fatalf("begin: %d %s", w.Code, w.Body)
+	}
+	credential := authntest.New(t, []byte(alice)).Create(t, &resp.Options, testIssuer)
+	before := e.count(`SELECT count(*) FROM audit_log`)
+	for what, name := range badPasskeyNames() {
+		t.Run(what, func(t *testing.T) {
+			wantStatus(t, b.finishNamed(token, credential, name), http.StatusBadRequest, codeInvalidPasskeyName)
+			if n := e.count(`SELECT count(*) FROM passkeys`); n != 0 {
+				t.Errorf("%d passkeys stored", n)
+			}
+			if n := e.count(`SELECT count(*) FROM invites`); n != 1 {
+				t.Error("link consumed")
+			}
+			if n := e.count(`SELECT count(*) FROM audit_log`); n != before {
+				t.Errorf("audit grew from %d to %d", before, n)
+			}
+			if _, ok := b.cookies[authn.CeremonyCookieName]; !ok || b.signedIn(alice) {
+				t.Error("the ceremony was used up or the user signed in")
+			}
+		})
+	}
+	if w := b.finish(token, credential); w.Code != http.StatusNoContent {
+		t.Fatalf("finish with a good name: %d %s", w.Code, w.Body)
+	}
+	if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ? AND name = ?`, alice, testPasskeyName); n != 1 {
+		t.Errorf("passkey not stored as %q", testPasskeyName)
+	}
+}
+
 func TestEnrollFinishResent(t *testing.T) {
 	for _, kind := range []string{authn.LinkEnroll, authn.LinkReenroll} {
 		t.Run(kind, func(t *testing.T) {
@@ -332,10 +396,10 @@ func TestEnrollFinishResent(t *testing.T) {
 
 			// Resent with the ceremony cookie the first one carried.
 			b.cookies[authn.CeremonyCookieName] = ceremony
-			wantStatus(t, b.finish(token, cred), http.StatusConflict, msgPasskeyExists)
+			wantStatus(t, b.finish(token, cred), http.StatusConflict, codePasskeyExists)
 			// Or without it (another resend): still 409.
 			delete(b.cookies, authn.CeremonyCookieName)
-			wantStatus(t, b.finish(token, cred), http.StatusConflict, msgPasskeyExists)
+			wantStatus(t, b.finish(token, cred), http.StatusConflict, codePasskeyExists)
 
 			if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, sub); n != 1 {
 				t.Errorf("alice has %d passkeys, want 1", n)
@@ -363,12 +427,12 @@ func TestEnrollFinishRefusedUnstored(t *testing.T) {
 	}
 	cred := authntest.New(t, []byte(sub)).Create(t, &resp.Options, testIssuer)
 	delete(b.cookies, authn.CeremonyCookieName)
-	wantStatus(t, b.finish(token, cred), http.StatusBadRequest, msgStartAgain)
+	wantStatus(t, b.finish(token, cred), http.StatusBadRequest, codeStartAgain)
 	for _, bad := range []string{`{"rawId":"!!"}`, `{"rawId":""}`, `[]`} {
-		wantStatus(t, b.finish(token, []byte(bad)), http.StatusBadRequest, msgStartAgain)
-		wantStatus(t, b.finish(strings.Repeat("A", 43), []byte(bad)), http.StatusNotFound, msgInvalidLink)
+		wantStatus(t, b.finish(token, []byte(bad)), http.StatusBadRequest, codeStartAgain)
+		wantStatus(t, b.finish(strings.Repeat("A", 43), []byte(bad)), http.StatusNotFound, codeInvalidLink)
 	}
-	wantStatus(t, b.finish(strings.Repeat("A", 43), cred), http.StatusNotFound, msgInvalidLink)
+	wantStatus(t, b.finish(strings.Repeat("A", 43), cred), http.StatusNotFound, codeInvalidLink)
 }
 
 // Re-enrollment replaces the user's passkeys and ends all their sessions,
@@ -438,19 +502,19 @@ func TestEnrollFinishRefused(t *testing.T) {
 			_, resp := other.begin(token)
 			// b never began: its finish has no ceremony cookie.
 			return b.finish(token, authntest.New(e.t, []byte(sub)).Create(e.t, &resp.Options, testIssuer))
-		}, 400, msgStartAgain},
+		}, 400, codeStartAgain},
 		{"ceremony from another browser", func(e *testEnv, b *browser, sub, token string) *httptest.ResponseRecorder {
 			b.begin(token)
 			other := e.browser()
 			_, resp := other.begin(token)
 			// b presents its own ceremony with a response to other's challenge.
 			return b.finish(token, authntest.New(e.t, []byte(sub)).Create(e.t, &resp.Options, testIssuer))
-		}, 400, msgRejected},
+		}, 400, codeRegistrationRejected},
 		{"expired ceremony", func(e *testEnv, b *browser, sub, token string) *httptest.ResponseRecorder {
 			_, resp := b.begin(token)
 			e.clock = e.clock.Add(authn.CeremonyTTL)
 			return b.finish(token, authntest.New(e.t, []byte(sub)).Create(e.t, &resp.Options, testIssuer))
-		}, 400, msgStartAgain},
+		}, 400, codeStartAgain},
 		{"ceremony reused", func(e *testEnv, b *browser, sub, token string) *httptest.ResponseRecorder {
 			_, resp := b.begin(token)
 			k := authntest.New(e.t, []byte(sub))
@@ -460,27 +524,27 @@ func TestEnrollFinishRefused(t *testing.T) {
 			b.cookies[authn.CeremonyCookieName] = cookie
 			k.Origin = ""
 			return b.finish(token, k.Create(e.t, &resp.Options, testIssuer))
-		}, 400, msgStartAgain},
+		}, 400, codeStartAgain},
 		{"wrong origin", func(e *testEnv, b *browser, sub, token string) *httptest.ResponseRecorder {
 			_, resp := b.begin(token)
 			k := authntest.New(e.t, []byte(sub))
 			k.Origin = "https://evil.example.com"
 			return b.finish(token, k.Create(e.t, &resp.Options, testIssuer))
-		}, 400, msgRejected},
+		}, 400, codeRegistrationRejected},
 		{"no user verification", func(e *testEnv, b *browser, sub, token string) *httptest.ResponseRecorder {
 			_, resp := b.begin(token)
 			k := authntest.New(e.t, []byte(sub))
 			k.Flags = authntest.FlagUP
 			return b.finish(token, k.Create(e.t, &resp.Options, testIssuer))
-		}, 400, msgRejected},
+		}, 400, codeRegistrationRejected},
 		{"garbage credential", func(e *testEnv, b *browser, sub, token string) *httptest.ResponseRecorder {
 			b.begin(token)
 			return b.finish(token, []byte(`{"id":"x"}`))
-		}, 400, msgRejected},
+		}, 400, codeRegistrationRejected},
 		{"unknown token", func(e *testEnv, b *browser, sub, token string) *httptest.ResponseRecorder {
 			_, resp := b.begin(token)
 			return b.finish(strings.Repeat("A", 43), authntest.New(e.t, []byte(sub)).Create(e.t, &resp.Options, testIssuer))
-		}, 404, msgInvalidLink},
+		}, 404, codeInvalidLink},
 		{"link expired between begin and finish", func(e *testEnv, b *browser, sub, token string) *httptest.ResponseRecorder {
 			e.clock = e.clock.Add(authn.EnrollLinkTTL - time.Minute)
 			_, resp := b.begin(token)
@@ -491,7 +555,7 @@ func TestEnrollFinishRefused(t *testing.T) {
 				e.t.Error("ceremony used up by a refused lookup")
 			}
 			return w
-		}, 404, msgInvalidLink},
+		}, 404, codeInvalidLink},
 		{"link expires during finish", func(e *testEnv, b *browser, sub, token string) *httptest.ResponseRecorder {
 			// The lookup sees the link 1 s before expiry; every later
 			// clock read is a second later, so the consume in the
@@ -511,7 +575,7 @@ func TestEnrollFinishRefused(t *testing.T) {
 				e.t.Error("expired link deleted although the transaction failed")
 			}
 			return w
-		}, 404, msgInvalidLink},
+		}, 404, codeInvalidLink},
 		{"another user's link", func(e *testEnv, b *browser, sub, token string) *httptest.ResponseRecorder {
 			// The ceremony is for sub; finishing it with dave's token
 			// must not enroll anyone.
@@ -522,14 +586,14 @@ func TestEnrollFinishRefused(t *testing.T) {
 				e.t.Error("dave's link consumed")
 			}
 			return w
-		}, 400, msgRejected},
+		}, 400, codeRegistrationRejected},
 		{"passkey already registered", func(e *testEnv, b *browser, sub, token string) *httptest.ResponseRecorder {
 			eve, eveToken := e.invite("eve")
 			k := authntest.New(e.t, []byte(eve))
 			e.browser().enroll(eveToken, k)
 			_, resp := b.begin(token)
 			return b.finish(token, k.Create(e.t, &resp.Options, testIssuer))
-		}, 409, msgPasskeyExists},
+		}, 409, codePasskeyExists},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -577,7 +641,7 @@ func TestEnrollBeginRefused(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			b := e.browser()
 			w, _ := b.begin(c.token)
-			if w.Code != http.StatusNotFound || errorMessage(t, w) != msgInvalidLink {
+			if w.Code != http.StatusNotFound || errorMessage(t, w) != codeInvalidLink {
 				t.Errorf("got %d %s", w.Code, w.Body)
 			}
 			if len(b.cookies) != 0 {
@@ -738,7 +802,7 @@ func TestReenrollFinishRefused(t *testing.T) {
 			// sessions were deleted.
 			_, resp := b.begin(f.bobLink)
 			return b.finish(f.bobLink, f.carolKey.Create(e.t, &resp.Options, testIssuer))
-		}, 409, msgPasskeyExists},
+		}, 409, codePasskeyExists},
 		{"link expired mid-ceremony", func(e *testEnv, f *reenrollFixture, b *browser) *httptest.ResponseRecorder {
 			// The lookup before the ceremony sees the link 1 s before
 			// expiry; every later clock read is a second later, so the
@@ -754,12 +818,12 @@ func TestReenrollFinishRefused(t *testing.T) {
 				e.t.Error("finish refused before the ceremony ran")
 			}
 			return w
-		}, 404, msgInvalidLink},
+		}, 404, codeInvalidLink},
 		{"another user's link", func(e *testEnv, f *reenrollFixture, b *browser) *httptest.ResponseRecorder {
 			// Bob's ceremony finished with carol's re-enroll link.
 			_, resp := b.begin(f.bobLink)
 			return b.finish(f.carolLink, authntest.New(e.t, []byte(f.bob)).Create(e.t, &resp.Options, testIssuer))
-		}, 400, msgRejected},
+		}, 400, codeRegistrationRejected},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

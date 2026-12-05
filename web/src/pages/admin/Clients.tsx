@@ -6,10 +6,44 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link as RouterLink, useLocation, useNavigate } from "react-router";
 import { get, post } from "../../api";
+import { messages } from "../../i18n";
 import { BusyButton } from "../BusyButton";
 import { Page } from "../Page";
 import { AdminNav } from "./AdminNav";
 import { apiClientsPath, builtInClient, clientPath, errorText, type Client } from "./admin";
+
+const t = messages({
+  en: {
+    title: "Clients and roles",
+    deleted: (client: string) => `${client} deleted.`,
+    created: (client: string) => `${client} created. Open it to add its redirect URIs and roles.`,
+    newClient: "New client's client_id",
+    clientRule:
+      "One client per app, shared by its frontend and its API. 1–64 characters: lowercase letters, digits, dot, underscore and hyphen. It is the tokens' audience and can't be changed later.",
+    create: "Create client",
+    loading: "Loading clients…",
+    caption: "Clients",
+    clientID: "client_id",
+    roles: "Roles",
+    redirectURIs: "Redirect URIs",
+    builtIn: " (built-in)",
+  },
+  pl: {
+    title: "Klienci i\u00a0role",
+    deleted: (client) => `Usunięto klienta ${client}.`,
+    created: (client) => `Utworzono klienta ${client}. Otwórz go, aby dodać adresy przekierowania i\u00a0role.`,
+    newClient: "client_id nowego klienta",
+    clientRule:
+      "Jeden klient na aplikację, wspólny dla jej frontendu i\u00a0API. Od 1 do 64 znaków: małe litery, cyfry, kropka, podkreślnik i\u00a0łącznik. To odbiorca (audience) tokenów i\u00a0nie można go później zmienić.",
+    create: "Utwórz klienta",
+    loading: "Wczytywanie klientów…",
+    caption: "Klienci",
+    clientID: "client_id",
+    roles: "Role",
+    redirectURIs: "Adresy przekierowania",
+    builtIn: " (wbudowany)",
+  },
+});
 
 type ListResponse = { clients: Client[] };
 
@@ -26,7 +60,7 @@ export function Clients() {
 
   useEffect(() => {
     if (deleted) {
-      setStatus(`${deleted} deleted.`);
+      setStatus(t.deleted(deleted));
       navigate(location.pathname, { replace: true, state: null });
     }
   }, [deleted, navigate, location.pathname]);
@@ -49,7 +83,7 @@ export function Clients() {
     try {
       await post(apiClientsPath, { client_id: clientID });
       setClientID("");
-      done = `${clientID} created. Open it to add its redirect URIs and roles.`;
+      done = t.created(clientID);
       await load();
     } catch (err) {
       setError(errorText(err));
@@ -59,13 +93,12 @@ export function Clients() {
   }
 
   return (
-    <Page title="Clients and roles" error={error} wide>
+    <Page title={t.title} error={error} wide>
       <AdminNav />
       <form onSubmit={create} className="inline-form">
-        <label htmlFor="new-client">New client's client_id</label>
+        <label htmlFor="new-client">{t.newClient}</label>
         <p className="muted" id="client-rule">
-          One client per app, shared by its frontend and its API. 1–64 characters: lowercase letters, digits, dot,
-          underscore and hyphen. It is the tokens' audience and can't be changed later.
+          {t.clientRule}
         </p>
         <div className="row">
           <input
@@ -79,7 +112,7 @@ export function Clients() {
             required
           />
           <BusyButton type="submit" busy={busy}>
-            Create client
+            {t.create}
           </BusyButton>
         </div>
       </form>
@@ -87,36 +120,36 @@ export function Clients() {
         {status}
       </p>
       {clients === undefined ? (
-        !error && <p>Loading clients…</p>
+        !error && <p>{t.loading}</p>
       ) : (
         // Explicit table roles and data-label: on phones the rows stack
         // as labelled blocks (NAV §5.6).
         <table className="list" role="table">
-          <caption className="visually-hidden">Clients</caption>
+          <caption className="visually-hidden">{t.caption}</caption>
           <thead role="rowgroup">
             <tr role="row">
               <th scope="col" role="columnheader">
-                client_id
+                {t.clientID}
               </th>
               <th scope="col" role="columnheader">
-                Roles
+                {t.roles}
               </th>
               <th scope="col" role="columnheader">
-                Redirect URIs
+                {t.redirectURIs}
               </th>
             </tr>
           </thead>
           <tbody role="rowgroup">
             {clients.map((c) => (
               <tr key={c.client_id} role="row">
-                <td role="cell" data-label="client_id">
+                <td role="cell" data-label={t.clientID}>
                   <RouterLink to={clientPath(c.client_id)}>{c.client_id}</RouterLink>
-                  {c.client_id === builtInClient && <span className="muted"> (built-in)</span>}
+                  {c.client_id === builtInClient && <span className="muted">{t.builtIn}</span>}
                 </td>
-                <td role="cell" data-label="Roles" className="description">
+                <td role="cell" data-label={t.roles} className="description">
                   {c.roles.join(", ")}
                 </td>
-                <td role="cell" data-label="Redirect URIs">
+                <td role="cell" data-label={t.redirectURIs}>
                   {c.redirect_uris.length}
                 </td>
               </tr>

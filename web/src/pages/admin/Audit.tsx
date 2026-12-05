@@ -8,6 +8,7 @@ import { Link as RouterLink, useSearchParams } from "react-router";
 import { get } from "../../api";
 import { Page } from "../Page";
 import { AdminNav } from "./AdminNav";
+import { longDateTime, messages } from "../../i18n";
 import { apiAuditPath, auditPath, errorText } from "./admin";
 
 type Entry = {
@@ -34,11 +35,115 @@ type Verification = {
   rekeyed?: number;
 };
 
-// Entries need the second and the zone (the slog copy is in UTC); the
-// shared admin format stops at the minute.
-const entryTime = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "long" });
+const t = messages({
+  en: {
+    title: "Audit log",
+    verification: "Chain verification",
+    cantDetect: "Verification can't detect:",
+    newestRemoved:
+      "Removal of the newest entries. Compare the newest entry and its hash above with the copy in the cluster's logs, where iam writes every entry as structured JSON.",
+    masterKey: "Anything done by someone who holds the master key: they can rewrite entries and recompute the chain.",
+    verifiedChanged:
+      "Until the next daily full verification, changes to entries that an earlier check already verified. Verification is incremental, but an entry deleted from the middle of the log still shows at once.",
+    entries: "Entries",
+    clientIP: "Client IP is the address iam sees. Behind Traefik TLS passthrough that is Traefik's address, not the user's.",
+    loading: "Loading entries…",
+    noEntries: "No entries.",
+    caption: "Audit log entries, newest first",
+    entry: "Entry",
+    time: "Time",
+    actor: "Actor",
+    action: "Action",
+    target: "Target",
+    details: "Details",
+    from: (ip: string) => ` from ${ip}`,
+    pages: "Audit log pages",
+    newest: "Newest entries",
+    older: "Older entries",
+    cli: "CLI",
+    system: "system",
+    couldNotRun: (error: string) => `Verification could not run: ${error}`,
+    verifying: "Verifying the chain…",
+    empty: "The log is empty.",
+    intact: (first: number, head: number) => `Verified: entries ${first} to ${head} are intact.`,
+    failed: (seq: number | undefined, reason: string) =>
+      `Verification failed at entry ${seq}: ${reason}. The log has been changed outside iam.`,
+    rekeyed: (last: number) =>
+      `Entries up to ${last} were written under a replaced master key and can't be verified. The newest audit.rekeyed entry records the last of them, and verification starts from it. They are deleted after the one-year retention period like other entries.`,
+    pruned: (first: number) =>
+      `Entries before ${first} were deleted after the one-year retention period. The newest audit.pruned entry records the last one deleted, and verification starts from it.`,
+    newestEntry: "Newest entry",
+    itsHash: "Its hash",
+  },
+  pl: {
+    title: "Dziennik audytu",
+    verification: "Weryfikacja łańcucha",
+    cantDetect: "Weryfikacja nie wykryje:",
+    newestRemoved:
+      "Usunięcia najnowszych wpisów. Porównaj najnowszy wpis i\u00a0jego hash powyżej z\u00a0kopią w\u00a0logach klastra, do których iam zapisuje każdy wpis jako ustrukturyzowany JSON.",
+    masterKey: "Zmian wprowadzonych przez kogoś, kto ma klucz główny: można nim przepisać wpisy i\u00a0ponownie obliczyć łańcuch.",
+    verifiedChanged:
+      "Do następnej codziennej pełnej weryfikacji – zmian we wpisach, które wcześniejsze sprawdzenie już zweryfikowało. Weryfikacja jest przyrostowa, ale wpis usunięty ze środka dziennika widać od razu.",
+    entries: "Wpisy",
+    clientIP:
+      "Adres IP klienta to adres, który widzi iam. Za Traefikiem z\u00a0TLS passthrough jest to adres Traefika, a\u00a0nie użytkownika.",
+    loading: "Wczytywanie wpisów…",
+    noEntries: "Brak wpisów.",
+    caption: "Wpisy dziennika audytu, od najnowszych",
+    entry: "Wpis",
+    time: "Czas",
+    actor: "Wykonawca",
+    action: "Akcja",
+    target: "Cel",
+    details: "Szczegóły",
+    from: (ip) => ` z\u00a0adresu ${ip}`,
+    pages: "Strony dziennika audytu",
+    newest: "Najnowsze wpisy",
+    older: "Starsze wpisy",
+    cli: "CLI",
+    system: "system",
+    couldNotRun: (error) => `Nie udało się przeprowadzić weryfikacji: ${error}`,
+    verifying: "Weryfikowanie łańcucha…",
+    empty: "Dziennik jest pusty.",
+    intact: (first, head) => `Zweryfikowano: wpisy od ${first} do ${head} są nienaruszone.`,
+    failed: (seq, reason) =>
+      `Weryfikacja nie powiodła się przy wpisie ${seq}: ${reason}. Dziennik został zmieniony poza iam.`,
+    rekeyed: (last) =>
+      `Wpisy do ${last} włącznie zapisano z\u00a0użyciem zastąpionego klucza głównego, więc nie można ich zweryfikować. Najnowszy wpis audit.rekeyed wskazuje ostatni z\u00a0nich i\u00a0od niego zaczyna się weryfikacja. Tak jak pozostałe wpisy, zostaną usunięte po rocznym okresie przechowywania.`,
+    pruned: (first) =>
+      `Wpisy wcześniejsze niż ${first} usunięto po rocznym okresie przechowywania. Najnowszy wpis audit.pruned wskazuje ostatni usunięty i\u00a0od niego zaczyna się weryfikacja.`,
+    newestEntry: "Najnowszy wpis",
+    itsHash: "Jego hash",
+  },
+});
 
-const actorLabel: Record<string, string> = { cli: "CLI", system: "system" };
+const actorLabel: Record<string, string> = { cli: t.cli, system: t.system };
+
+// Why verification failed: the audit chain's failure codes, which the API
+// returns as reason (internal/audit Fail*, LANG §5.4). internal/api's
+// TestVerificationReasonsHaveUIText fails if a code has no line here.
+const reasons = messages({
+  en: {
+    missing: "missing",
+    prev_hash_mismatch: "prev_hash does not match the previous entry",
+    hash_mismatch: "hash does not match the entry",
+    malformed_anchor: "malformed audit.pruned or audit.rekeyed entry",
+    replaced: "an entry iam verified was removed or replaced",
+    pruned_present: "present although an earlier audit.pruned entry deleted it",
+  },
+  pl: {
+    missing: "brak wpisu",
+    prev_hash_mismatch: "prev_hash nie zgadza się z\u00a0poprzednim wpisem",
+    hash_mismatch: "hash nie zgadza się z\u00a0wpisem",
+    malformed_anchor: "nieprawidłowy wpis audit.pruned lub audit.rekeyed",
+    replaced: "wpis już zweryfikowany przez iam został usunięty lub zastąpiony",
+    pruned_present: "wpis istnieje, choć wcześniejszy wpis audit.pruned go usunął",
+  },
+});
+
+function reasonText(code = ""): string {
+  return Object.hasOwn(reasons, code) ? reasons[code as keyof typeof reasons] : code;
+}
 
 export function Audit() {
   const [params] = useSearchParams();
@@ -84,81 +189,73 @@ export function Audit() {
   }, [before]);
 
   return (
-    <Page title="Audit log" error={error} wide>
+    <Page title={t.title} error={error} wide>
       <AdminNav />
-      <h2>Chain verification</h2>
+      <h2>{t.verification}</h2>
       <VerificationStatus verification={verification} error={verifyError} />
       <div className="note">
-        <p>Verification can't detect:</p>
+        <p>{t.cantDetect}</p>
         <ul>
-          <li>
-            Removal of the newest entries. Compare the newest entry and its hash above with the copy in the cluster's
-            logs, where iam writes every entry as structured JSON.
-          </li>
-          <li>Anything done by someone who holds the master key: they can rewrite entries and recompute the chain.</li>
-          <li>
-            Until the next daily full verification, changes to entries that an earlier check already verified.
-            Verification is incremental, but an entry deleted from the middle of the log still shows at once.
-          </li>
+          <li>{t.newestRemoved}</li>
+          <li>{t.masterKey}</li>
+          <li>{t.verifiedChanged}</li>
         </ul>
       </div>
       <h2 tabIndex={-1} ref={entriesHeading}>
-        Entries
+        {t.entries}
       </h2>
-      <p className="muted">
-        Client IP is the address iam sees. Behind Traefik TLS passthrough that is Traefik's address, not the user's.
-      </p>
+      <p className="muted">{t.clientIP}</p>
       {page === undefined ? (
-        !error && <p>Loading entries…</p>
+        !error && <p>{t.loading}</p>
       ) : page.entries.length === 0 ? (
-        <p>No entries.</p>
+        <p>{t.noEntries}</p>
       ) : (
         // Explicit table roles and data-label: on phones the rows stack
         // as labelled blocks (NAV §5.6).
         <table className="list audit" role="table">
-          <caption className="visually-hidden">Audit log entries, newest first</caption>
+          <caption className="visually-hidden">{t.caption}</caption>
           <thead role="rowgroup">
             <tr role="row">
               <th scope="col" role="columnheader">
-                Entry
+                {t.entry}
               </th>
               <th scope="col" role="columnheader">
-                Time
+                {t.time}
               </th>
               <th scope="col" role="columnheader">
-                Actor
+                {t.actor}
               </th>
               <th scope="col" role="columnheader">
-                Action
+                {t.action}
               </th>
               <th scope="col" role="columnheader">
-                Target
+                {t.target}
               </th>
               <th scope="col" role="columnheader">
-                Details
+                {t.details}
               </th>
             </tr>
           </thead>
           <tbody role="rowgroup">
             {page.entries.map((e) => (
               <tr key={e.seq} role="row">
-                <th scope="row" role="rowheader" data-label="Entry">
+                <th scope="row" role="rowheader" data-label={t.entry}>
                   {e.seq}
                 </th>
-                <td role="cell" data-label="Time">
-                  <time dateTime={new Date(e.time * 1000).toISOString()}>{entryTime.format(e.time * 1000)}</time>
+                <td role="cell" data-label={t.time}>
+                  <time dateTime={new Date(e.time * 1000).toISOString()}>{longDateTime.format(e.time * 1000)}</time>
                 </td>
-                <td role="cell" data-label="Actor">
+                <td role="cell" data-label={t.actor}>
                   <Name name={e.actor_name ?? actorLabel[e.actor]} raw={e.actor} />
-                  {e.client_ip && <span className="muted"> from {e.client_ip}</span>}
+                  {e.client_ip && <span className="muted">{t.from(e.client_ip)}</span>}
                 </td>
-                <td role="cell" data-label="Action">
+                <td role="cell" data-label={t.action}>
                   {e.action}
                 </td>
-                <td role="cell" data-label="Target">
+                <td role="cell" data-label={t.target}>
                   <Name name={e.target_name} raw={e.target} />
                 </td>
-                <td role="cell" data-label="Details" className="description">
+                <td role="cell" data-label={t.details} className="description">
                   {e.details}
                 </td>
               </tr>
@@ -167,9 +264,9 @@ export function Audit() {
         </table>
       )}
       {page && (before || page.next > 0) && (
-        <nav aria-label="Audit log pages" className="row pager">
-          {before && <RouterLink to={auditPath}>Newest entries</RouterLink>}
-          {page.next > 0 && <RouterLink to={`${auditPath}?before=${page.next}`}>Older entries</RouterLink>}
+        <nav aria-label={t.pages} className="row pager">
+          {before && <RouterLink to={auditPath}>{t.newest}</RouterLink>}
+          {page.next > 0 && <RouterLink to={`${auditPath}?before=${page.next}`}>{t.older}</RouterLink>}
         </nav>
       )}
     </Page>
@@ -186,7 +283,7 @@ function VerificationStatus({ verification: v, error }: { verification?: Verific
   if (error) {
     return (
       <p className="error" role="alert">
-        Verification could not run: {error}
+        {t.couldNotRun(error)}
       </p>
     );
   }
@@ -195,33 +292,24 @@ function VerificationStatus({ verification: v, error }: { verification?: Verific
     <>
       <p role="status" className={v && !v.ok ? "broken" : undefined}>
         {v === undefined
-          ? "Verifying the chain…"
+          ? t.verifying
           : v.head === 0
-            ? "The log is empty."
+            ? t.empty
             : v.ok
-              ? `Verified: entries ${v.first} to ${v.head} are intact.`
-              : `Verification failed at entry ${v.broken_seq}: ${v.reason}. The log has been changed outside iam.`}
+              ? t.intact(v.first, v.head)
+              : t.failed(v.broken_seq, reasonText(v.reason))}
       </p>
       {v?.rekeyed !== undefined ? (
-        <p>
-          Entries up to {v.rekeyed} were written under a replaced master key and can't be verified. The newest
-          audit.rekeyed entry records the last of them, and verification starts from it. They are deleted after the
-          one-year retention period like other entries.
-        </p>
+        <p>{t.rekeyed(v.rekeyed)}</p>
       ) : (
         v !== undefined &&
-        v.first > 1 && (
-          <p>
-            Entries before {v.first} were deleted after the one-year retention period. The newest audit.pruned entry
-            records the last one deleted, and verification starts from it.
-          </p>
-        )
+        v.first > 1 && <p>{t.pruned(v.first)}</p>
       )}
       {v !== undefined && v.head > 0 && (
         <dl className="facts">
-          <dt>Newest entry</dt>
+          <dt>{t.newestEntry}</dt>
           <dd>{v.head}</dd>
-          <dt>Its hash</dt>
+          <dt>{t.itsHash}</dt>
           <dd className="mono">{v.head_hash}</dd>
         </dl>
       )}

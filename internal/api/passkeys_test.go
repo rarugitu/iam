@@ -49,8 +49,17 @@ func (b *browser) addBegin() *protocol.CredentialCreation {
 
 func (b *browser) addFinish(credential []byte) *httptest.ResponseRecorder {
 	b.e.t.Helper()
-	return b.self(b.e.api.AddPasskeyFinish, "POST", "/api/passkeys/finish",
-		map[string]any{"credential": json.RawMessage(credential)})
+	return b.addFinishNamed(credential, testPasskeyName)
+}
+
+// addFinishNamed sends name as the new passkey's name, or no name if nil.
+func (b *browser) addFinishNamed(credential []byte, name any) *httptest.ResponseRecorder {
+	b.e.t.Helper()
+	body := map[string]any{"credential": json.RawMessage(credential)}
+	if name != nil {
+		body["name"] = name
+	}
+	return b.self(b.e.api.AddPasskeyFinish, "POST", "/api/passkeys/finish", body)
 }
 
 // addPasskey adds k as a passkey of the signed-in user and returns its
@@ -82,7 +91,7 @@ func TestMyPasskeysList(t *testing.T) {
 	_, k, b := e.enrolled("alice")
 	e.enrolled("bob")
 	got := b.myPasskeys()
-	if got.Username != "alice" || len(got.Passkeys) != 1 || got.Passkeys[0].Name != authn.DefaultPasskeyName ||
+	if got.Username != "alice" || len(got.Passkeys) != 1 || got.Passkeys[0].Name != testPasskeyName ||
 		got.Passkeys[0].ID != e.passkeyID(k.ID) || got.Passkeys[0].CreatedAt != e.clock.Unix() {
 		t.Errorf("GET /api/passkeys = %+v", got)
 	}
@@ -90,6 +99,36 @@ func TestMyPasskeysList(t *testing.T) {
 	w := b.self(e.api.MyPasskeys, "GET", "/api/passkeys", nil)
 	if bytes.Contains(w.Body.Bytes(), []byte(base64.RawURLEncoding.EncodeToString(k.ID))) {
 		t.Error("the response contains the credential ID")
+	}
+}
+
+// TestAddPasskeyFinishName: a missing or bad name is refused before the
+// ceremony is used up and stores nothing (LANG §5.9, §6); the very same
+// passkey then adds with a good name.
+func TestAddPasskeyFinishName(t *testing.T) {
+	e := newTestEnv(t)
+	sub, _, b := e.enrolled("alice")
+	credential := authntest.New(t, []byte(sub)).Create(t, b.addBegin(), testIssuer)
+	before := e.count(`SELECT count(*) FROM audit_log`)
+	for what, name := range badPasskeyNames() {
+		t.Run(what, func(t *testing.T) {
+			wantStatus(t, b.addFinishNamed(credential, name), http.StatusBadRequest, codeInvalidPasskeyName)
+			if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, sub); n != 1 {
+				t.Errorf("%d passkeys, want 1", n)
+			}
+			if n := e.count(`SELECT count(*) FROM audit_log`); n != before {
+				t.Errorf("audit grew from %d to %d", before, n)
+			}
+		})
+	}
+	w := b.addFinishNamed(credential, "Passkey")
+	if w.Code != http.StatusCreated {
+		t.Fatalf("finish with a good name: %d %s", w.Code, w.Body)
+	}
+	if added := decode[struct {
+		Passkey passkeyJSON `json:"passkey"`
+	}](t, w).Passkey; added.Name != "Passkey" {
+		t.Errorf("added %+v", added)
 	}
 }
 
@@ -110,7 +149,7 @@ func TestAddPasskey(t *testing.T) {
 	added := decode[struct {
 		Passkey passkeyJSON `json:"passkey"`
 	}](t, w).Passkey
-	if added.ID != e.passkeyID(k2.ID) || added.Name != authn.DefaultPasskeyName {
+	if added.ID != e.passkeyID(k2.ID) || added.Name != testPasskeyName {
 		t.Errorf("added %+v", added)
 	}
 	if got := b.myPasskeys().Passkeys; len(got) != 2 || got[1].ID != added.ID {
@@ -145,7 +184,7 @@ func TestAddPasskeyRefused(t *testing.T) {
 		cred := k.Create(t, opts, testIssuer)
 		delete(b.cookies, authn.CeremonyCookieName)
 		w := b.addFinish(cred)
-		wantStatus(t, w, http.StatusBadRequest, msgStartAgain)
+		wantStatus(t, w, http.StatusBadRequest, codeStartAgain)
 	})
 	t.Run("ceremony used twice", func(t *testing.T) {
 		k := authntest.New(t, []byte(sub))
@@ -153,14 +192,14 @@ func TestAddPasskeyRefused(t *testing.T) {
 		cookie := b.cookies[authn.CeremonyCookieName]
 		// A refused first try uses the ceremony up.
 		w := b.addFinish(k.Create(t, opts, "https://evil.example"))
-		wantStatus(t, w, http.StatusBadRequest, msgRejected)
+		wantStatus(t, w, http.StatusBadRequest, codeRegistrationRejected)
 		b.cookies[authn.CeremonyCookieName] = cookie
-		wantStatus(t, b.addFinish(k.Create(t, opts, testIssuer)), http.StatusBadRequest, msgStartAgain)
+		wantStatus(t, b.addFinish(k.Create(t, opts, testIssuer)), http.StatusBadRequest, codeStartAgain)
 	})
 	t.Run("already registered", func(t *testing.T) {
 		// The software authenticator ignores excludeCredentials; iam
 		// still refuses a credential ID it has.
-		wantStatus(t, b.addFinish(k1.Create(t, b.addBegin(), testIssuer)), http.StatusConflict, msgPasskeyExists)
+		wantStatus(t, b.addFinish(k1.Create(t, b.addBegin(), testIssuer)), http.StatusConflict, codePasskeyExists)
 	})
 	t.Run("ceremony of another user", func(t *testing.T) {
 		// Alice's ceremony cookie ends up in bob's browser: the ceremony's
@@ -168,7 +207,7 @@ func TestAddPasskeyRefused(t *testing.T) {
 		opts := b.addBegin()
 		bob.cookies[authn.CeremonyCookieName] = b.cookies[authn.CeremonyCookieName]
 		w := bob.addFinish(authntest.New(t, []byte(sub)).Create(t, opts, testIssuer))
-		wantStatus(t, w, http.StatusBadRequest, msgRejected)
+		wantStatus(t, w, http.StatusBadRequest, codeRegistrationRejected)
 	})
 	t.Run("enrollment ceremony of another user", func(t *testing.T) {
 		// Bob's browser starts an enrollment ceremony for carol's link and
@@ -180,19 +219,19 @@ func TestAddPasskeyRefused(t *testing.T) {
 			t.Fatal("enroll begin failed")
 		}
 		w := bob.addFinish(authntest.New(t, []byte(bobSub)).Create(t, &resp.Options, testIssuer))
-		wantStatus(t, w, http.StatusBadRequest, msgRejected)
+		wantStatus(t, w, http.StatusBadRequest, codeRegistrationRejected)
 		if _, resp := bob.begin(carolToken); resp == nil {
 			t.Error("carol's link is no longer usable")
 		}
 	})
 	t.Run("wrong origin", func(t *testing.T) {
 		w := b.addFinish(authntest.New(t, []byte(sub)).Create(t, b.addBegin(), "https://evil.example"))
-		wantStatus(t, w, http.StatusBadRequest, msgRejected)
+		wantStatus(t, w, http.StatusBadRequest, codeRegistrationRejected)
 	})
 	t.Run("no user verification", func(t *testing.T) {
 		k := authntest.New(t, []byte(sub))
 		k.Flags = authntest.FlagUP
-		wantStatus(t, b.addFinish(k.Create(t, b.addBegin(), testIssuer)), http.StatusBadRequest, msgRejected)
+		wantStatus(t, b.addFinish(k.Create(t, b.addBegin(), testIssuer)), http.StatusBadRequest, codeRegistrationRejected)
 	})
 	t.Run("unknown field", func(t *testing.T) {
 		w := b.self(e.api.AddPasskeyFinish, "POST", "/api/passkeys/finish", map[string]any{"credential": json.RawMessage(`{}`), "sub": bobSub})
@@ -227,9 +266,9 @@ func TestAddPasskeyResent(t *testing.T) {
 	}
 	before := e.count(`SELECT count(*) FROM audit_log`)
 	b.cookies[authn.CeremonyCookieName] = ceremony
-	wantStatus(t, b.addFinish(cred), http.StatusConflict, msgPasskeyExists)
+	wantStatus(t, b.addFinish(cred), http.StatusConflict, codePasskeyExists)
 	delete(b.cookies, authn.CeremonyCookieName)
-	wantStatus(t, b.addFinish(cred), http.StatusConflict, msgPasskeyExists)
+	wantStatus(t, b.addFinish(cred), http.StatusConflict, codePasskeyExists)
 	if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, sub); n != 2 {
 		t.Errorf("alice has %d passkeys, want 2", n)
 	}
@@ -256,9 +295,9 @@ func TestAddPasskeyMax(t *testing.T) {
 	}
 	other.addPasskey(authntest.New(t, []byte(sub)))
 	w := b.addFinish(authntest.New(t, []byte(sub)).Create(t, opts, testIssuer))
-	wantStatus(t, w, http.StatusConflict, msgTooManyPasskeys)
+	wantStatus(t, w, http.StatusConflict, codeTooManyPasskeys)
 	w = b.self(e.api.AddPasskeyBegin, "POST", "/api/passkeys/begin", map[string]any{})
-	wantStatus(t, w, http.StatusConflict, msgTooManyPasskeys)
+	wantStatus(t, w, http.StatusConflict, codeTooManyPasskeys)
 	if _, ok := w.Result().Header["Set-Cookie"]; ok {
 		t.Error("a refused begin set a ceremony cookie")
 	}
@@ -282,11 +321,11 @@ func TestRenameMyPasskey(t *testing.T) {
 	if n := e.audited(sub, "passkey.renamed", sub, fmt.Sprintf("passkey=%d", id)); n != 1 {
 		t.Errorf("%d passkey.renamed entries, want 1", n)
 	}
-	wantStatus(t, b.rename(id, " "), http.StatusBadRequest, msgPasskeyName)
-	wantStatus(t, b.rename(e.passkeyID(bk.ID), "mine"), http.StatusNotFound, msgNotFound)
-	wantStatus(t, b.rename(999, "mine"), http.StatusNotFound, msgNotFound)
+	wantStatus(t, b.rename(id, " "), http.StatusBadRequest, codeInvalidPasskeyName)
+	wantStatus(t, b.rename(e.passkeyID(bk.ID), "mine"), http.StatusNotFound, codeNotFound)
+	wantStatus(t, b.rename(999, "mine"), http.StatusNotFound, codeNotFound)
 	w := b.self(e.api.RenamePasskey, "PUT", "/api/passkeys/x", map[string]string{"name": "a"}, "id", "x")
-	wantStatus(t, w, http.StatusNotFound, msgNotFound)
+	wantStatus(t, w, http.StatusNotFound, codeNotFound)
 	w = b.self(e.api.RenamePasskey, "PUT", "/api/passkeys/1", map[string]any{"name": "a", "user": "bob"}, "id", strconv.FormatInt(id, 10))
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("unknown field: %d, want 400", w.Code)
@@ -303,11 +342,11 @@ func TestRemoveMyPasskey(t *testing.T) {
 	bob, bk, _ := e.enrolled("bob")
 	id1 := strconv.FormatInt(e.passkeyID(k1.ID), 10)
 
-	wantStatus(t, b.removeMine(id1), http.StatusConflict, msgLastPasskey)
+	wantStatus(t, b.removeMine(id1), http.StatusConflict, codeLastPasskey)
 	k2 := authntest.New(t, []byte(sub))
 	id2 := b.addPasskey(k2)
-	wantStatus(t, b.removeMine(strconv.FormatInt(e.passkeyID(bk.ID), 10)), http.StatusNotFound, msgNotFound)
-	wantStatus(t, b.removeMine("abc"), http.StatusNotFound, msgNotFound)
+	wantStatus(t, b.removeMine(strconv.FormatInt(e.passkeyID(bk.ID), 10)), http.StatusNotFound, codeNotFound)
+	wantStatus(t, b.removeMine("abc"), http.StatusNotFound, codeNotFound)
 
 	// Two more browsers signed in as alice (the lost device among them),
 	// and one as bob.
@@ -356,7 +395,7 @@ func TestRemoveMyPasskey(t *testing.T) {
 		t.Errorf("the remaining passkey: %d %s", w.Code, w.Body)
 	}
 	// Now k2 is the last one, and the refusal ends no session.
-	wantStatus(t, b.removeMine(strconv.FormatInt(id2, 10)), http.StatusConflict, msgLastPasskey)
+	wantStatus(t, b.removeMine(strconv.FormatInt(id2, 10)), http.StatusConflict, codeLastPasskey)
 	if !again.signedIn(sub) || !b.signedIn(sub) {
 		t.Error("a refused removal ended a session")
 	}
@@ -388,10 +427,10 @@ func TestRemovePasskeyAfterSessionEnded(t *testing.T) {
 	id2 := itoa(e.passkeyID(k2.ID))
 	// The handlers as the guards would call them, with by already checked.
 	self := func(w http.ResponseWriter, r *http.Request) { e.api.RemoveMyPasskey(w, r, audit.Actor{ID: sub}) }
-	wantStatus(t, lost.send(self, "DELETE", "/api/passkeys/x", nil, "id", id2), http.StatusUnauthorized, msgSignIn)
+	wantStatus(t, lost.send(self, "DELETE", "/api/passkeys/x", nil, "id", id2), http.StatusUnauthorized, codeSignIn)
 	asAdmin := func(w http.ResponseWriter, r *http.Request) { e.api.RemovePasskey(w, r, audit.Actor{ID: root}) }
 	e.exec(`DELETE FROM sessions WHERE user_sub = ?`, root) // the admin signed out meanwhile
-	wantStatus(t, rb.send(asAdmin, "DELETE", "/api/admin/users/x/passkeys/y", nil, "sub", sub, "id", id2), http.StatusUnauthorized, msgSignIn)
+	wantStatus(t, rb.send(asAdmin, "DELETE", "/api/admin/users/x/passkeys/y", nil, "sub", sub, "id", id2), http.StatusUnauthorized, codeSignIn)
 	if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, sub); n != 2 {
 		t.Errorf("alice has %d passkeys, want 2", n)
 	}
@@ -420,10 +459,10 @@ func TestMyPasskeysNeedsLiveSession(t *testing.T) {
 		b.removeMine(id),
 		b.self(e.api.AddPasskeyBegin, "POST", "/api/passkeys/begin", map[string]any{}),
 	} {
-		wantStatus(t, w, http.StatusUnauthorized, msgSignIn)
+		wantStatus(t, w, http.StatusUnauthorized, codeSignIn)
 	}
 	// The browser still holds the ceremony cookie, but no session.
-	wantStatus(t, b.addFinish(cred), http.StatusUnauthorized, msgSignIn)
+	wantStatus(t, b.addFinish(cred), http.StatusUnauthorized, codeSignIn)
 	if n := e.count(`SELECT count(*) FROM passkeys WHERE user_sub = ?`, sub); n != 1 {
 		t.Errorf("alice has %d passkeys, want 1", n)
 	}

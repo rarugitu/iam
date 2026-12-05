@@ -114,7 +114,7 @@ func TestLogin(t *testing.T) {
 	}
 
 	// The ceremony is single-use: replaying the response fails.
-	if w := b.loginFinish(k.Get(t, opts, testIssuer)); w.Code != http.StatusBadRequest || errorMessage(t, w) != msgStartAgain {
+	if w := b.loginFinish(k.Get(t, opts, testIssuer)); w.Code != http.StatusBadRequest || errorMessage(t, w) != codeStartAgain {
 		t.Errorf("replayed finish: %d %s", w.Code, w.Body)
 	}
 }
@@ -223,7 +223,7 @@ func TestLoginInactiveUser(t *testing.T) {
 			sessions := e.count(`SELECT count(*) FROM sessions`)
 			b := e.browser()
 			w := b.login(k)
-			if w.Code != http.StatusForbidden || errorMessage(t, w) != msgNotActive {
+			if w.Code != http.StatusForbidden || errorMessage(t, w) != codeNotActive {
 				t.Errorf("login: %d %s", w.Code, w.Body)
 			}
 			if _, ok := b.cookies[session.CookieName]; ok {
@@ -310,7 +310,7 @@ func TestLoginUnverifiedPasskey(t *testing.T) {
 			entries := e.count(`SELECT count(*) FROM audit_log`)
 			e.logs.Reset()
 			w := b.loginFinish(forged)
-			if w.Code != http.StatusBadRequest || errorMessage(t, w) != msgLoginRejected {
+			if w.Code != http.StatusBadRequest || errorMessage(t, w) != codeLoginRejected {
 				t.Errorf("login: %d %s", w.Code, w.Body)
 			}
 			if _, ok := b.cookies[session.CookieName]; ok {
@@ -341,7 +341,7 @@ func TestLoginRefusedPasskey(t *testing.T) {
 			k.Flags |= flag
 			b := e.browser()
 			w := b.login(k)
-			if w.Code != http.StatusBadRequest || errorMessage(t, w) != msgLoginRejected {
+			if w.Code != http.StatusBadRequest || errorMessage(t, w) != codeLoginRejected {
 				t.Errorf("login: %d %s", w.Code, w.Body)
 			}
 			if _, ok := b.cookies[session.CookieName]; ok {
@@ -385,7 +385,7 @@ func TestLoginUnknownPasskey(t *testing.T) {
 			logs := strings.Count(e.logs.String(), `"msg":"login with unknown passkey rejected"`)
 			b := e.browser()
 			w := b.login(key)
-			if w.Code != http.StatusBadRequest || errorMessage(t, w) != msgLoginRejected {
+			if w.Code != http.StatusBadRequest || errorMessage(t, w) != codeLoginRejected {
 				t.Errorf("login: %d %s", w.Code, w.Body)
 			}
 			if _, ok := b.cookies[session.CookieName]; ok {
@@ -410,7 +410,7 @@ func TestLoginCeremony(t *testing.T) {
 	t.Run("no ceremony", func(t *testing.T) {
 		opts := e.browser().loginBegin()
 		w := e.browser().loginFinish(k.Get(t, opts, testIssuer)) // another browser
-		if w.Code != http.StatusBadRequest || errorMessage(t, w) != msgStartAgain {
+		if w.Code != http.StatusBadRequest || errorMessage(t, w) != codeStartAgain {
 			t.Errorf("finish in another browser: %d %s", w.Code, w.Body)
 		}
 	})
@@ -418,7 +418,7 @@ func TestLoginCeremony(t *testing.T) {
 		b := e.browser()
 		opts := b.loginBegin()
 		e.clock = e.clock.Add(authn.CeremonyTTL)
-		if w := b.loginFinish(k.Get(t, opts, testIssuer)); w.Code != http.StatusBadRequest || errorMessage(t, w) != msgStartAgain {
+		if w := b.loginFinish(k.Get(t, opts, testIssuer)); w.Code != http.StatusBadRequest || errorMessage(t, w) != codeStartAgain {
 			t.Errorf("finish after %v: %d %s", authn.CeremonyTTL, w.Code, w.Body)
 		}
 	})
@@ -430,7 +430,7 @@ func TestLoginCeremony(t *testing.T) {
 		}
 		assertion := &protocol.CredentialAssertion{Response: protocol.PublicKeyCredentialRequestOptions{
 			Challenge: resp.Options.Response.Challenge, RelyingPartyID: "iam.example.com"}}
-		if w := b.loginFinish(k.Get(t, assertion, testIssuer)); w.Code != http.StatusBadRequest || errorMessage(t, w) != msgStartAgain {
+		if w := b.loginFinish(k.Get(t, assertion, testIssuer)); w.Code != http.StatusBadRequest || errorMessage(t, w) != codeStartAgain {
 			t.Errorf("login finish on a registration ceremony: %d %s", w.Code, w.Body)
 		}
 	})

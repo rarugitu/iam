@@ -255,8 +255,41 @@ func (l *Log) emit(ctx context.Context, e Entry) {
 
 // ChainError reports the first entry that fails verification.
 type ChainError struct {
-	Seq    int64
+	Seq int64
+	// Code names the failure for the admin UI, which says it in the page's
+	// language (LANG §5.4); Reason says it in English for the CLI and slog.
+	Code   string
 	Reason string
+}
+
+// Verification failure codes (LANG §5.4). web/src/pages/admin/Audit.tsx
+// has text for each; internal/api's TestCodesHaveUIText checks that.
+const (
+	FailMissing         = "missing"
+	FailPrevHash        = "prev_hash_mismatch"
+	FailHash            = "hash_mismatch"
+	FailMalformedAnchor = "malformed_anchor"
+	FailReplaced        = "replaced"
+	FailPrunedPresent   = "pruned_present"
+)
+
+// chainError reports entry seq failing with code, in English for Error().
+// A malformed anchor names its action, so prune.go builds that one itself.
+func chainError(seq int64, code string) *ChainError {
+	var reason string
+	switch code {
+	case FailMissing:
+		reason = "missing"
+	case FailPrevHash:
+		reason = "prev_hash does not match the previous entry"
+	case FailHash:
+		reason = "hash does not match the entry"
+	case FailReplaced:
+		reason = errReplaced
+	case FailPrunedPresent:
+		reason = "present although an earlier audit.pruned entry deleted it"
+	}
+	return &ChainError{Seq: seq, Code: code, Reason: reason}
 }
 
 func (e *ChainError) Error() string {
@@ -286,7 +319,7 @@ func (l *Log) Verify(ctx context.Context, s *store.Store, from, to int64) error 
 			return tx.QueryRowContext(ctx, `SELECT hash FROM audit_log WHERE seq = ?`, from-1).Scan(&prev)
 		})
 		if errors.Is(err, sql.ErrNoRows) {
-			return &ChainError{Seq: from - 1, Reason: "missing"}
+			return chainError(from-1, FailMissing)
 		}
 		if err != nil {
 			return fmt.Errorf("audit: verify: %w", err)
@@ -322,13 +355,13 @@ func (l *Log) verifyRange(ctx context.Context, s *store.Store, from, to int64, p
 				return fmt.Errorf("audit: verify: %w", err)
 			}
 			if e.Seq != want {
-				return &ChainError{Seq: want, Reason: "missing"}
+				return chainError(want, FailMissing)
 			}
 			if !bytes.Equal(e.PrevHash, prev) {
-				return &ChainError{Seq: e.Seq, Reason: "prev_hash does not match the previous entry"}
+				return chainError(e.Seq, FailPrevHash)
 			}
 			if !hmac.Equal(e.Hash, l.mac(e)) {
-				return &ChainError{Seq: e.Seq, Reason: "hash does not match the entry"}
+				return chainError(e.Seq, FailHash)
 			}
 			prev = e.Hash
 			want++
@@ -337,7 +370,7 @@ func (l *Log) verifyRange(ctx context.Context, s *store.Store, from, to int64, p
 			return fmt.Errorf("audit: verify: %w", err)
 		}
 		if want <= to {
-			return &ChainError{Seq: want, Reason: "missing"}
+			return chainError(want, FailMissing)
 		}
 		return nil
 	})

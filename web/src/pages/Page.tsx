@@ -10,6 +10,9 @@
 // after the error line, so even an error page offers a way on.
 import { useEffect, useRef, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
+import { messages } from "../i18n";
+
+const t = messages({ en: { home: "Home" }, pl: { home: "Strona główna" } });
 
 type Props = {
   title: string;
@@ -57,7 +60,7 @@ export function Page({ title, error, wide, focusHeading, homeLink, children }: P
         {homeLink && (
           <p className="exit">
             <Link to="/" className="button-link">
-              Home
+              {t.home}
             </Link>
           </p>
         )}

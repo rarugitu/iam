@@ -3,6 +3,28 @@
 
 import { ApiError } from "./api";
 import { fromBytes, toBytes } from "./base64url";
+import { somethingWentWrong } from "./errors";
+import { messages } from "./i18n";
+
+const t = messages({
+  en: {
+    newPasskeyName: "Passkey",
+    cancelled: "The passkey request was cancelled or timed out. Please try again.",
+    alreadyRegistered: "This passkey is already registered.",
+    browserFailed: "Your browser could not use a passkey here. Please try again.",
+  },
+  pl: {
+    newPasskeyName: "Klucz dostępu",
+    cancelled: "Anulowano lub upłynął czas oczekiwania na klucz dostępu. Spróbuj ponownie.",
+    alreadyRegistered: "Ten klucz dostępu jest już zarejestrowany.",
+    browserFailed: "Przeglądarka nie mogła tu użyć klucza dostępu. Spróbuj ponownie.",
+  },
+});
+
+// newPasskeyName is the name a new passkey is stored with, in the page's
+// language (LANG §5.9): the finish requests send it, and the user can
+// rename it.
+export const newPasskeyName = t.newPasskeyName;
 
 type JSONDescriptor = { type: PublicKeyCredentialType; id: string; transports?: AuthenticatorTransport[] };
 
@@ -138,8 +160,8 @@ export async function getPasskey(opts: RequestOptionsJSON): Promise<unknown> {
   };
 }
 
-// passkeyError turns a thrown value into a user-facing message: the
-// server's own message for API errors, fixed wording for the browser's
+// passkeyError turns a thrown value into a user-facing message in the
+// page's language: the text for the server's error code (api.ts), fixed wording for the browser's
 // DOMExceptions (NotAllowedError on cancel or timeout, InvalidStateError
 // for an authenticator in excludeCredentials), and a generic message for
 // anything else, so internals never reach the page.
@@ -151,11 +173,11 @@ export function passkeyError(err: unknown): string {
     switch (err.name) {
       case "NotAllowedError":
       case "AbortError":
-        return "The passkey request was cancelled or timed out. Please try again.";
+        return t.cancelled;
       case "InvalidStateError":
-        return "This passkey is already registered.";
+        return t.alreadyRegistered;
     }
-    return "Your browser could not use a passkey here. Please try again.";
+    return t.browserFailed;
   }
-  return "Something went wrong. Please try again.";
+  return somethingWentWrong;
 }

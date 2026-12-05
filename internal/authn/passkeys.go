@@ -153,11 +153,16 @@ func Registrant(ctx context.Context, tx *sql.Tx, sub string) (*User, error) {
 
 // AddPasskey stores cred, verified by a registration ceremony started for
 // by.ID, as another passkey of that user and audits passkey.added (PRD
-// §5.2, §5.8). It is named DefaultPasskeyName; the user renames it.
+// §5.2, §5.8). It is named name, which the page sends in its own language
+// (LANG §5.9) and which must pass the rename rules; the user can rename it.
 //
-// Errors: rbac.ErrNotFound, ErrUserNotActive, ErrTooManyPasskeys (PRD
-// §5.1: at most MaxPasskeys), ErrPasskeyRegistered.
-func AddPasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, now time.Time, cred *webauthn.Credential) (Passkey, error) {
+// Errors: ErrInvalidPasskeyName, rbac.ErrNotFound, ErrUserNotActive,
+// ErrTooManyPasskeys (PRD §5.1: at most MaxPasskeys), ErrPasskeyRegistered.
+func AddPasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, now time.Time, cred *webauthn.Credential, name string) (Passkey, error) {
+	name, ok := passkeyName(name)
+	if !ok {
+		return Passkey{}, ErrInvalidPasskeyName
+	}
 	sub := by.ID
 	var status string
 	var count int
@@ -176,14 +181,14 @@ func AddPasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, now time.Time
 	if count >= MaxPasskeys {
 		return Passkey{}, ErrTooManyPasskeys
 	}
-	id, err := storePasskey(ctx, tx, now, sub, cred, DefaultPasskeyName)
+	id, err := storePasskey(ctx, tx, now, sub, cred, name)
 	if err != nil {
 		return Passkey{}, err
 	}
 	if err := tx.Record(ctx, by, "passkey.added", sub, fmt.Sprintf("passkey=%d", id)); err != nil {
 		return Passkey{}, err
 	}
-	return Passkey{ID: id, Name: DefaultPasskeyName, CreatedAt: time.Unix(now.Unix(), 0)}, nil
+	return Passkey{ID: id, Name: name, CreatedAt: time.Unix(now.Unix(), 0)}, nil
 }
 
 // RenamePasskey sets the name of sub's passkey id, trimmed of surrounding
@@ -230,6 +235,14 @@ func RemoveOwnPasskey(ctx context.Context, tx *audit.Tx, by audit.Actor, id int6
 		return ErrLastPasskey
 	}
 	return RemovePasskey(ctx, tx, by, by.ID, id, keep)
+}
+
+// ValidPasskeyName reports whether name is a valid passkey name (see
+// passkeyName). The finish handlers check it before they finish the
+// ceremony, so a bad name uses up nothing (LANG §5.9).
+func ValidPasskeyName(name string) bool {
+	_, ok := passkeyName(name)
+	return ok
 }
 
 // passkeyName returns name without surrounding white space, and whether

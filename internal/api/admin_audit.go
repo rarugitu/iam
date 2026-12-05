@@ -16,8 +16,6 @@ import (
 // auditPageSize is how many entries one page holds.
 const auditPageSize = 50
 
-const msgInvalidBefore = "before must be a positive entry number."
-
 type auditEntryJSON struct {
 	Seq        int64  `json:"seq"`
 	Time       int64  `json:"time"` // unix seconds
@@ -39,7 +37,7 @@ func (a *API) ListAudit(w http.ResponseWriter, r *http.Request, _ audit.Actor) {
 	if v := r.URL.Query().Get("before"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n < 1 {
-			writeError(w, http.StatusBadRequest, msgInvalidBefore)
+			writeError(w, http.StatusBadRequest, codeInvalidBefore)
 			return
 		}
 		before = n
@@ -90,13 +88,15 @@ func (a *API) AuditStatus(w http.ResponseWriter, r *http.Request, _ audit.Actor)
 		Head     int64  `json:"head"`
 		HeadHash string `json:"head_hash"`
 		OK       bool   `json:"ok"`
-		// BrokenSeq and Reason name the first entry that fails, when !OK.
+		// BrokenSeq and Reason name the first entry that fails, when !OK:
+		// Reason is one of audit's Fail* codes, which the UI says in the
+		// page's language (LANG §5.4).
 		BrokenSeq int64  `json:"broken_seq,omitempty"`
 		Reason    string `json:"reason,omitempty"`
 		Rekeyed   int64  `json:"rekeyed,omitempty"`
 	}{First: st.First, Head: st.Head, HeadHash: hex.EncodeToString(st.HeadHash), OK: st.Broken == nil, Rekeyed: st.Rekeyed}
 	if st.Broken != nil {
-		resp.BrokenSeq, resp.Reason = st.Broken.Seq, st.Broken.Reason
+		resp.BrokenSeq, resp.Reason = st.Broken.Seq, st.Broken.Code
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

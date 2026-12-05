@@ -53,9 +53,11 @@ func TestDecodeJSON(t *testing.T) {
 			if ok || w.Code != c.status {
 				t.Fatalf("ok = %v, status %d; want false, %d", ok, w.Code, c.status)
 			}
+			// Each status has its own code (LANG §5.4).
+			want := map[int]string{400: codeInvalidBody, 413: codeBodyTooLarge, 415: codeUnsupportedMediaType}[c.status]
 			var e errorBody
-			if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil || e.Error == "" {
-				t.Fatalf("error body %q: %v", w.Body, err)
+			if err := json.Unmarshal(w.Body.Bytes(), &e); err != nil || e.Error != want {
+				t.Fatalf("error body %q, want code %q: %v", w.Body, want, err)
 			}
 			if ct := w.Header().Get("Content-Type"); ct != "application/json" {
 				t.Fatalf("Content-Type = %q", ct)

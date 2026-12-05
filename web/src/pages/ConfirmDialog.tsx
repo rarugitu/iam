@@ -6,6 +6,9 @@
 // moves it to opener. Each confirmation is a new mount, so the
 // returnValue of an earlier one never carries over.
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { messages } from "../i18n";
+
+const t = messages({ en: { cancel: "Cancel" }, pl: { cancel: "Anuluj" } });
 
 type Props = {
   title: string;
@@ -57,7 +60,7 @@ export function ConfirmDialog({ title, confirm, opener, onConfirm, onCancel, chi
           {confirm}
         </button>
         <button type="submit" value="cancel" className="secondary" ref={cancel}>
-          Cancel
+          {t.cancel}
         </button>
       </form>
     </dialog>

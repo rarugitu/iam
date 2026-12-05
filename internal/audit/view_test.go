@@ -126,7 +126,44 @@ func check(t *testing.T, l *Log, s *store.Store) Status {
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
+	checkCode(t, st.Broken)
 	return st
+}
+
+// checkCode fails unless a chain error's code is the one its English
+// reason stands for (LANG §5.4): the admin UI shows the code's text, the
+// CLI and slog the reason, and both must say the same thing.
+func checkCode(t *testing.T, ce *ChainError) {
+	t.Helper()
+	if ce == nil {
+		return
+	}
+	want := map[string]string{
+		"missing": FailMissing,
+		"prev_hash does not match the previous entry":               FailPrevHash,
+		"hash does not match the entry":                             FailHash,
+		"malformed audit.pruned entry":                              FailMalformedAnchor,
+		"malformed audit.rekeyed entry":                             FailMalformedAnchor,
+		errReplaced:                                                 FailReplaced,
+		"present although an earlier audit.pruned entry deleted it": FailPrunedPresent,
+	}[ce.Reason]
+	if want == "" || ce.Code != want {
+		t.Errorf("chain error %+v: code %q, want %q", ce, ce.Code, want)
+	}
+}
+
+// TestChainErrorCodes: every failure code has an English reason of its own
+// (LANG §5.4).
+func TestChainErrorCodes(t *testing.T) {
+	seen := map[string]bool{}
+	for _, code := range []string{FailMissing, FailPrevHash, FailHash, FailReplaced, FailPrunedPresent} {
+		ce := chainError(7, code)
+		checkCode(t, ce)
+		if ce.Seq != 7 || ce.Reason == "" || seen[ce.Reason] {
+			t.Errorf("chainError(7, %q) = %+v", code, ce)
+		}
+		seen[ce.Reason] = true
+	}
 }
 
 // fullCheck verifies from the anchor, ignoring l's checkpoint, as a new
@@ -141,6 +178,7 @@ func fullCheck(t *testing.T, l *Log, s *store.Store) Status {
 	if err != nil {
 		t.Fatalf("full check: %v", err)
 	}
+	checkCode(t, st.Broken)
 	return st
 }
 
