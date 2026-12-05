@@ -8,10 +8,12 @@ STATUS: DONE
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
-### 2026-12-05 F.01 sign-out race fixed; v0.3.1 PR (branch `signout-race`)
+### 2026-12-05 F.01, F.02 fixed; v0.3.1 PR #10 (branch `signout-race`)
 - v0.3.0 is tagged (2c20a37) and live; `.live/lang.mjs` checked every page the non-admin account reaches under 12 browser-language settings: all right, German and other unsupported languages get English.
 - That run found a pre-existing race (since NAV's top-bar Sign out): a 401 for a request still in flight sent the browser to /login instead of /signed-out. F.01: `api.ts` `logout()` suppresses the 401 redirect from the start of a sign-out; both sign-out buttons use it.
 - Proof: two navigation.spec tests order the answers with held requests. Without the fix: chromium 6/6 failed, firefox and webkit 3/6 (only the "401 before the answer" order; they keep the delayed /signed-out load in the other). With it: 20/20 per engine. A first attempt lacked the `admin` fixture and failed in signIn for the wrong reason; check a "fails before" run's error, not just its count.
+- F.02 (same PR): on phones a wrapping `data-label` (Polish "Nazwa użytkownika") overlapped the next line; labels now float in a flow-root cell. narrow.spec checks every stacked cell is as tall as its label (measured with a hidden copy of the label): failed in Polish before, passes now. The owner's other two reports (one user listed, English on an iPhone set to Polish) came from a different host, iam.piesz.cc, not a bug.
+- Gotcha: `locator.screenshot()` in WebKit injects a stylesheet that iam's CSP refuses, so a test taking element screenshots fails the fixture's CSP check; it's Playwright, not the app.
 - Checks: full E2E 356 passed; login path 89.8 KB gz; no Go change. After the merge: tag `v0.3.1` on main's squash commit.
 
 ### 2026-12-05 L.99 done: gates green, PR #9 ready; STATUS: DONE

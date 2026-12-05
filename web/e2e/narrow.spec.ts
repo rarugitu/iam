@@ -68,6 +68,32 @@ function layoutProblems({ bar, stacked }: Want): string[] {
       if (getComputedStyle(t).display !== "block") out.push("a table is not stacked");
       if ((t.querySelector("thead")?.getBoundingClientRect().height ?? 0) > 1) out.push("a table's header row shows");
     }
+    // Each stacked cell is at least as tall as its label, so a label that
+    // wraps (Polish "Nazwa użytkownika") never runs into the next line. The
+    // label is a ::before, so a hidden copy with its width and font measures
+    // the height it needs.
+    for (const cell of document.querySelectorAll<HTMLElement>("table.list [data-label]")) {
+      if (!shown(cell)) continue;
+      const before = getComputedStyle(cell, "::before");
+      const probe = document.createElement("div");
+      probe.textContent = cell.dataset.label ?? "";
+      Object.assign(probe.style, {
+        position: "absolute",
+        visibility: "hidden",
+        width: before.width,
+        fontFamily: before.fontFamily,
+        fontSize: before.fontSize,
+        fontWeight: before.fontWeight,
+        lineHeight: before.lineHeight,
+        overflowWrap: "anywhere",
+      });
+      document.body.append(probe);
+      const need = probe.getBoundingClientRect().height;
+      probe.remove();
+      if (cell.getBoundingClientRect().height + 0.5 < need) {
+        out.push(`the label "${cell.dataset.label}" is taller than its cell`);
+      }
+    }
   }
   for (const d of document.querySelectorAll("dialog[open]")) {
     const r = d.getBoundingClientRect();
