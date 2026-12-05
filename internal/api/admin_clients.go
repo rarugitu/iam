@@ -66,7 +66,7 @@ func (a *API) CreateClient(w http.ResponseWriter, r *http.Request, by audit.Acto
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if err := a.log.Write(r.Context(), a.store, func(tx *audit.Tx) error {
+	if err := a.adminWrite(r, by, func(tx *audit.Tx) error {
 		return rbac.CreateClient(r.Context(), tx, by, req.ClientID)
 	}); err != nil {
 		a.adminError(w, r, err)
@@ -81,7 +81,7 @@ func (a *API) CreateClient(w http.ResponseWriter, r *http.Request, by audit.Acto
 // DeleteClient handles DELETE /api/admin/clients/{client}: removes the
 // client with its redirect URIs, roles and their assignments. 409 for iam.
 func (a *API) DeleteClient(w http.ResponseWriter, r *http.Request, by audit.Actor) {
-	a.change(w, r, func(tx *audit.Tx) error {
+	a.change(w, r, by, func(tx *audit.Tx) error {
 		return rbac.DeleteClient(r.Context(), tx, by, r.PathValue("client"))
 	})
 }
@@ -101,7 +101,7 @@ func (a *API) AddURI(kind string) AdminHandler {
 		if !decodeJSON(w, r, &req) {
 			return
 		}
-		a.change(w, r, func(tx *audit.Tx) error {
+		a.change(w, r, by, func(tx *audit.Tx) error {
 			return rbac.AddRedirectURI(r.Context(), tx, by, r.PathValue("client"), kind, req.URI)
 		})
 	}
@@ -113,7 +113,7 @@ func (a *API) AddURI(kind string) AdminHandler {
 func (a *API) RemoveURI(kind string) AdminHandler {
 	return func(w http.ResponseWriter, r *http.Request, by audit.Actor) {
 		uri := r.URL.Query().Get("uri")
-		a.change(w, r, func(tx *audit.Tx) error {
+		a.change(w, r, by, func(tx *audit.Tx) error {
 			return rbac.RemoveRedirectURI(r.Context(), tx, by, r.PathValue("client"), kind, uri)
 		})
 	}
@@ -130,7 +130,7 @@ func (a *API) CreateRole(w http.ResponseWriter, r *http.Request, by audit.Actor)
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	a.change(w, r, func(tx *audit.Tx) error {
+	a.change(w, r, by, func(tx *audit.Tx) error {
 		return rbac.CreateRole(r.Context(), tx, by, r.PathValue("client"), req.Name)
 	})
 }
@@ -143,7 +143,7 @@ func (a *API) RenameRole(w http.ResponseWriter, r *http.Request, by audit.Actor)
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	a.change(w, r, func(tx *audit.Tx) error {
+	a.change(w, r, by, func(tx *audit.Tx) error {
 		return rbac.RenameRole(r.Context(), tx, by, r.PathValue("client"), r.PathValue("role"), req.Name)
 	})
 }
@@ -151,7 +151,7 @@ func (a *API) RenameRole(w http.ResponseWriter, r *http.Request, by audit.Actor)
 // DeleteRole handles DELETE /api/admin/clients/{client}/roles/{role}: the
 // role and its assignments. 409 for a role of iam.
 func (a *API) DeleteRole(w http.ResponseWriter, r *http.Request, by audit.Actor) {
-	a.change(w, r, func(tx *audit.Tx) error {
+	a.change(w, r, by, func(tx *audit.Tx) error {
 		return rbac.DeleteRole(r.Context(), tx, by, r.PathValue("client"), r.PathValue("role"))
 	})
 }
@@ -160,7 +160,7 @@ func (a *API) DeleteRole(w http.ResponseWriter, r *http.Request, by audit.Actor)
 // assigns the role (PRD §5.1, §5.6). Granting a held role changes nothing.
 // The request body is ignored.
 func (a *API) GrantRole(w http.ResponseWriter, r *http.Request, by audit.Actor) {
-	a.change(w, r, func(tx *audit.Tx) error {
+	a.change(w, r, by, func(tx *audit.Tx) error {
 		return rbac.GrantRole(r.Context(), tx, by, r.PathValue("sub"), r.PathValue("client"), r.PathValue("role"))
 	})
 }
@@ -169,7 +169,7 @@ func (a *API) GrantRole(w http.ResponseWriter, r *http.Request, by audit.Actor) 
 // 404 if the user doesn't hold it; 409 for the last active admin losing
 // admin on iam (PRD §5.1).
 func (a *API) RevokeRole(w http.ResponseWriter, r *http.Request, by audit.Actor) {
-	a.change(w, r, func(tx *audit.Tx) error {
+	a.change(w, r, by, func(tx *audit.Tx) error {
 		return rbac.RevokeRole(r.Context(), tx, by, r.PathValue("sub"), r.PathValue("client"), r.PathValue("role"))
 	})
 }

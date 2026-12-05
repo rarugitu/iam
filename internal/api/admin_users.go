@@ -127,7 +127,7 @@ func (a *API) CreateUser(w http.ResponseWriter, r *http.Request, by audit.Actor)
 	ctx := r.Context()
 	var u rbac.User
 	var l authn.IssuedLink
-	if err := a.log.Write(ctx, a.store, func(tx *audit.Tx) error {
+	if err := a.adminWrite(r, by, func(tx *audit.Tx) error {
 		var err error
 		if u, err = rbac.CreateUser(ctx, tx, by, req.Username); err != nil {
 			return err
@@ -155,7 +155,7 @@ func (a *API) SetDescription(w http.ResponseWriter, r *http.Request, by audit.Ac
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	a.change(w, r, func(tx *audit.Tx) error {
+	a.change(w, r, by, func(tx *audit.Tx) error {
 		return rbac.SetDescription(r.Context(), tx, by, r.PathValue("sub"), req.Description)
 	})
 }
@@ -164,7 +164,7 @@ func (a *API) SetDescription(w http.ResponseWriter, r *http.Request, by audit.Ac
 // sessions and revokes their unused link (PRD §5.1). 409 for the last
 // active admin or a user already disabled.
 func (a *API) DisableUser(w http.ResponseWriter, r *http.Request, by audit.Actor) {
-	a.change(w, r, func(tx *audit.Tx) error {
+	a.change(w, r, by, func(tx *audit.Tx) error {
 		return rbac.DisableUser(r.Context(), tx, by, r.PathValue("sub"))
 	})
 }
@@ -172,7 +172,7 @@ func (a *API) DisableUser(w http.ResponseWriter, r *http.Request, by audit.Actor
 // EnableUser handles POST /api/admin/users/{sub}/enable: active again, or
 // invited without a passkey (PRD §5.1). 409 unless the user is disabled.
 func (a *API) EnableUser(w http.ResponseWriter, r *http.Request, by audit.Actor) {
-	a.change(w, r, func(tx *audit.Tx) error {
+	a.change(w, r, by, func(tx *audit.Tx) error {
 		return rbac.EnableUser(r.Context(), tx, by, r.PathValue("sub"))
 	})
 }
@@ -181,7 +181,7 @@ func (a *API) EnableUser(w http.ResponseWriter, r *http.Request, by audit.Actor)
 // their passkeys, sessions, link and role assignments (PRD §5.1). 409 for
 // the last active admin.
 func (a *API) DeleteUser(w http.ResponseWriter, r *http.Request, by audit.Actor) {
-	a.change(w, r, func(tx *audit.Tx) error {
+	a.change(w, r, by, func(tx *audit.Tx) error {
 		return rbac.DeleteUser(r.Context(), tx, by, r.PathValue("sub"))
 	})
 }
@@ -193,7 +193,7 @@ func (a *API) DeleteUser(w http.ResponseWriter, r *http.Request, by audit.Actor)
 func (a *API) IssueLink(w http.ResponseWriter, r *http.Request, by audit.Actor) {
 	ctx := r.Context()
 	var l authn.IssuedLink
-	if err := a.log.Write(ctx, a.store, func(tx *audit.Tx) error {
+	if err := a.adminWrite(r, by, func(tx *audit.Tx) error {
 		var err error
 		l, err = authn.IssueLink(ctx, tx, by, a.now(), r.PathValue("sub"))
 		return err
@@ -216,7 +216,7 @@ func (a *API) RemovePasskey(w http.ResponseWriter, r *http.Request, by audit.Act
 	if !ok {
 		return
 	}
-	a.change(w, r, func(tx *audit.Tx) error {
+	a.change(w, r, by, func(tx *audit.Tx) error {
 		return authn.RemovePasskey(r.Context(), tx, by, r.PathValue("sub"), id, presentedSession(r))
 	})
 }
@@ -227,7 +227,7 @@ func (a *API) RemovePasskey(w http.ResponseWriter, r *http.Request, by audit.Act
 func (a *API) EndSessions(w http.ResponseWriter, r *http.Request, by audit.Actor) {
 	ctx := r.Context()
 	sub := r.PathValue("sub")
-	a.change(w, r, func(tx *audit.Tx) error {
+	a.change(w, r, by, func(tx *audit.Tx) error {
 		if _, err := rbac.GetUser(ctx, tx.Tx, sub); err != nil {
 			return err
 		}
@@ -236,10 +236,10 @@ func (a *API) EndSessions(w http.ResponseWriter, r *http.Request, by audit.Actor
 	})
 }
 
-// change runs fn in an audited write transaction and answers 204, or the
+// change runs fn as admin by's change (adminWrite) and answers 204, or the
 // mapped error.
-func (a *API) change(w http.ResponseWriter, r *http.Request, fn func(tx *audit.Tx) error) {
-	if err := a.log.Write(r.Context(), a.store, fn); err != nil {
+func (a *API) change(w http.ResponseWriter, r *http.Request, by audit.Actor, fn func(tx *audit.Tx) error) {
+	if err := a.adminWrite(r, by, fn); err != nil {
 		a.adminError(w, r, err)
 		return
 	}
