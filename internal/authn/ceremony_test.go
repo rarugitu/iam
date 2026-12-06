@@ -743,6 +743,46 @@ func TestCeremonyDropped(t *testing.T) {
 			t.Fatalf("log lines = %v, want a second one, dropped 102, lasted 1m0s", lines)
 		}
 	})
+	t.Run("stored but unusable while busy", func(t *testing.T) {
+		c, clk := newCeremonies(t)
+		u := newTestUser()
+		k := register(t, c, u)
+		busy := func() { // as if a flood had just dropped a live ceremony
+			c.mu.Lock()
+			c.lastDrop = clk.t
+			c.mu.Unlock()
+		}
+		// Of the other kind: a registration ceremony finished as a login.
+		reg := newBrowser()
+		creation := reg.beginRegistration(t, c, u)
+		assertion := &protocol.CredentialAssertion{Response: protocol.PublicKeyCredentialRequestOptions{
+			Challenge: creation.Response.Challenge, RelyingPartyID: testRPID}}
+		busy()
+		_, _, err := reg.finishLogin(c, u, k.Get(t, assertion, testIssuer))
+		if !errors.Is(err, ErrNoCeremony) || errors.Is(err, ErrCeremonyDropped) {
+			t.Errorf("other kind: err = %v, want plain ErrNoCeremony", err)
+		}
+		// Expired, with an answer that would otherwise verify.
+		old := newBrowser()
+		opts := old.beginLogin(t, c)
+		clk.t = clk.t.Add(CeremonyTTL)
+		busy()
+		_, _, err = old.finishLogin(c, u, k.Get(t, opts, testIssuer))
+		if !errors.Is(err, ErrNoCeremony) || errors.Is(err, ErrCeremonyDropped) {
+			t.Errorf("expired: err = %v, want plain ErrNoCeremony", err)
+		}
+	})
+	t.Run("restarting in the same browser drops nothing", func(t *testing.T) {
+		c, _, logs := newCeremoniesLogged(t)
+		u := newTestUser()
+		b := newBrowser()
+		b.beginLogin(t, c)
+		b.beginLogin(t, c)
+		b.beginRegistration(t, c, u)
+		if c.dropped != 0 || !c.lastDrop.IsZero() || len(droppedLines(t, logs)) != 0 {
+			t.Errorf("a browser replacing its own ceremony counted as a drop")
+		}
+	})
 	t.Run("busy ends busyFor after the last drop", func(t *testing.T) {
 		c, clk := newCeremonies(t)
 		u := newTestUser()

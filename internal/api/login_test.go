@@ -123,10 +123,32 @@ func TestLogin(t *testing.T) {
 // store answers busy instead of start_again, for login, adding a passkey
 // and enrollment. It keeps the 400, so the page tells the device to drop a
 // passkey made for it (web/src/webauthn.ts). Nothing is stored or audited.
+// A finish resent after its passkey was stored still gets 409 during the
+// flood: a 400 there would make the page drop a passkey iam knows.
 func TestCeremonyDroppedBusy(t *testing.T) {
 	e := newTestEnv(t)
 	alice, k, b := e.enrolled("alice")
 	carol, carolToken := e.invite("carol")
+
+	// Finished before the flood, resent during it with the ceremony cookie
+	// the first finish carried, which the flood has since dropped.
+	addedOpts := b.addBegin()
+	addedCookie := b.cookies[authn.CeremonyCookieName]
+	added := authntest.New(t, []byte(alice)).Create(t, addedOpts, testIssuer)
+	if w := b.addFinish(added); w.Code != http.StatusCreated {
+		t.Fatalf("add finish: %d %s", w.Code, w.Body)
+	}
+	dave, daveToken := e.invite("dave")
+	daveB := e.browser()
+	_, daveResp := daveB.begin(daveToken)
+	if daveResp == nil {
+		t.Fatal("enroll begin failed")
+	}
+	daveCookie := daveB.cookies[authn.CeremonyCookieName]
+	enrolled := authntest.New(t, []byte(dave)).Create(t, &daveResp.Options, testIssuer)
+	if w := daveB.finish(daveToken, enrolled); w.Code != http.StatusNoContent {
+		t.Fatalf("enroll finish: %d %s", w.Code, w.Body)
+	}
 	before := e.count(`SELECT count(*) FROM audit_log`)
 
 	login := e.browser()
@@ -137,6 +159,7 @@ func TestCeremonyDroppedBusy(t *testing.T) {
 	if enrollResp == nil {
 		t.Fatal("enroll begin failed")
 	}
+	carolCookie := enroll.cookies[authn.CeremonyCookieName]
 	for range authn.MaxCeremonies {
 		e.browser().loginBegin() // a new browser each time: no ceremony cookie
 	}
@@ -148,8 +171,15 @@ func TestCeremonyDroppedBusy(t *testing.T) {
 	if login.signedIn(alice) {
 		t.Error("signed in on a dropped ceremony")
 	}
-	if n := e.count(`SELECT count(*) FROM passkeys`); n != 1 {
-		t.Errorf("%d passkeys stored, want alice's one", n)
+	b.cookies[authn.CeremonyCookieName] = addedCookie
+	wantStatus(t, b.addFinish(added), http.StatusConflict, codePasskeyExists)
+	daveB.cookies[authn.CeremonyCookieName] = daveCookie
+	wantStatus(t, daveB.finish(daveToken, enrolled), http.StatusConflict, codePasskeyExists)
+	// With a link that is still valid too: a stored passkey wins over busy.
+	enroll.cookies[authn.CeremonyCookieName] = carolCookie
+	wantStatus(t, enroll.finish(carolToken, added), http.StatusConflict, codePasskeyExists)
+	if n := e.count(`SELECT count(*) FROM passkeys`); n != 3 {
+		t.Errorf("%d passkeys stored, want alice's two and dave's one", n)
 	}
 	if n := e.count(`SELECT count(*) FROM audit_log`); n != before {
 		t.Errorf("%d entries audited for dropped ceremonies", n-before)

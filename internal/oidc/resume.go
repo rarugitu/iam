@@ -21,8 +21,8 @@ import (
 //
 //   - the app's redirect URI with code, state and iss, as /authorize would;
 //   - iam's error page (reason "expired") for an unknown, used, evicted or
-//     expired ID ("busy" for an evicted one while the store is being
-//     flooded), or one that /authorize stored for another browser: the
+//     expired ID, or one that /authorize stored for another browser
+//     ("busy" for all of these while the store is being flooded): the
 //     ID is single use, lives PendingTTL and works only with the
 //     BrowserCookieName cookie /authorize set. Another browser's request
 //     stays pending;
@@ -45,17 +45,18 @@ func (o *OIDC) Resume(r *http.Request, id, sub string, authTime time.Time) (stri
 	}
 	req, ok := o.pending.take(id, browser)
 	if !ok {
-		return errorPageURL(o.gone(id)), nil
+		return errorPageURL(o.gone()), nil
 	}
 	return o.finish(r, req, sub, authTime)
 }
 
-// gone is the error page reason for a request ID the store didn't return:
-// "busy" when a flood most likely pushed it out, so the page can say that
-// iam is busy and that starting again from the app will work, the user
-// being signed in; "expired" otherwise.
-func (o *OIDC) gone(id string) string {
-	if o.pending.droppedID(id) {
+// gone is the error page reason for a request the store didn't return:
+// "busy" while it drops live requests to make room, as a flood most likely
+// pushed this one out, so the page can say that iam is busy and to start
+// again from the app; "expired" otherwise. It is the same for every ID, so
+// it can't tell whether another browser's request is still pending.
+func (o *OIDC) gone() string {
+	if o.pending.busy() {
 		return reasonBusy
 	}
 	return reasonExpired
@@ -91,7 +92,7 @@ func (o *OIDC) Continue(r *http.Request, id, sub string) (string, error) {
 	}
 	req, authTime, ok := o.pending.takeHeld(id, browser, sub)
 	if !ok {
-		return errorPageURL(o.gone(id)), nil
+		return errorPageURL(o.gone()), nil
 	}
 	return o.finish(r, req, sub, authTime)
 }

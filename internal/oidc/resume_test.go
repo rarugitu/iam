@@ -248,9 +248,11 @@ func newBrowser(t *testing.T) string {
 // page and no code, and the request stays pending for its own browser.
 // Owner request (6 December 2026): a request a flood pushed out gets the
 // "busy" error page while the store drops live requests, and "expired"
-// once it has dropped none for pendingBusyFor. A request that is still
-// stored, such as another browser's, stays "expired" during a flood.
-// Drops are logged at most once per pendingBusyFor.
+// once it has dropped none for pendingBusyFor. Another browser's request,
+// still pending, gets the same "busy" meanwhile, so the answer doesn't
+// tell whether it is still pending; it stays pending for its own browser.
+// Without a browser cookie the answer stays "expired". Continue answers
+// like Resume. Drops are logged at most once per pendingBusyFor.
 func TestResumeBusy(t *testing.T) {
 	e := newAuthEnv(t)
 	busyLines := func() int { return strings.Count(e.logs.String(), "authorization requests dropped") }
@@ -265,11 +267,27 @@ func TestResumeBusy(t *testing.T) {
 	}
 	others := e.pendingIDFrom("") // a new browser; drops one of the flood's
 	othersID := e.op.pending.order.Back().Value.(*pendingEntry).id
-	if loc := e.resumeFrom(e.browser, othersID, aliceSub); loc != "/error?reason=expired" {
-		t.Errorf("another browser's stored request: %s", loc)
+	if loc := e.resumeFrom(e.browser, othersID, aliceSub); loc != "/error?reason=busy" {
+		t.Errorf("another browser's stored request: %s, want the same as a dropped one", loc)
 	}
 	if loc := e.resume(victim, aliceSub); loc != "/error?reason=busy" {
 		t.Errorf("dropped request: %s", loc)
+	}
+	if loc := e.resumeFrom("", victim, aliceSub); loc != "/error?reason=expired" {
+		t.Errorf("no browser cookie: %s", loc)
+	}
+	cont := func(id string) string {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/login/continue", nil)
+		r.AddCookie(&http.Cookie{Name: BrowserCookieName, Value: e.browser})
+		loc, err := e.op.Continue(r, id, aliceSub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return loc
+	}
+	if loc := cont(victim); loc != "/error?reason=busy" {
+		t.Errorf("continue on a dropped request: %s", loc)
 	}
 	if n := busyLines(); n != 1 || !strings.Contains(e.logs.String(), `"dropped":1,"lasted":"3s"`) {
 		t.Errorf("%d log lines, want one with dropped 1, lasted 3s:\n%s", n, e.logs)
@@ -278,6 +296,9 @@ func TestResumeBusy(t *testing.T) {
 	e.now = e.now.Add(pendingBusyFor)
 	if loc := e.resume(victim, aliceSub); loc != "/error?reason=expired" {
 		t.Errorf("a minute after the flood: %s", loc)
+	}
+	if loc := cont(victim); loc != "/error?reason=expired" {
+		t.Errorf("continue a minute after the flood: %s", loc)
 	}
 	if loc := e.resumeFrom(others, othersID, aliceSub); loc == "/error?reason=busy" || loc == "/error?reason=expired" {
 		t.Errorf("own browser's request after the flood: %s", loc)
@@ -293,10 +314,10 @@ func TestPendingExpiredNotDropped(t *testing.T) {
 	now := t0
 	logs := new(bytes.Buffer)
 	p := newPendingStore(func() time.Time { return now }, slog.New(slog.NewJSONHandler(logs, nil)))
-	a := p.add(authRequest{}, anyBrowser)
+	p.add(authRequest{}, anyBrowser)
 	now = now.Add(PendingTTL)
-	p.add(authRequest{}, anyBrowser) // sweeps a
-	if p.droppedID(a) {
+	p.add(authRequest{}, anyBrowser) // sweeps the first
+	if p.busy() {
 		t.Error("an expired request counted as dropped")
 	}
 	if logs.Len() != 0 {

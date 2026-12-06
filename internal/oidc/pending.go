@@ -29,8 +29,8 @@ const (
 )
 
 // pendingBusyFor is how long after the store last had to drop a live
-// request to make room an unknown request ID gets the "busy" error page
-// instead of "expired", and the least time between two log lines about
+// request to make room a request that can't be resumed gets the "busy"
+// error page instead of "expired", and the least time between two log lines about
 // dropped requests. With iam's few thousand users the caps are reached
 // only by a flood of /authorize requests (owner request of 6 December
 // 2026: tell people while that happens).
@@ -112,7 +112,7 @@ func newPendingStore(now func() time.Time, logger *slog.Logger) *pendingStore {
 // add stores req for the browser whose cookie hashes to browser and
 // returns its ID, which the login page carries in its URL. Expired entries
 // are dropped first, then the oldest until the new entry fits both caps;
-// those are live, which is recorded for dropped and logged at most once per
+// those are live, which is recorded for busy and logged at most once per
 // pendingBusyFor, with how many were dropped since the last line and how
 // long the last one had waited.
 func (p *pendingStore) add(req authRequest, browser [sha256.Size]byte) string {
@@ -161,15 +161,16 @@ func (p *pendingStore) add(req authRequest, browser [sha256.Size]byte) string {
 	return id
 }
 
-// droppedID reports whether the store holds no request with the given ID
-// and has dropped live requests to make room within pendingBusyFor: most
-// likely a flood pushed this one out.
-func (p *pendingStore) droppedID(id string) bool {
+// busy reports whether the store has dropped live requests to make room
+// within pendingBusyFor: a request that can't be found then most likely
+// was pushed out by a flood. It doesn't look at any one request, so its
+// answer tells nothing about whether a given ID is still pending (another
+// browser's, say).
+func (p *pendingStore) busy() bool {
 	now := p.now()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	_, stored := p.byID[id]
-	return !stored && !p.lastDrop.IsZero() && now.Sub(p.lastDrop) < pendingBusyFor
+	return !p.lastDrop.IsZero() && now.Sub(p.lastDrop) < pendingBusyFor
 }
 
 // take removes the request with the given ID and returns it, if it was

@@ -16,7 +16,7 @@ const reasons = messages({
     expired:
       "The sign-in request from the application has expired, was already used, or was started in another browser.",
     busy:
-      "iam is very busy right now, and the sign-in request from the application was lost. You are signed in to iam, so starting again from the application should go straight through.",
+      "iam is very busy right now, and the sign-in request from the application was lost. If you have just signed in to iam, you usually won't be asked to sign in again.",
   },
   pl: {
     client: "Aplikacja, która Cię tu przekierowała, nie jest zarejestrowana w\u00a0iam.",
@@ -24,7 +24,7 @@ const reasons = messages({
     request: "Nie udało się odczytać żądania logowania od aplikacji.",
     expired: "Żądanie logowania od aplikacji wygasło, zostało już użyte albo rozpoczęto je w\u00a0innej przeglądarce.",
     busy:
-      "Serwer iam jest teraz bardzo obciążony i\u00a0żądanie logowania od aplikacji przepadło. Logowanie w\u00a0iam się powiodło, więc gdy zaczniesz ponownie w\u00a0aplikacji, wszystko powinno od razu przejść dalej.",
+      "Serwer iam jest teraz bardzo obciążony i\u00a0żądanie logowania od aplikacji przepadło. Jeśli przed chwilą udało się zalogować w\u00a0iam, zwykle nie trzeba będzie logować się ponownie.",
   },
 });
 
