@@ -334,6 +334,10 @@ func TestGetInactiveUser(t *testing.T) {
 			e := newEnv(t)
 			sub := e.user("alice", "active")
 			id := e.create(sub, t0)
+			// Another user stays active, with a live session: what counts is
+			// the status of the session's own user, not that some user is
+			// active.
+			bobs := e.create(e.user("bob", "active"), t0)
 			// Disabling deletes sessions (rbac.DisableUser); a row left behind
 			// still must not work.
 			e.exec(`UPDATE users SET status = ? WHERE sub = ?`, status, sub)
@@ -343,6 +347,9 @@ func TestGetInactiveUser(t *testing.T) {
 			e.exec(`UPDATE users SET status = 'active' WHERE sub = ?`, sub)
 			if _, err := e.get(id, t0); !errors.Is(err, ErrNoSession) {
 				t.Fatal("session survived its user's deactivation")
+			}
+			if _, err := e.get(bobs, t0); err != nil {
+				t.Fatalf("the other user's session: %v", err)
 			}
 		})
 	}
