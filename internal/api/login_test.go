@@ -119,6 +119,45 @@ func TestLogin(t *testing.T) {
 	}
 }
 
+// Owner request (6 December 2026): a ceremony a flood pushed out of the
+// store answers busy instead of start_again, for login, adding a passkey
+// and enrollment. It keeps the 400, so the page tells the device to drop a
+// passkey made for it (web/src/webauthn.ts). Nothing is stored or audited.
+func TestCeremonyDroppedBusy(t *testing.T) {
+	e := newTestEnv(t)
+	alice, k, b := e.enrolled("alice")
+	carol, carolToken := e.invite("carol")
+	before := e.count(`SELECT count(*) FROM audit_log`)
+
+	login := e.browser()
+	loginOpts := login.loginBegin()
+	addOpts := b.addBegin()
+	enroll := e.browser()
+	_, enrollResp := enroll.begin(carolToken)
+	if enrollResp == nil {
+		t.Fatal("enroll begin failed")
+	}
+	for range authn.MaxCeremonies {
+		e.browser().loginBegin() // a new browser each time: no ceremony cookie
+	}
+
+	wantStatus(t, login.loginFinish(k.Get(t, loginOpts, testIssuer)), http.StatusBadRequest, codeBusy)
+	wantStatus(t, b.addFinish(authntest.New(t, []byte(alice)).Create(t, addOpts, testIssuer)), http.StatusBadRequest, codeBusy)
+	wantStatus(t, enroll.finish(carolToken, authntest.New(t, []byte(carol)).Create(t, &enrollResp.Options, testIssuer)),
+		http.StatusBadRequest, codeBusy)
+	if login.signedIn(alice) {
+		t.Error("signed in on a dropped ceremony")
+	}
+	if n := e.count(`SELECT count(*) FROM passkeys`); n != 1 {
+		t.Errorf("%d passkeys stored, want alice's one", n)
+	}
+	if n := e.count(`SELECT count(*) FROM audit_log`); n != before {
+		t.Errorf("%d entries audited for dropped ceremonies", n-before)
+	}
+	// A browser that never started a ceremony still gets start_again.
+	wantStatus(t, e.browser().loginFinish(k.Get(t, loginOpts, testIssuer)), http.StatusBadRequest, codeStartAgain)
+}
+
 // Every login issues a new session ID and ends the session the browser
 // presented, even another user's (PRD §5.3).
 func TestLoginNewSessionID(t *testing.T) {

@@ -82,7 +82,7 @@ func run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	ceremonies, err := authn.NewCeremonies(cfg.Issuer, time.Now)
+	ceremonies, err := authn.NewCeremonies(cfg.Issuer, time.Now, cfg.Logger)
 	if err != nil {
 		return err
 	}

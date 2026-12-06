@@ -128,7 +128,7 @@ func (a *API) AddPasskeyFinish(w http.ResponseWriter, r *http.Request, by audit.
 	}
 	cred, err := a.ceremonies.FinishRegistration(w, r, u, req.Credential)
 	if errors.Is(err, authn.ErrNoCeremony) {
-		a.refuseUnlessStored(w, r, req.Credential, http.StatusBadRequest, codeStartAgain)
+		a.refuseUnlessStored(w, r, req.Credential, http.StatusBadRequest, noCeremony(err))
 		return
 	}
 	if err != nil {
@@ -248,6 +248,8 @@ func (a *API) selfChange(w http.ResponseWriter, r *http.Request, by audit.Actor,
 // unexpected is a logged 500.
 func (a *API) selfError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, authn.ErrCeremonyDropped): // see noCeremony
+		writeError(w, http.StatusBadRequest, codeBusy)
 	case errors.Is(err, authn.ErrNoCeremony):
 		writeError(w, http.StatusBadRequest, codeStartAgain)
 	case errors.Is(err, authn.ErrCeremonyFailed):

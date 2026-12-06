@@ -27,6 +27,7 @@ const (
 	reasonRedirectURI = "redirect_uri"
 	reasonRequest     = "request"
 	reasonExpired     = "expired" // the login page's request ID is unknown, used or expired
+	reasonBusy        = "busy"    // expired, for an ID a flood most likely pushed out (pendingStore.droppedID)
 )
 
 // authRequest is a validated authorization request: everything the code,

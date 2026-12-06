@@ -21,7 +21,8 @@ import (
 //
 //   - the app's redirect URI with code, state and iss, as /authorize would;
 //   - iam's error page (reason "expired") for an unknown, used, evicted or
-//     expired ID, or one that /authorize stored for another browser: the
+//     expired ID ("busy" for an evicted one while the store is being
+//     flooded), or one that /authorize stored for another browser: the
 //     ID is single use, lives PendingTTL and works only with the
 //     BrowserCookieName cookie /authorize set. Another browser's request
 //     stays pending;
@@ -44,9 +45,20 @@ func (o *OIDC) Resume(r *http.Request, id, sub string, authTime time.Time) (stri
 	}
 	req, ok := o.pending.take(id, browser)
 	if !ok {
-		return errorPageURL(reasonExpired), nil
+		return errorPageURL(o.gone(id)), nil
 	}
 	return o.finish(r, req, sub, authTime)
+}
+
+// gone is the error page reason for a request ID the store didn't return:
+// "busy" when a flood most likely pushed it out, so the page can say that
+// iam is busy and that starting again from the app will work, the user
+// being signed in; "expired" otherwise.
+func (o *OIDC) gone(id string) string {
+	if o.pending.droppedID(id) {
+		return reasonBusy
+	}
+	return reasonExpired
 }
 
 // Hold is Resume for a login whose user has a single passkey (PRD §5.2,
@@ -79,7 +91,7 @@ func (o *OIDC) Continue(r *http.Request, id, sub string) (string, error) {
 	}
 	req, authTime, ok := o.pending.takeHeld(id, browser, sub)
 	if !ok {
-		return errorPageURL(reasonExpired), nil
+		return errorPageURL(o.gone(id)), nil
 	}
 	return o.finish(r, req, sub, authTime)
 }

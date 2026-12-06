@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -51,12 +52,21 @@ func (c *clock) now() time.Time { return c.t }
 
 func newCeremonies(t *testing.T) (*Ceremonies, *clock) {
 	t.Helper()
+	c, clk, _ := newCeremoniesLogged(t)
+	return c, clk
+}
+
+// newCeremoniesLogged is newCeremonies that also returns what the store
+// logs, as JSON lines.
+func newCeremoniesLogged(t *testing.T) (*Ceremonies, *clock, *bytes.Buffer) {
+	t.Helper()
 	clk := &clock{t: time.Unix(1_800_000_000, 0)}
-	c, err := NewCeremonies(testIssuer, clk.now)
+	logs := &bytes.Buffer{}
+	c, err := NewCeremonies(testIssuer, clk.now, slog.New(slog.NewJSONHandler(logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return c, clk
+	return c, clk, logs
 }
 
 // browser is a cookie jar for one browser.
@@ -666,9 +676,108 @@ func TestCeremonyFlood(t *testing.T) {
 	}
 }
 
+// droppedLines returns the store's log lines about dropped ceremonies.
+func droppedLines(t *testing.T, logs *bytes.Buffer) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	dec := json.NewDecoder(bytes.NewReader(logs.Bytes()))
+	for dec.More() {
+		var line map[string]any
+		if err := dec.Decode(&line); err != nil {
+			t.Fatal(err)
+		}
+		if line["level"] == "WARN" && line["dropped"] != nil {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// TestCeremonyDropped: a ceremony a flood pushed out is reported as
+// ErrCeremonyDropped (and is still ErrNoCeremony) for busyFor after the
+// last drop, never with a usable ceremony; anything else stays
+// ErrNoCeremony. Drops are logged at most once per busyFor.
+func TestCeremonyDropped(t *testing.T) {
+	flood := func(t *testing.T, c *Ceremonies, n int) {
+		t.Helper()
+		for range n {
+			newBrowser().beginLogin(t, c) // no cookie kept: each start is a new entry
+		}
+	}
+	t.Run("pushed out by a flood", func(t *testing.T) {
+		c, clk, logs := newCeremoniesLogged(t)
+		u := newTestUser()
+		k := register(t, c, u)
+		victim := newBrowser()
+		opts := victim.beginLogin(t, c)
+		clk.t = clk.t.Add(2 * time.Second)
+		flood(t, c, MaxCeremonies+100) // drops the victim's, then 100 of the flood's own
+		user, cred, err := victim.finishLogin(c, u, k.Get(t, opts, testIssuer))
+		if !errors.Is(err, ErrCeremonyDropped) || !errors.Is(err, ErrNoCeremony) {
+			t.Fatalf("err = %v, want ErrCeremonyDropped, which is ErrNoCeremony", err)
+		}
+		if user != nil || cred != nil {
+			t.Fatal("a dropped ceremony returned a user or credential")
+		}
+		// A browser that never started one is told nothing about the flood.
+		if _, _, err := newBrowser().finishLogin(c, u, k.Get(t, opts, testIssuer)); err != ErrNoCeremony {
+			t.Errorf("no cookie: err = %v, want plain ErrNoCeremony", err)
+		}
+		// A ceremony still stored works as usual.
+		fresh := newBrowser()
+		freshOpts := fresh.beginLogin(t, c)
+		if _, _, err := fresh.finishLogin(c, u, k.Get(t, freshOpts, testIssuer)); err != nil {
+			t.Errorf("live ceremony during the flood: %v", err)
+		}
+		// One line at the first drop, none for the rest of the minute.
+		lines := droppedLines(t, logs)
+		if len(lines) != 1 || lines[0]["dropped"] != 1.0 || lines[0]["lasted"] != "2s" {
+			t.Fatalf("log lines = %v, want one, dropped 1, lasted 2s", lines)
+		}
+		// A minute later the next drop logs what was dropped since.
+		// (The live ceremony above freed a slot: the first start fills it.)
+		clk.t = clk.t.Add(busyFor)
+		flood(t, c, 2)
+		lines = droppedLines(t, logs)
+		if len(lines) != 2 || lines[1]["dropped"] != 102.0 || lines[1]["lasted"] != "1m0s" {
+			t.Fatalf("log lines = %v, want a second one, dropped 102, lasted 1m0s", lines)
+		}
+	})
+	t.Run("busy ends busyFor after the last drop", func(t *testing.T) {
+		c, clk := newCeremonies(t)
+		u := newTestUser()
+		k := register(t, c, u)
+		victim := newBrowser()
+		opts := victim.beginLogin(t, c)
+		flood(t, c, MaxCeremonies)
+		clk.t = clk.t.Add(busyFor)
+		_, _, err := victim.finishLogin(c, u, k.Get(t, opts, testIssuer))
+		if !errors.Is(err, ErrNoCeremony) || errors.Is(err, ErrCeremonyDropped) {
+			t.Fatalf("err = %v, want plain ErrNoCeremony", err)
+		}
+	})
+	t.Run("expired ones swept, nothing dropped", func(t *testing.T) {
+		c, clk, logs := newCeremoniesLogged(t)
+		u := newTestUser()
+		k := register(t, c, u)
+		victim := newBrowser()
+		opts := victim.beginLogin(t, c)
+		flood(t, c, MaxCeremonies-1) // full, nothing dropped yet
+		clk.t = clk.t.Add(CeremonyTTL)
+		flood(t, c, 1) // sweeps every expired one: still nothing dropped
+		_, _, err := victim.finishLogin(c, u, k.Get(t, opts, testIssuer))
+		if !errors.Is(err, ErrNoCeremony) || errors.Is(err, ErrCeremonyDropped) {
+			t.Fatalf("err = %v, want plain ErrNoCeremony", err)
+		}
+		if lines := droppedLines(t, logs); len(lines) != 0 {
+			t.Fatalf("log lines = %v, want none", lines)
+		}
+	})
+}
+
 func TestNewCeremoniesOrigin(t *testing.T) {
 	// A non-default port is part of the origin; the RP ID is the host alone.
-	c, err := NewCeremonies("https://iam.example.com:8443", time.Now)
+	c, err := NewCeremonies("https://iam.example.com:8443", time.Now, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sync"
@@ -28,6 +29,14 @@ const CeremonyTTL = 5 * time.Minute
 // bounds the store to a few MB.
 const MaxCeremonies = 10_000
 
+// busyFor is how long after the store last had to drop a live challenge
+// to make room a missing one is reported as ErrCeremonyDropped, and the
+// least time between two log lines about dropped challenges. Each browser
+// holds at most one challenge, so with iam's few thousand users the store
+// fills only when a client that keeps no cookies floods it (owner request
+// of 6 December 2026: tell people while that happens).
+const busyFor = time.Minute
+
 // CeremonyCookieName binds a ceremony to the browser that started it (PRD
 // §5.2), so a challenge an attacker obtains can't be completed in a
 // victim's browser, or the reverse. The __Host- prefix makes browsers
@@ -43,6 +52,12 @@ var (
 	// unknown, already used, expired, evicted or of the other kind. The
 	// browser has to start again.
 	ErrNoCeremony = errors.New("authn: no passkey ceremony in progress, or it has expired")
+	// ErrCeremonyDropped is ErrNoCeremony (errors.Is holds for both) for
+	// a ceremony that is unknown while the store has dropped live ones to
+	// make room within busyFor: most likely a flood pushed it out, so
+	// trying again at once may work. It never comes with a usable
+	// ceremony.
+	ErrCeremonyDropped = fmt.Errorf("%w: dropped while the store was full", ErrNoCeremony)
 	// ErrCeremonyFailed wraps every rejection of the authenticator's
 	// response (bad signature, wrong origin or RP ID, no user verification,
 	// unknown credential, ...).
@@ -78,16 +93,25 @@ type Ceremonies struct {
 	wa  *webauthn.WebAuthn
 	now func() time.Time
 
+	logger *slog.Logger
+
 	mu    sync.Mutex
 	byKey map[[sha256.Size]byte]*list.Element
 	order *list.List // of *ceremony, oldest first; all share one TTL, so also by expiry
+	// Live ceremonies dropped to make room: how many since the last log
+	// line, when the last one was, and when that line was written.
+	dropped    int
+	lastDrop   time.Time
+	lastLogged time.Time
 }
 
 // NewCeremonies configures WebAuthn for the issuer (PRD §5.2, §8): the RP ID
 // is the issuer's host and the only accepted origin is the issuer itself;
 // user verification and discoverable credentials are required and
 // attestation is "none". issuer must already be validated (config).
-func NewCeremonies(issuer string, now func() time.Time) (*Ceremonies, error) {
+// logger gets a warning, at most once per busyFor, while live ceremonies
+// are dropped to make room.
+func NewCeremonies(issuer string, now func() time.Time, logger *slog.Logger) (*Ceremonies, error) {
 	u, err := url.Parse(issuer)
 	if err != nil {
 		return nil, fmt.Errorf("authn: issuer: %w", err)
@@ -115,10 +139,11 @@ func NewCeremonies(issuer string, now func() time.Time) (*Ceremonies, error) {
 		return nil, fmt.Errorf("authn: webauthn config: %w", err)
 	}
 	return &Ceremonies{
-		wa:    wa,
-		now:   now,
-		byKey: make(map[[sha256.Size]byte]*list.Element),
-		order: list.New(),
+		wa:     wa,
+		now:    now,
+		logger: logger,
+		byKey:  make(map[[sha256.Size]byte]*list.Element),
+		order:  list.New(),
 	}, nil
 }
 
@@ -145,7 +170,8 @@ func (c *Ceremonies) BeginRegistration(w http.ResponseWriter, r *http.Request, u
 // ceremony cookie with the browser's PublicKeyCredential (JSON) and
 // returns the verified credential for user, who must be the user the
 // ceremony was started for. The ceremony is used up whatever the outcome,
-// and the cookie is cleared. Errors: ErrNoCeremony, ErrCeremonyFailed.
+// and the cookie is cleared. Errors: ErrNoCeremony (or ErrCeremonyDropped,
+// which is one), ErrCeremonyFailed.
 func (c *Ceremonies) FinishRegistration(w http.ResponseWriter, r *http.Request, user webauthn.User, response []byte) (*webauthn.Credential, error) {
 	session, err := c.take(w, r, kindRegistration)
 	if err != nil {
@@ -184,7 +210,8 @@ func (c *Ceremonies) BeginLogin(w http.ResponseWriter, r *http.Request) (*protoc
 // of 0 never warns. The ceremony is used up whatever the outcome, and the
 // cookie is cleared.
 //
-// Errors: ErrNoCeremony; ErrCeremonyFailed when nothing proved the request
+// Errors: ErrNoCeremony (or ErrCeremonyDropped, which is one);
+// ErrCeremonyFailed when nothing proved the request
 // came from the passkey's owner (go-webauthn looks the user up before it
 // checks the challenge and signature, so a found user proves nothing);
 // ErrPasskeyRefused, returned with the user, when the assertion verified
@@ -253,7 +280,9 @@ func (c *Ceremonies) verified(user webauthn.User, session webauthn.SessionData, 
 
 // start stores a new ceremony under a fresh cookie value and sets the
 // cookie. It first drops the browser's previous ceremony, expired ones and,
-// when the store is full, the oldest.
+// when the store is full, the oldest, which is still live: that is
+// recorded for take and logged at most once per busyFor, with how many
+// were dropped since the last line and how long the last one had lasted.
 func (c *Ceremonies) start(w http.ResponseWriter, r *http.Request, kind ceremonyKind, session webauthn.SessionData) {
 	raw := make([]byte, ceremonyIDSize)
 	rand.Read(raw) // crypto/rand.Read never fails (Go ≥ 1.24)
@@ -267,11 +296,25 @@ func (c *Ceremonies) start(w http.ResponseWriter, r *http.Request, kind ceremony
 	for front := c.order.Front(); front != nil && expired(front.Value.(*ceremony), now); front = c.order.Front() {
 		c.removeLocked(front.Value.(*ceremony).key)
 	}
+	var lasted time.Duration
+	droppedNow := false
 	for c.order.Len() >= MaxCeremonies {
-		c.removeLocked(c.order.Front().Value.(*ceremony).key)
+		old := c.removeLocked(c.order.Front().Value.(*ceremony).key)
+		lasted = now.Sub(old.expires.Add(-CeremonyTTL))
+		droppedNow = true
+		c.dropped++
+		c.lastDrop = now
+	}
+	dropped := 0
+	if droppedNow && (c.lastLogged.IsZero() || now.Sub(c.lastLogged) >= busyFor) {
+		dropped, c.dropped, c.lastLogged = c.dropped, 0, now
 	}
 	c.byKey[e.key] = c.order.PushBack(e)
 	c.mu.Unlock()
+	if dropped > 0 {
+		c.logger.Warn("passkey challenges dropped: the store is full, most likely a flood of ceremony starts",
+			"dropped", dropped, "lasted", lasted.Round(100*time.Millisecond).String())
+	}
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     CeremonyCookieName,
@@ -286,7 +329,9 @@ func (c *Ceremonies) start(w http.ResponseWriter, r *http.Request, kind ceremony
 
 // take removes and returns the live ceremony of the given kind that r's
 // cookie names, and clears the cookie. A ceremony of the other kind is
-// removed too: every challenge is single-use.
+// removed too: every challenge is single-use. An unknown one is
+// ErrCeremonyDropped when the store dropped live ceremonies within
+// busyFor, and ErrNoCeremony otherwise.
 func (c *Ceremonies) take(w http.ResponseWriter, r *http.Request, kind ceremonyKind) (webauthn.SessionData, error) {
 	key, ok := cookieKey(r)
 	if !ok {
@@ -300,10 +345,15 @@ func (c *Ceremonies) take(w http.ResponseWriter, r *http.Request, kind ceremonyK
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 	})
+	now := c.now()
 	c.mu.Lock()
 	e := c.removeLocked(key)
+	busy := !c.lastDrop.IsZero() && now.Sub(c.lastDrop) < busyFor
 	c.mu.Unlock()
-	if e == nil || e.kind != kind || expired(e, c.now()) {
+	if e == nil && busy {
+		return webauthn.SessionData{}, ErrCeremonyDropped
+	}
+	if e == nil || e.kind != kind || expired(e, now) {
 		return webauthn.SessionData{}, ErrNoCeremony
 	}
 	return e.session, nil

@@ -1,6 +1,7 @@
 package oidc
 
 import (
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -133,7 +134,7 @@ func bigRequest() authRequest {
 // PRD §6: large entries are bounded by MaxPendingBytes, not just by count;
 // the oldest are evicted first and the byte count follows adds and takes.
 func TestPendingStoreBytes(t *testing.T) {
-	p := newPendingStore(func() time.Time { return t0 })
+	p := newPendingStore(func() time.Time { return t0 }, slog.New(slog.DiscardHandler))
 	big := bigRequest()
 	first := p.add(big, anyBrowser)
 	size := p.size()

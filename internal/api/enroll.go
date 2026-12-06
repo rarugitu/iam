@@ -108,7 +108,7 @@ func (a *API) EnrollFinish(w http.ResponseWriter, r *http.Request) {
 	cred, err := a.ceremonies.FinishRegistration(w, r, &authn.User{Sub: l.UserSub, Username: l.Username}, req.Credential)
 	switch {
 	case errors.Is(err, authn.ErrNoCeremony):
-		a.refuseUnlessStored(w, r, req.Credential, http.StatusBadRequest, codeStartAgain)
+		a.refuseUnlessStored(w, r, req.Credential, http.StatusBadRequest, noCeremony(err))
 		return
 	case errors.Is(err, authn.ErrCeremonyFailed):
 		// Not audited: whoever holds the link isn't authenticated yet
@@ -150,6 +150,19 @@ func (a *API) EnrollFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, session.Cookie(id, now))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// noCeremony is the code for a ceremony that is gone (authn.ErrNoCeremony,
+// always 400): start_again, or busy when a flood most likely pushed it out
+// (authn.ErrCeremonyDropped), so the page can say that iam is busy and
+// that trying again at once may work. busy keeps the 400: the page then
+// tells the device to drop a passkey made for the lost ceremony, as for
+// start_again (refuseUnlessStored).
+func noCeremony(err error) string {
+	if errors.Is(err, authn.ErrCeremonyDropped) {
+		return codeBusy
+	}
+	return codeStartAgain
 }
 
 // refuseUnlessStored answers a finish request whose ceremony or link is

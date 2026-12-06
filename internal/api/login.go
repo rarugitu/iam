@@ -125,6 +125,9 @@ func (a *API) LoginFinish(w http.ResponseWriter, r *http.Request) {
 	case lookupErr != nil && !errors.Is(lookupErr, authn.ErrUnknownPasskey):
 		a.internalError(w, r, lookupErr)
 		return
+	case errors.Is(err, authn.ErrCeremonyDropped): // see noCeremony
+		writeError(w, http.StatusBadRequest, codeBusy)
+		return
 	case errors.Is(err, authn.ErrNoCeremony):
 		writeError(w, http.StatusBadRequest, codeStartAgain)
 		return

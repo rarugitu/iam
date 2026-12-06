@@ -40,7 +40,7 @@ func New(issuer string, s *store.Store, k *keys.Keys, log *audit.Log, logger *sl
 	if err != nil {
 		return nil, fmt.Errorf("oidc: %w", err)
 	}
-	return &OIDC{issuer: issuer, store: s, keys: k, log: log, logger: logger, now: now, discovery: doc, pending: newPendingStore(now)}, nil
+	return &OIDC{issuer: issuer, store: s, keys: k, log: log, logger: logger, now: now, discovery: doc, pending: newPendingStore(now, logger)}, nil
 }
 
 // internalError logs err and answers 500 without details.
