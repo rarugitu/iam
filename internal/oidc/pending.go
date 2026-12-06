@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -26,6 +27,14 @@ const (
 	MaxPending      = 10_000
 	MaxPendingBytes = 32 << 20
 )
+
+// pendingBusyFor is how long after the store last had to drop a live
+// request to make room a request that can't be resumed gets the "busy"
+// error page instead of "expired", and the least time between two log lines about
+// dropped requests. With iam's few thousand users the caps are reached
+// only by a flood of /authorize requests (owner request of 6 December
+// 2026: tell people while that happens).
+const pendingBusyFor = time.Minute
 
 // pendingOverhead approximates what an entry costs besides its strings:
 // the map slot, the list element and the entry itself, browser hash
@@ -80,21 +89,32 @@ func entrySize(id string, req authRequest) int {
 // MaxPending entries and MaxPendingBytes, oldest first. It is safe for
 // concurrent use.
 type pendingStore struct {
-	now func() time.Time
+	now    func() time.Time
+	logger *slog.Logger
 
 	mu    sync.Mutex
 	byID  map[string]*list.Element
 	order *list.List // of *pendingEntry, oldest first; one TTL, so also by expiry
 	bytes int        // sum of the entries' sizes
+	// Live requests dropped to make room: how many since the last log
+	// line, when the last one was, and when that line was written.
+	dropped    int
+	lastDrop   time.Time
+	lastLogged time.Time
 }
 
-func newPendingStore(now func() time.Time) *pendingStore {
-	return &pendingStore{now: now, byID: make(map[string]*list.Element), order: list.New()}
+// newPendingStore returns an empty store. logger gets a warning, at most
+// once per pendingBusyFor, while live requests are dropped to make room.
+func newPendingStore(now func() time.Time, logger *slog.Logger) *pendingStore {
+	return &pendingStore{now: now, logger: logger, byID: make(map[string]*list.Element), order: list.New()}
 }
 
 // add stores req for the browser whose cookie hashes to browser and
 // returns its ID, which the login page carries in its URL. Expired entries
-// are dropped first, then the oldest until the new entry fits both caps.
+// are dropped first, then the oldest until the new entry fits both caps;
+// those are live, which is recorded for busy and logged at most once per
+// pendingBusyFor, with how many were dropped since the last line and how
+// long the last one had waited.
 func (p *pendingStore) add(req authRequest, browser [sha256.Size]byte) string {
 	raw := make([]byte, pendingIDSize)
 	rand.Read(raw) // crypto/rand.Read never fails (Go ≥ 1.24)
@@ -112,17 +132,45 @@ func (p *pendingStore) add(req authRequest, browser [sha256.Size]byte) string {
 	size := entrySize(id, req)
 
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	var lasted time.Duration
+	droppedNow := false
 	for e := p.order.Front(); e != nil; e = p.order.Front() {
 		pe := e.Value.(*pendingEntry)
-		if len(p.byID) < MaxPending && p.bytes+size <= MaxPendingBytes && now.Before(pe.created.Add(PendingTTL)) {
+		live := now.Before(pe.created.Add(PendingTTL))
+		if len(p.byID) < MaxPending && p.bytes+size <= MaxPendingBytes && live {
 			break
 		}
 		p.remove(e)
+		if live {
+			lasted, droppedNow = now.Sub(pe.created), true
+			p.dropped++
+			p.lastDrop = now
+		}
+	}
+	dropped := 0
+	if droppedNow && (p.lastLogged.IsZero() || now.Sub(p.lastLogged) >= pendingBusyFor) {
+		dropped, p.dropped, p.lastLogged = p.dropped, 0, now
 	}
 	p.byID[id] = p.order.PushBack(&pendingEntry{id: id, req: req, browser: browser, created: now, size: size})
 	p.bytes += size
+	p.mu.Unlock()
+	if dropped > 0 {
+		p.logger.Warn("authorization requests dropped: the pending store is full, most likely a flood of /authorize requests",
+			"dropped", dropped, "lasted", lasted.Round(100*time.Millisecond).String())
+	}
 	return id
+}
+
+// busy reports whether the store has dropped live requests to make room
+// within pendingBusyFor: a request that can't be found then most likely
+// was pushed out by a flood. It doesn't look at any one request, so its
+// answer tells nothing about whether a given ID is still pending (another
+// browser's, say).
+func (p *pendingStore) busy() bool {
+	now := p.now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.lastDrop.IsZero() && now.Sub(p.lastDrop) < pendingBusyFor
 }
 
 // take removes the request with the given ID and returns it, if it was

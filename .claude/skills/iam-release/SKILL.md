@@ -10,7 +10,7 @@ Targets come from PRD §6–§9 and §11. Each gate below is a CI step, and foot
 ## 1. Pinned inputs
 
 - `go.mod` pins the exact Go 1.27.x patch, and `go mod verify` passes.
-- `web/package.json` uses exact versions, with `package-lock.json` committed. CI runs `npm ci`.
+- `web/package.json` uses exact versions, with `package-lock.json` committed. CI and the image build run `npm ci --ignore-scripts`: no package's install script runs.
 - The Dockerfile pins base images **by digest**. Get one with `docker buildx imagetools inspect <image>:<tag>`.
 - Tools are pinned: `govulncheck@v1.10.0` (bump deliberately). The chart targets Helm 4.
 

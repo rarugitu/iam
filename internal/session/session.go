@@ -94,11 +94,14 @@ func Get(ctx context.Context, s *store.Store, now time.Time, r *http.Request) (S
 		// One statement checks expiry and the user's status and records the
 		// activity, so a session can't be revived between check and update.
 		// Disabling and re-enrolling already delete sessions; the status
-		// check is defence in depth (PRD §5.1).
+		// check is defence in depth (PRD §5.1). It looks up the session's
+		// own user by key: `user_sub IN (SELECT sub FROM users WHERE …)`
+		// would list every active user on each signed-in request, which
+		// costs more the more users there are (PRD §9).
 		err := tx.QueryRowContext(ctx, `
 			UPDATE sessions SET last_active = ?1
 			WHERE id_hash = ?2 AND last_active > ?3 AND created_at > ?4
-			  AND user_sub IN (SELECT sub FROM users WHERE status = 'active')
+			  AND EXISTS (SELECT 1 FROM users WHERE sub = sessions.user_sub AND status = 'active')
 			RETURNING user_sub, auth_time, created_at`,
 			now.Unix(), hash, now.Add(-IdleTimeout).Unix(), now.Add(-AbsoluteTimeout).Unix()).
 			Scan(&sess.UserSub, &authTime, &createdAt)

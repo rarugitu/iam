@@ -16,12 +16,18 @@ import (
 // audit entries.
 type AdminHandler func(w http.ResponseWriter, r *http.Request, by audit.Actor)
 
+// errNotAdmin: the actor of an admin change no longer holds admin on iam
+// (adminWrite).
+var errNotAdmin = errors.New("api: not an admin")
+
 // Admin guards an admin handler (PRD §5.6, §5.7): on every request it
 // requires a live session (401 otherwise, clearing a dead cookie) of an
 // active user holding admin on iam (403 otherwise). Nothing is cached, so
 // revoking the role or disabling the admin takes effect on the next
 // request. Admin handlers have their own type, so internal/server can't
-// register one without this guard.
+// register one without this guard. The guard's checks are transactions of
+// their own, so a handler that changes something checks again in the
+// transaction that makes the change (adminWrite).
 func (a *API) Admin(h AdminHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -44,6 +50,32 @@ func (a *API) Admin(h AdminHandler) http.HandlerFunc {
 		}
 		h(w, r, audit.Actor{ID: sub, ClientIP: r.RemoteAddr})
 	}
+}
+
+// adminWrite runs fn in an audited write transaction for an admin handler.
+// Inside that transaction it first checks again what Admin checked before
+// the handler ran: the session r presents is still by's
+// (session.ErrNoSession otherwise) and by is still an active admin
+// (errNotAdmin). Without it, a request that was already past the guard
+// would still commit its change after the admin was signed out, disabled,
+// re-enrolled or lost the role (PRD §5.3: sessions are instantly revocable;
+// §5.6: admin is checked on every request). A refused change stores and
+// audits nothing.
+func (a *API) adminWrite(r *http.Request, by audit.Actor, fn func(tx *audit.Tx) error) error {
+	ctx := r.Context()
+	return a.log.Write(ctx, a.store, func(tx *audit.Tx) error {
+		if err := session.Held(ctx, tx.Tx, by.ID, presentedSession(r)); err != nil {
+			return err
+		}
+		admin, err := rbac.IsAdmin(ctx, tx.Tx, by.ID)
+		if err != nil {
+			return err
+		}
+		if !admin {
+			return errNotAdmin
+		}
+		return fn(tx)
+	})
 }
 
 // signedIn returns the user of r's live session (an active user; the
@@ -79,6 +111,9 @@ func (a *API) adminError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, session.ErrNoSession):
 		// The admin's session ended since the guard checked it.
 		writeError(w, http.StatusUnauthorized, codeSignIn)
+	case errors.Is(err, errNotAdmin):
+		// The admin lost the role or was disabled since the guard checked.
+		writeError(w, http.StatusForbidden, codeNotAdmin)
 	case errors.Is(err, rbac.ErrNotFound):
 		writeError(w, http.StatusNotFound, codeNotFound)
 	case errors.Is(err, rbac.ErrInvalidUsername):

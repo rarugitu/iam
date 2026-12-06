@@ -25,7 +25,9 @@ import (
 type SelfHandler func(w http.ResponseWriter, r *http.Request, by audit.Actor)
 
 // SignedIn guards a SelfHandler: it requires a live session of an active
-// user on every request (401 otherwise, clearing a dead cookie).
+// user on every request (401 otherwise, clearing a dead cookie). The check
+// is a transaction of its own, so a handler that changes something checks
+// again in the transaction that makes the change (selfWrite).
 func (a *API) SignedIn(h SelfHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sub, ok := a.signedIn(w, r)
@@ -126,7 +128,7 @@ func (a *API) AddPasskeyFinish(w http.ResponseWriter, r *http.Request, by audit.
 	}
 	cred, err := a.ceremonies.FinishRegistration(w, r, u, req.Credential)
 	if errors.Is(err, authn.ErrNoCeremony) {
-		a.refuseUnlessStored(w, r, req.Credential, http.StatusBadRequest, codeStartAgain)
+		a.refuseUnlessStored(w, r, req.Credential, http.StatusBadRequest, noCeremony(err))
 		return
 	}
 	if err != nil {
@@ -134,7 +136,7 @@ func (a *API) AddPasskeyFinish(w http.ResponseWriter, r *http.Request, by audit.
 		return
 	}
 	var k authn.Passkey
-	if err := a.log.Write(ctx, a.store, func(tx *audit.Tx) error {
+	if err := a.selfWrite(r, by, func(tx *audit.Tx) error {
 		var err error
 		k, err = authn.AddPasskey(ctx, tx, by, a.now(), cred, req.Name)
 		return err
@@ -162,7 +164,7 @@ func (a *API) RenamePasskey(w http.ResponseWriter, r *http.Request, by audit.Act
 	if !ok {
 		return
 	}
-	a.selfChange(w, r, func(tx *audit.Tx) error {
+	a.selfChange(w, r, by, func(tx *audit.Tx) error {
 		return authn.RenamePasskey(r.Context(), tx, by, by.ID, id, req.Name)
 	})
 }
@@ -175,7 +177,7 @@ func (a *API) RemoveMyPasskey(w http.ResponseWriter, r *http.Request, by audit.A
 	if !ok {
 		return
 	}
-	a.selfChange(w, r, func(tx *audit.Tx) error {
+	a.selfChange(w, r, by, func(tx *audit.Tx) error {
 		return authn.RemoveOwnPasskey(r.Context(), tx, by, id, presentedSession(r))
 	})
 }
@@ -213,10 +215,29 @@ func passkeyID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
-// selfChange runs fn in an audited write transaction and answers 204, or
+// selfWrite runs fn in an audited write transaction for a SelfHandler.
+// Inside that transaction it first checks again what SignedIn checked
+// before the handler ran: the session r presents is still by's
+// (session.ErrNoSession otherwise). Without it, a request that was already
+// past the guard would still commit its change after the session ended. For
+// a new passkey that matters most: one added from a stolen session a moment
+// after the owner re-enrolled would survive the re-enrollment, which must
+// leave only the passkey it registers (PRD §5.2, §5.3). A refused change
+// stores and audits nothing.
+func (a *API) selfWrite(r *http.Request, by audit.Actor, fn func(tx *audit.Tx) error) error {
+	ctx := r.Context()
+	return a.log.Write(ctx, a.store, func(tx *audit.Tx) error {
+		if err := session.Held(ctx, tx.Tx, by.ID, presentedSession(r)); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}
+
+// selfChange runs fn as by's own change (selfWrite) and answers 204, or
 // the mapped error.
-func (a *API) selfChange(w http.ResponseWriter, r *http.Request, fn func(tx *audit.Tx) error) {
-	if err := a.log.Write(r.Context(), a.store, fn); err != nil {
+func (a *API) selfChange(w http.ResponseWriter, r *http.Request, by audit.Actor, fn func(tx *audit.Tx) error) {
+	if err := a.selfWrite(r, by, fn); err != nil {
 		a.selfError(w, r, err)
 		return
 	}
@@ -227,6 +248,8 @@ func (a *API) selfChange(w http.ResponseWriter, r *http.Request, fn func(tx *aud
 // unexpected is a logged 500.
 func (a *API) selfError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, authn.ErrCeremonyDropped): // see noCeremony
+		writeError(w, http.StatusBadRequest, codeBusy)
 	case errors.Is(err, authn.ErrNoCeremony):
 		writeError(w, http.StatusBadRequest, codeStartAgain)
 	case errors.Is(err, authn.ErrCeremonyFailed):

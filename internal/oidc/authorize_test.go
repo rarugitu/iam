@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -704,7 +705,7 @@ func TestAuthorizeKeepsSessionAlive(t *testing.T) {
 // after 10 min and are single use.
 func TestPendingStore(t *testing.T) {
 	now := t0
-	p := newPendingStore(func() time.Time { return now })
+	p := newPendingStore(func() time.Time { return now }, slog.New(slog.DiscardHandler))
 	first := p.add(authRequest{ClientID: "first"}, anyBrowser)
 	second := p.add(authRequest{ClientID: "second"}, anyBrowser)
 	if req, ok := p.take(second, anyBrowser); !ok || req.ClientID != "second" {
@@ -731,7 +732,7 @@ func TestPendingStore(t *testing.T) {
 		t.Errorf("newest entry missing")
 	}
 	// Expiry.
-	p = newPendingStore(func() time.Time { return now })
+	p = newPendingStore(func() time.Time { return now }, slog.New(slog.DiscardHandler))
 	a := p.add(authRequest{}, anyBrowser)
 	now = now.Add(PendingTTL - time.Second)
 	b := p.add(authRequest{}, anyBrowser)
@@ -787,7 +788,7 @@ func TestPendingCopiesStrings(t *testing.T) {
 	if !inRaw(req.ClientID) {
 		t.Skip("url.ParseQuery copies values now; nothing to check")
 	}
-	p := newPendingStore(func() time.Time { return t0 })
+	p := newPendingStore(func() time.Time { return t0 }, slog.New(slog.DiscardHandler))
 	got, _ := p.take(p.add(req, anyBrowser), anyBrowser)
 	for name, s := range map[string]string{
 		"client_id": got.ClientID, "redirect_uri": got.RedirectURI, "state": got.State,

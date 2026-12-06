@@ -60,11 +60,62 @@ jobs:
             echo "::warning::allowlisted modules not required yet: $missing"
           fi
 
+      # PRD §6, §7: what is built is what go.sum and package-lock.json pin,
+      # fetched from the Go module proxy and the npm registry. The allowlists
+      # (above for Go, below for npm) compare names only: a replace directive,
+      # a vendor directory, a workspace file, a shrinkwrap file or a lockfile
+      # entry naming another tarball would swap a dependency's code and leave
+      # them green. The lockfile must be exactly what npm writes for
+      # lockfileVersion 3, every package fetched from the registry under its
+      # own name and version: npm falls back to the older "dependencies" tree
+      # when "packages" is missing, prefers npm-shrinkwrap.json, and installs
+      # whatever tarball "resolved" names.
+      - name: Dependency sources (PRD §6, §7)
+        run: |
+          bad=0
+          replaced=$(go list -mod=readonly -m -f '{{if .Replace}}{{.Path}} => {{.Replace.Path}}{{end}}' all)
+          if [ -n "${replaced//[[:space:]]/}" ]; then
+            echo "::error::go.mod replaces modules:" $replaced
+            bad=1
+          fi
+          for f in vendor go.work go.work.sum web/npm-shrinkwrap.json; do
+            if [ -e "$f" ]; then
+              echo "::error::$f must not exist: it changes which code is built"
+              bad=1
+            fi
+          done
+          if [ -f web/package-lock.json ]; then
+            node - <<'EOF' || bad=1
+          const text = require("fs").readFileSync("web/package-lock.json", "utf8");
+          const lock = JSON.parse(text);
+          const plain = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+          const bad = [];
+          // A repeated key or a hand edit does not survive the round trip.
+          if (JSON.stringify(lock, null, 2) + "\n" !== text) bad.push("is not as npm writes it (a repeated key, or edited by hand)");
+          if (lock.lockfileVersion !== 3 || !plain(lock.packages) || !plain(lock.packages[""]) || "dependencies" in lock) {
+            bad.push("is not a lockfileVersion 3 file: a packages object and no dependencies tree");
+          } else {
+            for (const [path, p] of Object.entries(lock.packages)) {
+              if (path === "") continue;
+              const name = path.slice(path.lastIndexOf("node_modules/") + 13);
+              const tarball = `https://registry.npmjs.org/${name}/-/${name.slice(name.lastIndexOf("/") + 1)}-${plain(p) ? p.version : ""}.tgz`;
+              if (!plain(p) || p.link || "name" in p || p.resolved !== tarball) bad.push(`${path} is not fetched from ${tarball}`);
+              else if (!String(p.integrity).startsWith("sha512-")) bad.push(`${path} has no sha512 integrity hash`);
+            }
+          }
+          bad.forEach((m) => console.log(`::error::web/package-lock.json ${m}`));
+          process.exit(bad.length ? 1 : 0);
+          EOF
+          fi
+          exit $bad
+
       # web/ is scaffolded in M1.15; until then the embed uses web/dist/.gitkeep.
+      # --ignore-scripts: a package only has to be in the lockfile to run an
+      # install script, and the build needs none.
       - name: Web build
         run: |
           if [ ! -f web/package.json ]; then echo "web/package.json not present yet; skipping"; exit 0; fi
-          npm --prefix web ci
+          npm --prefix web ci --ignore-scripts
           npm --prefix web run build
 
       # PRD §7: npm allowlist, exact versions. The QR encoder is lean-qr

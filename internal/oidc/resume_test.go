@@ -1,9 +1,11 @@
 package oidc
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -184,7 +186,7 @@ func TestResumeRefused(t *testing.T) {
 				e.op.pending.add(authRequest{}, anyBrowser)
 			}
 			return id
-		}, "/error?reason=expired"},
+		}, "/error?reason=busy"},
 		{"redirect URI removed", func() string {
 			p := params()
 			p.Set("redirect_uri", appQueryCB)
@@ -244,6 +246,85 @@ func newBrowser(t *testing.T) string {
 // that sent the request to /authorize. Any other browser, with no cookie,
 // another browser's cookie or a malformed one, gets the expired-request
 // page and no code, and the request stays pending for its own browser.
+// Owner request (6 December 2026): a request a flood pushed out gets the
+// "busy" error page while the store drops live requests, and "expired"
+// once it has dropped none for pendingBusyFor. Another browser's request,
+// still pending, gets the same "busy" meanwhile, so the answer doesn't
+// tell whether it is still pending; it stays pending for its own browser.
+// Without a browser cookie the answer stays "expired". Continue answers
+// like Resume. Drops are logged at most once per pendingBusyFor.
+func TestResumeBusy(t *testing.T) {
+	e := newAuthEnv(t)
+	busyLines := func() int { return strings.Count(e.logs.String(), "authorization requests dropped") }
+	// No flood: an unknown ID is "expired", and nothing is logged.
+	if loc := e.resume("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", aliceSub); loc != "/error?reason=expired" {
+		t.Fatalf("unknown ID: %s", loc)
+	}
+	victim := e.pendingID(http.MethodGet, params(), "")
+	e.now = e.now.Add(3 * time.Second)
+	for range MaxPending {
+		e.op.pending.add(authRequest{}, anyBrowser) // the last one drops the victim's
+	}
+	others := e.pendingIDFrom("") // a new browser; drops one of the flood's
+	othersID := e.op.pending.order.Back().Value.(*pendingEntry).id
+	if loc := e.resumeFrom(e.browser, othersID, aliceSub); loc != "/error?reason=busy" {
+		t.Errorf("another browser's stored request: %s, want the same as a dropped one", loc)
+	}
+	if loc := e.resume(victim, aliceSub); loc != "/error?reason=busy" {
+		t.Errorf("dropped request: %s", loc)
+	}
+	if loc := e.resumeFrom("", victim, aliceSub); loc != "/error?reason=expired" {
+		t.Errorf("no browser cookie: %s", loc)
+	}
+	cont := func(id string) string {
+		t.Helper()
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/login/continue", nil)
+		r.AddCookie(&http.Cookie{Name: BrowserCookieName, Value: e.browser})
+		loc, err := e.op.Continue(r, id, aliceSub)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return loc
+	}
+	if loc := cont(victim); loc != "/error?reason=busy" {
+		t.Errorf("continue on a dropped request: %s", loc)
+	}
+	if n := busyLines(); n != 1 || !strings.Contains(e.logs.String(), `"dropped":1,"lasted":"3s"`) {
+		t.Errorf("%d log lines, want one with dropped 1, lasted 3s:\n%s", n, e.logs)
+	}
+	// Once nothing has been dropped for pendingBusyFor, it is "expired".
+	e.now = e.now.Add(pendingBusyFor)
+	if loc := e.resume(victim, aliceSub); loc != "/error?reason=expired" {
+		t.Errorf("a minute after the flood: %s", loc)
+	}
+	if loc := cont(victim); loc != "/error?reason=expired" {
+		t.Errorf("continue a minute after the flood: %s", loc)
+	}
+	if loc := e.resumeFrom(others, othersID, aliceSub); loc == "/error?reason=busy" || loc == "/error?reason=expired" {
+		t.Errorf("own browser's request after the flood: %s", loc)
+	}
+	if n := busyLines(); n != 1 {
+		t.Errorf("%d log lines, want still one", n)
+	}
+}
+
+// Requests swept because they expired are not dropped ones: no "busy"
+// page and no log line for them.
+func TestPendingExpiredNotDropped(t *testing.T) {
+	now := t0
+	logs := new(bytes.Buffer)
+	p := newPendingStore(func() time.Time { return now }, slog.New(slog.NewJSONHandler(logs, nil)))
+	p.add(authRequest{}, anyBrowser)
+	now = now.Add(PendingTTL)
+	p.add(authRequest{}, anyBrowser) // sweeps the first
+	if p.busy() {
+		t.Error("an expired request counted as dropped")
+	}
+	if logs.Len() != 0 {
+		t.Errorf("logged: %s", logs)
+	}
+}
+
 func TestResumeOtherBrowser(t *testing.T) {
 	e := newAuthEnv(t)
 	attacker := newBrowser(t)
@@ -419,7 +500,7 @@ func TestAuthorizeBrowserCookie(t *testing.T) {
 
 // take with another browser's hash returns nothing and leaves the request.
 func TestPendingTakeWrongBrowser(t *testing.T) {
-	p := newPendingStore(func() time.Time { return t0 })
+	p := newPendingStore(func() time.Time { return t0 }, slog.New(slog.DiscardHandler))
 	other := sha256.Sum256([]byte("other"))
 	id := p.add(authRequest{ClientID: "app"}, anyBrowser)
 	if _, ok := p.take(id, other); ok {
@@ -441,7 +522,7 @@ func TestPendingTakeWrongBrowser(t *testing.T) {
 // restarts the request's PendingTTL and refuses requests with max_age.
 func TestPendingHold(t *testing.T) {
 	now := t0
-	p := newPendingStore(func() time.Time { return now })
+	p := newPendingStore(func() time.Time { return now }, slog.New(slog.DiscardHandler))
 	other := sha256.Sum256([]byte("other"))
 	id := p.add(authRequest{ClientID: "app", MaxAge: -1}, anyBrowser)
 	if _, _, ok := p.takeHeld(id, anyBrowser, "alice"); ok {

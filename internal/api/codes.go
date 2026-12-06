@@ -15,6 +15,7 @@ const (
 	// so the page can't tell an expired link from an unknown one.
 	codeInvalidLink          = "invalid_link"
 	codeStartAgain           = "start_again"
+	codeBusy                 = "busy" // start_again for a ceremony a flood pushed out (authn.ErrCeremonyDropped)
 	codeRegistrationRejected = "registration_rejected"
 	codePasskeyExists        = "passkey_exists"
 

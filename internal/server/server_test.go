@@ -55,7 +55,7 @@ func testRoutes(t *testing.T, s *store.Store) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := authn.NewCeremonies("https://iam.example.com", time.Now)
+	c, err := authn.NewCeremonies("https://iam.example.com", time.Now, logger)
 	if err != nil {
 		t.Fatal(err)
 	}

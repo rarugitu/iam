@@ -63,7 +63,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := authn.NewCeremonies(testIssuer, now)
+	c, err := authn.NewCeremonies(testIssuer, now, logger)
 	if err != nil {
 		t.Fatal(err)
 	}

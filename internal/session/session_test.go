@@ -332,13 +332,25 @@ func TestGetInactiveUser(t *testing.T) {
 	for _, status := range []string{"disabled", "invited"} {
 		t.Run(status, func(t *testing.T) {
 			e := newEnv(t)
+			// Active users with live sessions on both sides of alice, by
+			// creation, sub and username: what counts is the status of the
+			// session's own user, not whether some user is active or what
+			// the first or last user's status is.
+			aarons := e.create(e.user("aaron", "active"), t0)
 			sub := e.user("alice", "active")
 			id := e.create(sub, t0)
+			zoes := e.create(e.user("zoe", "active"), t0)
 			// Disabling deletes sessions (rbac.DisableUser); a row left behind
 			// still must not work.
 			e.exec(`UPDATE users SET status = ? WHERE sub = ?`, status, sub)
 			if _, err := e.get(id, t0); !errors.Is(err, ErrNoSession) {
 				t.Fatalf("got %v, want ErrNoSession", err)
+			}
+			// Meanwhile the others' sessions still work.
+			for _, o := range []struct{ name, id string }{{"aaron", aarons}, {"zoe", zoes}} {
+				if _, err := e.get(o.id, t0); err != nil {
+					t.Fatalf("%s's session while alice is %s: %v", o.name, status, err)
+				}
 			}
 			e.exec(`UPDATE users SET status = 'active' WHERE sub = ?`, sub)
 			if _, err := e.get(id, t0); !errors.Is(err, ErrNoSession) {

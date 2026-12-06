@@ -37,7 +37,7 @@ jobs:
       - name: Playwright and Chromium
         working-directory: web
         run: |
-          npm ci
+          npm ci --ignore-scripts
           npx playwright install --with-deps chromium
 
       # The runner and curl on the host reach the suite and the issuer by
