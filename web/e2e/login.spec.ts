@@ -18,8 +18,12 @@ import {
   signIn,
   test,
   uniqueName,
+  routed,
 } from "./fixtures";
 import { createUser, issuer, rpId } from "./iam";
+
+// This file intercepts requests: no service worker (fixtures.ts, routed).
+test.use(routed);
 
 test("usernameless login with a registered passkey", async ({ page, context, admin }) => {
   expect(admin.rpId).toBe(rpId);

@@ -22,9 +22,13 @@ import {
   test,
   uniqueName,
   verified,
+  routed,
 } from "./fixtures";
 import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { decodeQRPath } from "./qr";
+
+// This file intercepts requests: no service worker (fixtures.ts, routed).
+test.use(routed);
 
 // createUser creates a user in the admin UI and returns the enrollment
 // link it shows, after checking the panel and its QR code.

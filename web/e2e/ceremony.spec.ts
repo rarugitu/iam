@@ -22,9 +22,13 @@ import {
   signIn,
   test,
   uniqueName,
+  routed,
 } from "./fixtures";
 import type { Page } from "@playwright/test";
 import { createUser } from "./iam";
+
+// This file intercepts requests: no service worker (fixtures.ts, routed).
+test.use(routed);
 
 // track records the page's ceremony fetches from path: every request,
 // and the challenge of every successful one, in order. Responses are read

@@ -24,6 +24,14 @@ const solo = /@solo/;
 const narrow = /@narrow/;
 const others = [sameSite, solo, narrow];
 
+// Chromium refuses to register a service worker (NAV §5.10) from a server
+// whose certificate it doesn't trust, even with ignoreHTTPSErrors. The
+// test server's certificate is a throwaway self-signed one, so Chromium
+// ignores certificate errors, and every Chromium project runs with the
+// worker active, as browsers in production do. Firefox and WebKit
+// register it as they are.
+const chrome = { ...devices["Desktop Chrome"], launchOptions: { args: ["--ignore-certificate-errors"] } };
+
 export default defineConfig({
   testDir: "e2e",
   globalTeardown: "./e2e/teardown.ts",
@@ -41,8 +49,8 @@ export default defineConfig({
   },
   projects: [
     // Enrolls one admin per parallel worker through the CLI and the UI.
-    { name: "setup", testMatch: /.*\.setup\.ts/, use: { ...devices["Desktop Chrome"] } },
-    { name: "chromium", use: { ...devices["Desktop Chrome"] }, dependencies: ["setup"], grepInvert: others },
+    { name: "setup", testMatch: /.*\.setup\.ts/, use: chrome },
+    { name: "chromium", use: chrome, dependencies: ["setup"], grepInvert: others },
     { name: "firefox", use: { ...devices["Desktop Firefox"] }, dependencies: ["setup"], grepInvert: others },
     { name: "webkit", use: { ...devices["Desktop Safari"] }, dependencies: ["setup"], grepInvert: others },
     // Silent renewal in a hidden iframe (PRD §5.4, §8): iam and the app
@@ -60,6 +68,7 @@ export default defineConfig({
         baseURL: sameSiteIssuer,
         launchOptions: {
           args: [
+            ...chrome.launchOptions.args,
             "--host-resolver-rules=MAP iam.example.test 127.0.0.1, MAP app.example.test 127.0.0.1",
             "--disable-features=LocalNetworkAccessChecks",
           ],
@@ -67,13 +76,13 @@ export default defineConfig({
       },
     },
     // The last-admin rule (PRD §5.1) needs an iam with exactly one admin.
-    { name: "solo", grep: solo, use: { ...devices["Desktop Chrome"], baseURL: soloIssuer } },
+    { name: "solo", grep: solo, use: { ...chrome, baseURL: soloIssuer } },
     // Phone widths (NAV §5.6, §8): every page at 320 and 390 px. Width
     // checks only: Chromium, no device or user-agent emulation.
     {
       name: "narrow",
       grep: narrow,
-      use: { ...devices["Desktop Chrome"], viewport: { width: 320, height: 720 } },
+      use: { ...chrome, viewport: { width: 320, height: 720 } },
       dependencies: ["setup"],
     },
   ],

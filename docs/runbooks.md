@@ -108,6 +108,19 @@ kubectl -n iam get cronjob iam-backup
 
 To go back instead, scale to 0 and follow [Restore](#restore) steps 1–4 with the pre-upgrade copy. Then, in place of step 5, start the old version with `helm rollback iam --namespace iam` (or `helm upgrade` with the old digest). Scaling up with the new digest would migrate the restored database again. Then check that `kubectl -n iam get sts iam -o wide` shows the old image with 1 replica; if it still shows 0, scale to 1.
 
+### Service worker
+
+iam's UI registers a service worker, `/sw.js` (NAV §5.10). Its only job is the offline page: it handles `GET` navigations to UI pages, passes every response back unchanged, stores nothing, and never touches the OIDC endpoints or `/api/*`. A failed TLS handshake (an expired certificate, or a proxy intercepting TLS) also makes a page load fail, so the worker shows "Can't reach iam" there instead of the browser's certificate warning: when users report that page while iam is up, check the certificate. Each release's worker takes over at once. Browsers check `/sw.js` for a new version as users navigate, at least once a day.
+
+If the worker ever misbehaves, **removing `/sw.js` from a release isn't enough**: browsers keep running a worker whose script can't be fetched. Instead, release a version whose `/sw.js` unregisters itself and whose UI no longer registers one:
+
+```js
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (event) => event.waitUntil(self.registration.unregister()));
+```
+
+Each browser drops the worker the next time it checks for an update, usually at the user's next visit.
+
 ### Uninstall
 
 `helm uninstall iam -n iam` keeps both claims (`data-iam-0`, `backup-iam-0`) and the master-key Secret. Delete those by hand only after copying the data elsewhere.

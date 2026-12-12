@@ -142,6 +142,12 @@ export function logLines(): Record<string, unknown>[] {
   return lines.filter((line) => line.startsWith("{")).map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
+// routed is for spec files that intercept requests (page.route, hold):
+// Playwright can't route the requests of a WebKit page that a service
+// worker controls (NAV §5.10), so those files run without the worker,
+// with test.use(routed). Every other spec runs with it active.
+export const routed = { serviceWorkers: "block" } as const;
+
 export const test = base.extend<{ admin: Credential; csp: Violation[] }>({
   // csp is this test's list of CSP violations, from every context it
   // opens; it must be empty when the test ends. A test that provokes a

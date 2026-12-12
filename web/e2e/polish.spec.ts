@@ -19,8 +19,12 @@ import {
   signIn,
   test,
   uniqueName,
+  routed,
 } from "./fixtures";
 import { polishDate } from "./words";
+
+// This file intercepts requests: no service worker (fixtures.ts, routed).
+test.use(routed);
 
 test.use({ locale: "pl-PL" });
 
