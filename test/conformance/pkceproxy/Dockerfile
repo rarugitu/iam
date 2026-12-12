@@ -3,7 +3,7 @@
 # repo root (compose.iam.yml); Dockerfile.dockerignore next to this file
 # limits it to go.mod and this package. The package is stdlib-only, so no
 # modules are downloaded. Base images match the repo Dockerfile's digests.
-FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS go
+FROM --platform=$BUILDPLATFORM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS go
 ARG TARGETOS TARGETARCH
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOPROXY=off
 WORKDIR /src
