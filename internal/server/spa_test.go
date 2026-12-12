@@ -25,7 +25,12 @@ var testDist = fstest.MapFS{
 	"assets/index-def456.css": {Data: []byte(`body{}`)},
 	"favicon.ico":             {Data: []byte(testICO)},
 	"apple-touch-icon.png":    {Data: []byte(testPNG)},
+	"manifest.webmanifest":    {Data: []byte(testManifest)},
+	"icon-512.png":            {Data: []byte(testPNG)},
+	"sw.js":                   {Data: []byte(testJS)},
 }
+
+const testManifest = `{"id": "/", "name": "iam"}`
 
 // The icons from web/public: only their signatures matter here.
 const (
@@ -67,6 +72,15 @@ func TestSPA(t *testing.T) {
 		// Go's built-in type table, so its type may come from sniffing.
 		{"GET", "/favicon.ico", 200, "no-cache", "image/", testICO},
 		{"GET", "/apple-touch-icon.png", 200, "no-cache", "image/png", testPNG},
+		// The installable app (NAV §5.10): the manifest with its own type,
+		// never a sniffed text/plain; its icons; and the service worker,
+		// revalidated on every load, never with the assets' year-long cache.
+		{"GET", "/manifest.webmanifest", 200, "no-cache", manifestContentType, testManifest},
+		{"HEAD", "/manifest.webmanifest", 200, "no-cache", manifestContentType, ""},
+		{"GET", "/icon-512.png", 200, "no-cache", "image/png", testPNG},
+		{"GET", "/sw.js", 200, "no-cache", "text/javascript", testJS},
+		{"POST", "/manifest.webmanifest", 405, "", "text/plain", ""},
+		{"POST", "/sw.js", 405, "", "text/plain", ""},
 		// Dotfiles are not served: the app loads instead.
 		{"GET", "/.gitkeep", 200, "no-cache", "text/html", testIndex},
 		// Server paths never fall through to the SPA, registered or not.

@@ -79,6 +79,9 @@ Because iam can't tell which program listens on the port, a request with a loopb
 
 Redirect the browser to the `authorization_endpoint` (GET with a query string, or a form POST):
 
+- **Redirect the current tab.** Don't open the sign-in in a new tab or a pop-up. Users can install iam as an app, and Chrome on the desktop opens a link to an installed app's pages in the app's window instead of a new tab. A sign-in started that way would finish in iam's window, not in your app (see [iam as an installed app](#iam-as-an-installed-app)).
+- **Native apps** open it in an in-app browser tab (Android Custom Tabs, `ASWebAuthenticationSession` on Apple platforms), as RFC 8252 §6 recommends, never in a web view.
+
 | Parameter | |
 |---|---|
 | `response_type` | `code` (the only value) |
@@ -221,7 +224,7 @@ iam runs as one replica, so a deploy or restart makes it unavailable for a few s
 
 ## Signing out
 
-Redirect the browser (GET, or a form POST) to the `end_session_endpoint`:
+Redirect the browser (GET, or a form POST) to the `end_session_endpoint`, in the current tab, as for sign-in:
 
 ```
 https://iam.example.com/logout?id_token_hint=…&post_logout_redirect_uri=https%3A%2F%2Fapp.example.com%2Fsigned-out&state=…
@@ -250,6 +253,14 @@ iam's pages, the sign-in page, the second-passkey prompt, the logout confirmatio
 To let users manage their passkeys, link to iam's address, `https://iam.example.com/`. A signed-in user lands on **My passkeys**, where they can add, rename and remove passkeys. Anyone else lands on the sign-in page, and after signing in goes to My passkeys too. iam has no link back to your app.
 
 Users can also sign out of iam itself with **Sign out** in iam's top bar. Your app learns of it the same way as above: at its next renewal, `prompt=none` returns `login_required`.
+
+## iam as an installed app
+
+Users can install iam from their browser as a standalone app: on a phone's home screen, or as an app window on a desktop. It is the same web UI, and nothing in the protocol changes. What it means for your app:
+
+- **Start sign-in and logout by redirecting your own tab**, as above. Chrome on the desktop (from version 139) opens a link that would open a new tab in the installed app's window instead, if the link is inside the app's pages. On Android, links from other apps can open in the installed app. Same-tab navigations, redirects and silent renewal in a hidden iframe are never affected. Only the user can turn this off, in the app's settings.
+- **iPhone and iPad** never open links in a Home Screen app, so your sign-in always runs in Safari, another browser or your native app's `ASWebAuthenticationSession`. A Home Screen iam app keeps its own cookies, so being signed in there doesn't sign anyone in to your app, and signing out there doesn't sign them out of it.
+- iam's service worker shows an offline page when an iam page can't load. It never handles `/authorize`, `/token`, `/userinfo`, `/logout`, discovery, `/jwks.json` or the API, so your requests reach iam exactly as before.
 
 ## Re-authentication
 

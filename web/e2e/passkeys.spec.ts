@@ -2,9 +2,12 @@
 // remove, not the last one; the single-passkey nudge; focus never falls to
 // the page body (WCAG 2.4.3). Each test enrolls its own user, since the
 // tests change passkeys.
-import { expect, freshContext, hold, replay, session, signIn, test, uniqueName, type Credential } from "./fixtures";
+import { expect, freshContext, hold, replay, session, signIn, test, uniqueName, type Credential, routed } from "./fixtures";
 import type { BrowserContext, Page } from "@playwright/test";
 import { createUser } from "./iam";
+
+// This file intercepts requests: no service worker (fixtures.ts, routed).
+test.use(routed);
 
 const nudge = "Add a second passkey.";
 

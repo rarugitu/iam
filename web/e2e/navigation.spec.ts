@@ -15,7 +15,11 @@ import {
   signIn,
   test,
   uniqueName,
+  routed,
 } from "./fixtures";
+
+// This file intercepts requests: no service worker (fixtures.ts, routed).
+test.use(routed);
 
 const notAdmin = "This needs the admin role on iam.";
 

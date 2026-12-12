@@ -5,7 +5,7 @@ description: Coding conventions and YAGNI guardrails for iam, the passkey-only O
 
 # iam conventions
 
-`prd/prd-iam.md` (v3.3, cite `PRD §5.4`), `prd/prd-navigation.md` (navigation and phone layouts for v0.2.0, cite `NAV §5.2`) and `prd/prd-lang.md` (English and Polish UI for v0.3.0, cite `LANG §5.3`) are the source of truth. Every change must trace to a section of one of them; cite it in the commit or PR body. If no section asks for it, don't build it.
+`prd/prd-iam.md` (v3.3, cite `PRD §5.4`), `prd/prd-navigation.md` (navigation and phone layouts for v0.2.0, and the installable app, NAV §5.10, for v0.4.0; cite `NAV §5.2`) and `prd/prd-lang.md` (English and Polish UI for v0.3.0, cite `LANG §5.3`) are the source of truth. Every change must trace to a section of one of them; cite it in the commit or PR body. If no section asks for it, don't build it.
 
 ## Repository layout
 
@@ -128,6 +128,7 @@ Nothing else is allowed. In particular there is no UI kit, no CSS framework, no 
   - Claude owns the Polish (LANG §8, §10): write it and review it yourself; the owner doesn't approve messages one by one. Ask the owner, with options, only for a wording choice you can't settle.
 - Phones (NAV §5.6): one breakpoint at 40rem. Admin tables stack rows as labelled blocks: each cell gets a `data-label`, and the table gets explicit ARIA table roles. Text in the card may break anywhere. The `narrow` E2E project checks every page at 320 and 390 px.
 - Signed-in pages live under the `SignedIn` layout route (top bar, `useMe()`). Every other page uses `Page homeLink` unless it is part of an app's sign-in or logout (NAV §5.5).
+- The installable app (NAV §5.10): `web/public/manifest.webmanifest`, its icons and the `index.html` tags; colours there are copies of the theme variables, kept equal by `pwa.spec.ts`. The service worker `web/src/sw.ts` (built to the fixed `/sw.js` by `vite.sw.config.ts`) handles only GET navigations to UI pages, passes responses through, answers only with the offline page when the network fails, and stores nothing. Never let it handle a server path (its list must equal `spa.go`'s; `TestServiceWorkerServerPaths`), cache anything, or use navigation preload.
 - The login route stays under 200 KB gzipped. Admin and passkey routes use `React.lazy`, and the QR encoder lives only in the admin chunk.
 - Target current and previous major versions of Chrome, Edge, Firefox and Safari. Meet WCAG 2.2 AA: labelled controls, logical focus order, errors announced via `aria-live`.
 - Check with `npm run build`: `tsc -b`, the literal-text check (`web/scripts/check-text.mjs`, which also fails on a Polish one-letter word before a plain space), then `vite build`.

@@ -9,8 +9,11 @@
 // implement it).
 import { randomBytes } from "node:crypto";
 import type { BrowserContext, Page } from "@playwright/test";
-import { expect, sessionCookie, test, uniqueName } from "./fixtures";
+import { expect, sessionCookie, test, uniqueName, routed } from "./fixtures";
 import { createUser, rpId } from "./iam";
+
+// This file intercepts requests: no service worker (fixtures.ts, routed).
+test.use(routed);
 
 const ceremonyCookie = "__Host-iam_ceremony";
 const startAgain = "The passkey request expired. Please try again.";

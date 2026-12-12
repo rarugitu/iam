@@ -1,0 +1,11 @@
+{
+  // The service worker (NAV §5.10) runs in a worker, not a page: it gets
+  // the WebWorker library instead of the DOM's.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "WebWorker"],
+    "types": []
+  },
+  "include": ["src/sw.ts"],
+  "exclude": []
+}

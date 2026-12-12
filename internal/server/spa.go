@@ -4,6 +4,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 )
@@ -15,6 +16,9 @@ const (
 	assetsCacheControl = "public, max-age=31536000, immutable"
 	indexCacheControl  = "no-cache"
 )
+
+// manifestContentType is the web app manifest's media type (NAV §5.10).
+const manifestContentType = "application/manifest+json"
 
 // serverPaths are handled by Go, never by the SPA: the JSON API, the
 // probes and the OIDC endpoints (PRD §5.4), registered or not yet. A GET
@@ -50,9 +54,11 @@ func spa(dist fs.FS) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		// Other top-level files from web/public: favicon.ico and
-		// apple-touch-icon.png. Dotfiles such as the committed
-		// dist/.gitkeep are not served.
+		// Other top-level files from web/public and the service worker:
+		// favicon.ico, apple-touch-icon.png, the web app manifest and its
+		// icons, and sw.js (NAV §5.10). They are revalidated on every load,
+		// so a release's manifest and worker reach browsers at once.
+		// Dotfiles such as the committed dist/.gitkeep are not served.
 		if name := strings.TrimPrefix(p, "/"); name != "index.html" && !strings.HasPrefix(name, ".") &&
 			serveFile(w, r, dist, name, indexCacheControl) {
 			return
@@ -99,6 +105,11 @@ func serveFile(w http.ResponseWriter, r *http.Request, dist fs.FS, name, cacheCo
 		return false
 	}
 	w.Header().Set("Cache-Control", cacheControl)
+	if path.Ext(name) == ".webmanifest" {
+		// Go's MIME table doesn't know .webmanifest, and a sniffed
+		// text/plain would be wrong (NAV §5.10).
+		w.Header().Set("Content-Type", manifestContentType)
+	}
 	// Embedded files have no modification time; ServeContent picks the
 	// Content-Type from the extension and handles HEAD and Range.
 	http.ServeContent(w, r, name, time.Time{}, content)
