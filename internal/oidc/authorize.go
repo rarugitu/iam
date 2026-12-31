@@ -44,6 +44,9 @@ type authRequest struct {
 	PromptLogin bool
 	MaxAge      int    // seconds; -1 when not sent
 	HintSub     string // sub of a verified id_token_hint; "" when none
+	// SignedIn says the browser had a valid session when it sent the
+	// request. Only for the login page to explain itself (LoginInfo).
+	SignedIn bool
 }
 
 // authError is an error response sent to the app's redirect URI (RFC 6749
@@ -180,6 +183,7 @@ func (o *OIDC) Authorize(w http.ResponseWriter, r *http.Request) {
 			o.redirectError(w, r, redirectURI, state, authError{"login_required", "the user must sign in"})
 			return
 		}
+		req.SignedIn = signedIn
 		id := o.pending.add(req, bindBrowser(w, r))
 		redirect(w, r, "/login?"+url.Values{"request": {id}}.Encode())
 		return

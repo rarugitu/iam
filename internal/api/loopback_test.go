@@ -30,7 +30,7 @@ func (b *browser) loginRequest(id string) loginRequestResponse {
 
 // PRD §5.4: a signed-in browser still gets the login page for a loopback
 // redirect URI, and the page learns the client_id and the redirect host;
-// only that browser does, and only for a loopback request. Signing in
+// only that browser does. An https request gets its reason too. Signing in
 // there sends the code to the loopback URI.
 func TestLoginRequestLoopback(t *testing.T) {
 	e := newTestEnv(t)
@@ -42,19 +42,28 @@ func TestLoginRequestLoopback(t *testing.T) {
 	const loopback = "http://127.0.0.1:53187/cb"
 	id := b.authorize(url.Values{"redirect_uri": {loopback}}) // signed in, yet the login page
 
-	want := loginRequestResponse{ClientID: "app", RedirectHost: "127.0.0.1:53187"}
+	want := loginRequestResponse{ClientID: "app", RedirectHost: "127.0.0.1:53187", Reason: "loopback"}
 	if got := b.loginRequest(id); got != want {
 		t.Errorf("loopback request: %+v, want %+v", got, want)
 	}
+	app, err := url.Parse(appCB)
+	if err != nil {
+		t.Fatal(err)
+	}
 	signedOut := e.browser()
+	httpsID := signedOut.authorize(nil)
+	want = loginRequestResponse{ClientID: "app", RedirectHost: app.Host, Reason: "signed_out"}
+	if got := signedOut.loginRequest(httpsID); got != want {
+		t.Errorf("https request: %+v, want %+v", got, want)
+	}
 	for name, c := range map[string]struct {
 		b  *browser
 		id string
 	}{
-		"https request":   {signedOut, signedOut.authorize(nil)},
-		"unknown ID":      {b, strings.Repeat("A", 43)},
-		"no ID":           {b, ""},
-		"another browser": {e.browser(), id},
+		"unknown ID":             {b, strings.Repeat("A", 43)},
+		"no ID":                  {b, ""},
+		"another browser":        {e.browser(), id},
+		"another browser, https": {b, httpsID},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := c.b.loginRequest(c.id); got != (loginRequestResponse{}) {

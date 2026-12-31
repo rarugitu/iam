@@ -8,6 +8,7 @@ import (
 
 	"github.com/rarugitu/iam/internal/audit"
 	"github.com/rarugitu/iam/internal/authn"
+	"github.com/rarugitu/iam/internal/oidc"
 	"github.com/rarugitu/iam/internal/store"
 )
 
@@ -33,13 +34,13 @@ type API struct {
 //     shows the single-passkey nudge; it returns "", or resumes the
 //     request as Resume does when it can't or mustn't wait (max_age);
 //   - Continue finishes a held request for sub, the session's user;
-//   - Loopback returns the client_id and redirect host of request id when
-//     its redirect URI is a loopback one, for the login page to show.
+//   - LoginInfo returns which app sent request id, where the sign-in goes
+//     and why it needs a passkey, for the login page to show.
 type Pending struct {
-	Resume   func(r *http.Request, id, sub string, authTime time.Time) (string, error)
-	Hold     func(r *http.Request, id, sub string, authTime time.Time) (string, error)
-	Continue func(r *http.Request, id, sub string) (string, error)
-	Loopback func(r *http.Request, id string) (clientID, host string, ok bool)
+	Resume    func(r *http.Request, id, sub string, authTime time.Time) (string, error)
+	Hold      func(r *http.Request, id, sub string, authTime time.Time) (string, error)
+	Continue  func(r *http.Request, id, sub string) (string, error)
+	LoginInfo func(r *http.Request, id string) (oidc.LoginInfo, bool)
 }
 
 // LogoutRedirect returns where the browser goes after a confirmed logout:

@@ -97,26 +97,47 @@ func (o *OIDC) Continue(r *http.Request, id, sub string) (string, error) {
 	return o.finish(r, req, sub, authTime)
 }
 
-// Loopback returns the client_id and the redirect host (host and port) of
-// the authorization request with the given ID, for the login page to show
-// (PRD §5.4): only for a request that waits for r's browser and has a
-// loopback redirect URI, which iam can't tie to a program, so the user
-// must recognize it. It reports false for any other request, and leaves
-// every request pending.
-func (o *OIDC) Loopback(r *http.Request, id string) (clientID, host string, ok bool) {
+// Why the login page asks for a passkey (LoginInfo.Reason).
+const (
+	LoginLoopback  = "loopback"   // the redirect URI is a loopback one, signed in or not
+	LoginSignedOut = "signed_out" // the browser had no valid session
+	LoginAgain     = "again"      // it had one, but the app asked for a new sign-in
+)
+
+// LoginInfo is what the login page shows about an authorization request.
+type LoginInfo struct {
+	ClientID     string
+	RedirectHost string // host, with the port when the redirect URI has one
+	Reason       string // LoginLoopback, LoginSignedOut or LoginAgain
+}
+
+// LoginInfo returns which app sent the authorization request with the
+// given ID, where the sign-in goes and why it needs a passkey, for the
+// login page to show: only for a request that waits for r's browser. A
+// loopback redirect URI comes first among the reasons: iam can't tie it to
+// a program, so the user must recognize it (PRD §5.4). It reports false
+// for any other request, and leaves every request pending.
+func (o *OIDC) LoginInfo(r *http.Request, id string) (LoginInfo, bool) {
 	browser, ok := browserKey(r)
 	if !ok {
-		return "", "", false
+		return LoginInfo{}, false
 	}
 	req, ok := o.pending.peek(id, browser)
-	if !ok || !rbac.IsLoopback(req.RedirectURI) {
-		return "", "", false
+	if !ok {
+		return LoginInfo{}, false
 	}
 	u, err := url.Parse(req.RedirectURI)
 	if err != nil {
-		return "", "", false
+		return LoginInfo{}, false
 	}
-	return req.ClientID, u.Host, true
+	info := LoginInfo{ClientID: req.ClientID, RedirectHost: u.Host, Reason: LoginSignedOut}
+	switch {
+	case rbac.IsLoopback(req.RedirectURI):
+		info.Reason = LoginLoopback
+	case req.SignedIn:
+		info.Reason = LoginAgain
+	}
+	return info, true
 }
 
 // finish checks that req's client and redirect URI are still registered

@@ -51,25 +51,26 @@ func (a *API) LoginBegin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, loginBeginResponse{Options: opts})
 }
 
-// loginRequestResponse names the app a loopback authorization request
-// signs in to; both fields are empty for any other request.
+// loginRequestResponse says which app an authorization request signs in to
+// and why it needs a passkey (oidc.LoginInfo); every field is empty when
+// the request isn't pending for this browser.
 type loginRequestResponse struct {
 	ClientID     string `json:"client_id,omitempty"`
 	RedirectHost string `json:"redirect_host,omitempty"`
+	Reason       string `json:"reason,omitempty"`
 }
 
-// LoginRequest handles GET /api/login/request?request=<id> (PRD §5.4): for
-// a pending authorization request with a loopback redirect URI, which
-// always needs a passkey ceremony because iam can't tell which program
-// listens there, it returns the client_id and the redirect host for the
-// login page to show. Any other request, including an unknown, expired or
-// other browser's one, gets an empty object: the page then shows nothing
+// LoginRequest handles GET /api/login/request?request=<id> (PRD §5.4, and
+// an owner request for every app): for a pending authorization request it
+// returns the client_id, the redirect host and the reason the user must
+// sign in, for the login page to show. An unknown, expired or other
+// browser's request gets an empty object: the page then shows nothing
 // extra, and finishing the login reports an expired request as before.
 func (a *API) LoginRequest(w http.ResponseWriter, r *http.Request) {
 	var resp loginRequestResponse
 	if id := r.URL.Query().Get("request"); id != "" {
-		if client, host, ok := a.pending.Loopback(r, id); ok {
-			resp = loginRequestResponse{ClientID: client, RedirectHost: host}
+		if info, ok := a.pending.LoginInfo(r, id); ok {
+			resp = loginRequestResponse(info)
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)

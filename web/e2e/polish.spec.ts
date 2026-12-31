@@ -227,6 +227,10 @@ test("an app's sign-in: the loopback notice and the second-passkey prompt", asyn
   ).toBeVisible();
 
   await page.goto(authorizeURL(client, pkce().challenge, { prompt: "login" }));
+  await expect(page.getByText(`Aplikacja ${client} (${new URL(callback).host}) prosi o zalogowanie.`)).toBeVisible();
+  await expect(
+    page.getByText("Masz już aktywną sesję iam, ale ta aplikacja wymaga ponownego potwierdzenia kluczem dostępu."),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Zaloguj się kluczem dostępu" }).click();
   await expectPage(page, "Dodaj drugi klucz dostępu");
   await expect(

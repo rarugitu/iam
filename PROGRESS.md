@@ -8,6 +8,14 @@ STATUS: DONE
 
 Newest first. Each round adds 3–5 lines: task, commit, what's next, anything the next round must know (gotchas, measured numbers, half-made decisions).
 
+### 2026-12-31 PoC: the login page says which app asks and why (branch `login-context`, owner request outside the PRDs)
+- `GET /api/login/request` now answers for every app's pending request, not only loopback ones: `client_id`, `redirect_host` and `reason` (`loopback`, `signed_out`, `again`: a session exists, but the app asked for a new sign-in through `prompt=login`, `max_age` or `id_token_hint`). Still only to the browser the request is bound to. `authRequest.SignedIn` feeds the text and no decision.
+- Checks: go vet, `go test -race` and full E2E green (383 passed, 9 skipped). In an earlier run the Firefox test "the login page drops a ceremony another tab replaced" failed once; then 15 of 15 alone and green in the full run.
+- The loopback warning is unchanged and comes first. A valid session still goes straight back to the app with no page.
+- `/security-review` (separate agent): no findings. Test gaps it named: no `LoginInfo` test for an expired request, an `id_token_hint` for another user, or an `https://localhost` URI.
+- For the owner if this stays: a PRD §5.4 line (it only asks for the loopback notice), a display name for clients (today the page shows the `client_id`), and whether to tell `max_age` from `prompt=login`.
+- Gotcha: E2E in this sandbox needs `NO_PROXY` extended with `.example.test` (same-site project), and `libgles2`, `libx264-dev` and `sudo ldconfig` for WebKit.
+
 ### 2026-12-12 W.00–W.03: installable app (branch `pwa`, NAV §5.10, v0.4.0)
 - Owner request: iam installable as a standalone app. NAV §5.10 written into `prd-navigation.md` (best fit: home routing, home links, phones, colour schemes), Q&A the same day: an offline page through a minimal service worker (Claude had recommended none), link capturing accepted and documented, light splash; Draft v4 approved.
 - Built: manifest + 3 icons (cut from the owner's 512 px master with PIL, palette-quantized: 6/21/35 KB), `index.html` tags, `.webmanifest` content type in `spa.go`, `web/src/sw.ts` → `/sw.js` (own tsconfig, `vite.sw.config.ts`). The worker skips server paths and any path with `%` (Go decodes `/%61uthorize` to `/authorize`; found by the review), stores nothing, no navigation preload (it would send `/authorize` twice).
