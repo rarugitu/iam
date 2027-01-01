@@ -53,13 +53,25 @@ test("a loopback redirect URI always asks for a passkey and names the app", asyn
   expect(landed.searchParams.get("error")).toBe("login_required");
   expect(landed.searchParams.get("code")).toBeNull();
 
-  // The same client's https URI keeps SSO, with no notice on a login
-  // page that prompt=login opens for it.
+  // The same client's https URI keeps SSO, and the login page that
+  // prompt=login opens for it has no loopback warning.
   landed = await appRedirect(page, () => page.goto(authorizeURL(client, challenge, { prompt: "none" })));
   expect(`${landed.origin}${landed.pathname}`).toBe(callback);
   expect(landed.searchParams.get("code")).toMatch(/^[\w-]{43}$/);
   await page.goto(authorizeURL(client, challenge, { prompt: "login" }));
   await expect(page).toHaveURL(/\/login\?request=[\w-]{43}$/);
   await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
-  await expect(notice).toHaveCount(0);
+  await expect(page.getByText("You are already signed in to iam, but this app wants you to confirm it with your passkey again.")).toBeVisible();
+  await expect(page.locator(".note strong")).toHaveText(client);
+  await expect(page.locator(".note .mono")).toHaveText(new URL(callback).host);
+  await expect(page.getByText("Continue only if you just started that program.")).toHaveCount(0);
+
+  // Without a session, the page says that is why (owner request).
+  await page.context().clearCookies();
+  await page.goto(authorizeURL(client, challenge));
+  await expect(notice).toBeVisible();
+  await expect(page.locator(".note strong")).toHaveText(client);
+  await expect(
+    page.getByText("This app uses iam for signing in, and you are not signed in to iam in this browser."),
+  ).toBeVisible();
 });

@@ -100,7 +100,7 @@ The `code_verifier` is 43–128 characters of `A-Z a-z 0-9 - . _ ~`. Generate it
 
 `request` gets `request_not_supported` and `request_uri` gets `request_uri_not_supported`. A repeated `client_id` or `redirect_uri` shows iam's error page; any other repeated parameter is `invalid_request` (a repeated or over-long `state` is not echoed back). `claims`, `login_hint`, `acr_values`, `display` and `ui_locales` are ignored (see [Page language](#page-language)).
 
-There is no consent screen. A browser with a valid iam session is sent straight back with a code. Otherwise the user signs in with a passkey (no username to type); a user with only one passkey is first asked to add a second one and can choose to continue (not when the request has `max_age`). The login page keeps the request for 10 minutes, only in memory and only for the browser that started it: after that, after an iam restart, or when it was evicted under load, the user sees an iam error page and starts again from your app.
+There is no consent screen. A browser with a valid iam session is sent straight back with a code. Otherwise the user signs in with a passkey (no username to type), on a page that shows your `client_id` and redirect host and says why it asks: no iam session in this browser, or your app asked for a new sign-in; a user with only one passkey is first asked to add a second one and can choose to continue (not when the request has `max_age`). The login page keeps the request for 10 minutes, only in memory and only for the browser that started it: after that, after an iam restart, or when it was evicted under load, the user sees an iam error page and starts again from your app.
 
 ### 2. Callback
 

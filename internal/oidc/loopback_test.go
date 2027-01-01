@@ -94,43 +94,67 @@ func TestAuthorizeLoopback(t *testing.T) {
 	}
 }
 
-// PRD §5.4: the login page names the client and the redirect host of a
-// loopback request, and only to the browser the request waits for. Any
-// other request gets nothing, and looking leaves the request pending.
-func TestLoopbackInfo(t *testing.T) {
+// PRD §5.4 and an owner request: the login page names the client and the
+// redirect host of a request and says why it asks for a passkey, only to
+// the browser the request waits for. Any other request gets nothing, and
+// looking leaves the request pending.
+func TestLoginInfo(t *testing.T) {
 	e := newAuthEnv(t)
-	loopbackReq := func(uri string) string {
+	e.signIn(aliceSub)
+	request := func(extra url.Values, sub string) string {
 		p := params()
-		p.Set("redirect_uri", uri)
-		return e.pendingID(http.MethodGet, p, "")
+		for k, v := range extra {
+			p[k] = v
+		}
+		return e.pendingID(http.MethodGet, p, sub)
 	}
-	ask := func(browser, id string) (string, string, bool) {
+	ask := func(browser, id string) (LoginInfo, bool) {
 		t.Helper()
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/login/request?"+url.Values{"request": {id}}.Encode(), nil)
 		if browser != "" {
 			r.AddCookie(&http.Cookie{Name: BrowserCookieName, Value: browser})
 		}
-		return e.op.Loopback(r, id)
+		return e.op.LoginInfo(r, id)
 	}
 
-	id := loopbackReq("http://127.0.0.1:53187/cb")
-	if client, host, ok := ask(e.browser, id); !ok || client != "app" || host != "127.0.0.1:53187" {
-		t.Errorf("Loopback = %q, %q, %v", client, host, ok)
+	app, err := url.Parse(appCB)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if client, host, ok := ask(e.browser, loopbackReq(loopbackCB)); !ok || client != "app" || host != "127.0.0.1" {
-		t.Errorf("no port: Loopback = %q, %q, %v", client, host, ok)
-	}
-
-	https := e.pendingID(http.MethodGet, params(), "")
-	for name, c := range map[string]struct{ browser, id string }{
-		"https request":   {e.browser, https},
-		"unknown ID":      {e.browser, strings.Repeat("A", 43)},
-		"no cookie":       {"", id},
-		"another browser": {newBrowser(t), id},
+	const loopback = "http://127.0.0.1:53187/cb"
+	for name, c := range map[string]struct {
+		extra        url.Values
+		sub          string
+		host, reason string
+	}{
+		"signed out":               {nil, "", app.Host, LoginSignedOut},
+		"signed out, prompt=login": {url.Values{"prompt": {"login"}}, "", app.Host, LoginSignedOut},
+		"session, prompt=login":    {url.Values{"prompt": {"login"}}, aliceSub, app.Host, LoginAgain},
+		"session, max_age=0":       {url.Values{"max_age": {"0"}}, aliceSub, app.Host, LoginAgain},
+		"loopback, signed out":     {url.Values{"redirect_uri": {loopback}}, "", "127.0.0.1:53187", LoginLoopback},
+		"loopback, session":        {url.Values{"redirect_uri": {loopback}}, aliceSub, "127.0.0.1:53187", LoginLoopback},
+		"loopback, no port":        {url.Values{"redirect_uri": {loopbackCB}}, "", "127.0.0.1", LoginLoopback},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if client, host, ok := ask(c.browser, c.id); ok || client != "" || host != "" {
-				t.Errorf("Loopback = %q, %q, %v", client, host, ok)
+			got, ok := ask(e.browser, request(c.extra, c.sub))
+			if want := (LoginInfo{"app", c.host, c.reason}); !ok || got != want {
+				t.Errorf("LoginInfo = %+v, %v, want %+v", got, ok, want)
+			}
+		})
+	}
+
+	id := request(url.Values{"redirect_uri": {loopback}}, "")
+	https := request(nil, "")
+	for name, c := range map[string]struct{ browser, id string }{
+		"unknown ID":             {e.browser, strings.Repeat("A", 43)},
+		"no cookie":              {"", id},
+		"another browser":        {newBrowser(t), id},
+		"no cookie, https":       {"", https},
+		"another browser, https": {newBrowser(t), https},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got, ok := ask(c.browser, c.id); ok || got != (LoginInfo{}) {
+				t.Errorf("LoginInfo = %+v, %v, want nothing", got, ok)
 			}
 		})
 	}

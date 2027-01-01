@@ -6,10 +6,12 @@
 // /login?request=<id>, it sends the ID with the assertion and then follows
 // the redirect the server returns: back to the app with a code, or to the
 // error page (PRD §5.4). A user with a single passkey first sees the
-// prompt to add a second one (SecondPasskey, PRD §5.2). A request with a
-// loopback redirect URI always comes here, even with a session, and the
-// page names its client_id and redirect host: iam can't tell which
-// program on this device listens there (PRD §5.4).
+// prompt to add a second one (SecondPasskey, PRD §5.2). For an app's
+// request the page names the client_id and redirect host and says why the
+// user must sign in: no session, or the app asked for a new sign-in. A
+// request with a loopback redirect URI always comes here, even with a
+// session, and gets its own warning: iam can't tell which program on this
+// device listens there (PRD §5.4).
 // Opened directly (no request), the page is for signing in to iam itself:
 // a signed-in user goes home to My passkeys without a ceremony, and so
 // does a successful sign-in (NAV §5.1). An app's request never skips the
@@ -30,6 +32,13 @@ type FinishResponse = { redirect?: string; nudge?: boolean } | undefined;
 const t = messages({
   en: {
     title: "Sign in",
+    app: (client: string, host: string) => (
+      <p>
+        <strong>{client}</strong> (<span className="mono">{host}</span>) asks you to sign in.
+      </p>
+    ),
+    signedOut: "This app uses iam for signing in, and you are not signed in to iam in this browser.",
+    again: "You are already signed in to iam, but this app wants you to confirm it with your passkey again.",
     loopback: (client: string, host: string) => (
       <p>
         <strong>{client}</strong> asks you to sign in. The sign-in goes to a program on this device at{" "}
@@ -44,6 +53,13 @@ const t = messages({
   },
   pl: {
     title: "Zaloguj się",
+    app: (client, host) => (
+      <p>
+        Aplikacja <strong>{client}</strong> (<span className="mono">{host}</span>) prosi o&nbsp;zalogowanie.
+      </p>
+    ),
+    signedOut: "Ta aplikacja używa iam do logowania, a\u00a0w\u00a0tej przeglądarce nie ma aktywnej sesji iam.",
+    again: "Masz już aktywną sesję iam, ale ta aplikacja wymaga ponownego potwierdzenia kluczem dostępu.",
     loopback: (client, host) => (
       <p>
         Aplikacja <strong>{client}</strong> prosi o&nbsp;zalogowanie. Wynik logowania trafi do programu działającego
@@ -58,8 +74,11 @@ const t = messages({
   },
 });
 
-// Set only for a loopback request (internal/api LoginRequest).
-type LoopbackApp = { client_id?: string; redirect_host?: string };
+// Empty when the request isn't pending for this browser (internal/api
+// LoginRequest).
+type AppRequest =
+  | { client_id: string; redirect_host: string; reason: "loopback" | "signed_out" | "again" }
+  | { client_id?: undefined };
 
 export function Login() {
   const [params] = useSearchParams();
@@ -68,9 +87,9 @@ export function Login() {
   const [busy, setBusy] = useState(false);
   const [nudge, setNudge] = useState(false);
   const [error, setError] = useState("");
-  const [loopback, setLoopback] = useState<LoopbackApp>({});
+  const [app, setApp] = useState<AppRequest>({});
   // For an app's request, sign-in waits until the page knows whether to
-  // show the loopback notice, so nobody confirms before reading it; if
+  // show the app and the loopback warning, so nobody confirms before reading it; if
   // that can't be checked, it stays unavailable (fail closed).
   const [checked, setChecked] = useState(!request);
   // Opened directly, the page first asks whether a session exists, and
@@ -96,9 +115,9 @@ export function Login() {
 
   useEffect(() => {
     if (!request) return;
-    get<LoopbackApp>(`/api/login/request?${new URLSearchParams({ request })}`)
+    get<AppRequest>(`/api/login/request?${new URLSearchParams({ request })}`)
       .then((app) => {
-        setLoopback(app);
+        setApp(app);
         setChecked(true);
       })
       .catch(() => setError(t.requestFailed));
@@ -142,10 +161,10 @@ export function Login() {
   }
   return (
     <Page title={t.title} error={error}>
-      {loopback.client_id && loopback.redirect_host && (
+      {app.client_id && (
         <div className="note">
-          {t.loopback(loopback.client_id, loopback.redirect_host)}
-          <p>{t.loopbackOnly}</p>
+          {(app.reason === "loopback" ? t.loopback : t.app)(app.client_id, app.redirect_host)}
+          <p>{app.reason === "loopback" ? t.loopbackOnly : app.reason === "again" ? t.again : t.signedOut}</p>
         </div>
       )}
       <p>{t.hint}</p>
